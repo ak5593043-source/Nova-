@@ -1,0 +1,611 @@
+package com.nova.assistant
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.os.SystemClock
+import android.provider.MediaStore
+import android.util.Base64
+import android.view.MotionEvent
+import android.view.View
+import android.view.inputmethod.InputMethodManager
+import android.webkit.CookieManager
+import android.webkit.PermissionRequest
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.browser.customtabs.CustomTabsIntent
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.credentials.ClearCredentialStateRequest
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.NoCredentialException
+import androidx.lifecycle.lifecycleScope
+import androidx.webkit.WebViewAssetLoader
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+
+class MainActivity : AppCompatActivity() {
+
+    companion object {
+        private const val LOCAL_APP_HOST = "appassets.androidplatform.net"
+        private const val LOCAL_APP_ENTRY_URL = "https://$LOCAL_APP_HOST/index.html"
+    }
+
+    private lateinit var webView: WebView
+    private lateinit var assetLoader: WebViewAssetLoader
+    private lateinit var connectivityManager: ConnectivityManager
+    private lateinit var credentialManager: CredentialManager
+
+    private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingWebPermissionRequest: PermissionRequest? = null
+    private var isNetworkCallbackRegistered = false
+    private var hasPageLoaded = false
+    private var pendingAutoKeyboard = true
+
+    private val fileChooserLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val callback = filePathCallback ?: return@registerForActivityResult
+        filePathCallback = null
+
+        if (result.resultCode != RESULT_OK || result.data == null) {
+            callback.onReceiveValue(null)
+            return@registerForActivityResult
+        }
+
+        val data = result.data
+        val uris = mutableListOf<Uri>()
+        data?.clipData?.let { clip ->
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i).uri?.let { uris.add(it) }
+            }
+        } ?: data?.data?.let { singleUri ->
+            uris.add(singleUri)
+        }
+
+        callback.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
+    }
+
+    private val audioPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val pending = pendingWebPermissionRequest
+        pendingWebPermissionRequest = null
+        if (pending != null) {
+            if (granted) {
+                pending.grant(pending.resources)
+            } else {
+                pending.deny()
+            }
+        }
+    }
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            notifyWebNetworkState(isDeviceOnline())
+        }
+
+        override fun onLost(network: Network) {
+            notifyWebNetworkState(isDeviceOnline())
+        }
+
+        override fun onCapabilitiesChanged(
+            network: Network,
+            networkCapabilities: NetworkCapabilities
+        ) {
+            notifyWebNetworkState(isDeviceOnline())
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        credentialManager = CredentialManager.create(this)
+
+        // Serve all bundled frontend assets locally from app/src/main/assets/www/
+        assetLoader = WebViewAssetLoader.Builder()
+            .setDomain(LOCAL_APP_HOST)
+            .addPathHandler("/", AssetsWwwPathHandler(this))
+            .build()
+
+        webView = WebView(this).apply {
+            isFocusable = true
+            isFocusableInTouchMode = true
+        }
+        setContentView(webView)
+        webView.requestFocus(View.FOCUS_DOWN)
+        applySystemBarTheme(isDark = true)
+
+        configureWebView(webView)
+        registerNetworkMonitor()
+        setupBackNavigation()
+
+        if (savedInstanceState != null) {
+            webView.restoreState(savedInstanceState)
+        } else {
+            // Load locally bundled frontend immediately — zero internet required!
+            webView.loadUrl(LOCAL_APP_ENTRY_URL)
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun configureWebView(wv: WebView) {
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+
+        val settings = wv.settings
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        settings.databaseEnabled = true
+        settings.mediaPlaybackRequiresUserGesture = false
+        settings.cacheMode = WebSettings.LOAD_DEFAULT
+        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        settings.setSupportMultipleWindows(false)
+        settings.javaScriptCanOpenWindowsAutomatically = false
+
+        // Hardened file-system access: assets are served securely via WebViewAssetLoader HTTPS origin
+        settings.allowFileAccess = false
+        settings.allowContentAccess = true
+        @Suppress("DEPRECATION")
+        settings.allowFileAccessFromFileURLs = false
+        @Suppress("DEPRECATION")
+        settings.allowUniversalAccessFromFileURLs = false
+
+        // Persist cookies/session tokens for Firebase Auth across app restarts
+        val cookieManager = CookieManager.getInstance()
+        cookieManager.setAcceptCookie(true)
+        cookieManager.setAcceptThirdPartyCookies(wv, true)
+
+        val bridge = NovaWebBridge(
+            onStartGoogleSignIn = { runOnUiThread { startNativeGoogleSignIn() } },
+            onSignOutNative = { clearNativeCredentialState() },
+            checkOnline = { isDeviceOnline() },
+            onThemeChanged = { isDark -> runOnUiThread { applySystemBarTheme(isDark) } },
+            onSavePdf = { base64Data, filename -> savePdfToDownloads(base64Data, filename) },
+            onShowKeyboard = { showSoftKeyboard() },
+            onHideKeyboard = { hideSoftKeyboard() },
+        )
+        wv.addJavascriptInterface(bridge, "NovaAndroidBridge")
+
+        wv.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView,
+                request: WebResourceRequest
+            ): WebResourceResponse? {
+                if (request.url.host.equals(LOCAL_APP_HOST, ignoreCase = true)) {
+                    return assetLoader.shouldInterceptRequest(request.url)
+                }
+                return super.shouldInterceptRequest(view, request)
+            }
+
+            override fun shouldOverrideUrlLoading(
+                view: WebView,
+                request: WebResourceRequest
+            ): Boolean {
+                val uri = request.url
+                // Keep local bundled app navigation inside WebView
+                if (uri.host.equals(LOCAL_APP_HOST, ignoreCase = true)) {
+                    return false
+                }
+                // Open external citation/web links securely in Chrome Custom Tabs / system browser
+                openExternalUri(uri)
+                return true
+            }
+
+            override fun onPageFinished(view: WebView, url: String) {
+                super.onPageFinished(view, url)
+                hasPageLoaded = true
+                val safeApiBase = JSONObject.quote(BuildConfig.NOVA_API_BASE_URL)
+                val onlineNow = isDeviceOnline()
+                view.evaluateJavascript(
+                    """
+                    (function() {
+                      window.__NOVA_API_BASE__ = $safeApiBase;
+                      if (typeof window.__onNovaNetworkChange === 'function') {
+                        window.__onNovaNetworkChange($onlineNow);
+                      }
+                    })();
+                    """.trimIndent(),
+                    null
+                )
+                scheduleAutoKeyboardOpen(delayMs = 200L)
+                scheduleAutoKeyboardOpen(delayMs = 520L)
+            }
+        }
+
+        wv.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(
+                webView: WebView,
+                filePathCallback: ValueCallback<Array<Uri>>,
+                fileChooserParams: FileChooserParams
+            ): Boolean {
+                this@MainActivity.filePathCallback?.onReceiveValue(null)
+                this@MainActivity.filePathCallback = filePathCallback
+
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                }
+
+                return try {
+                    fileChooserLauncher.launch(intent)
+                    true
+                } catch (_: Exception) {
+                    this@MainActivity.filePathCallback = null
+                    false
+                }
+            }
+
+            override fun onPermissionRequest(request: PermissionRequest) {
+                val needsAudio = request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+                if (!needsAudio) {
+                    request.deny()
+                    return
+                }
+
+                val hasAudio = ContextCompat.checkSelfPermission(
+                    this@MainActivity,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+
+                if (hasAudio) {
+                    request.grant(request.resources)
+                } else {
+                    pendingWebPermissionRequest = request
+                    audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            }
+        }
+    }
+
+    private fun startNativeGoogleSignIn() {
+        if (!isDeviceOnline()) {
+            dispatchJsGoogleError("Connect to the internet to sign in with Google.")
+            return
+        }
+
+        val webClientId = BuildConfig.GOOGLE_WEB_CLIENT_ID
+        if (webClientId.isBlank()) {
+            dispatchJsGoogleError("Google Web Client ID is not configured in android-app/app/build.gradle.kts.")
+            return
+        }
+
+        lifecycleScope.launch {
+            try {
+                val googleIdOption = GetGoogleIdOption.Builder()
+                    .setFilterByAuthorizedAccounts(false)
+                    .setServerClientId(webClientId)
+                    .setAutoSelectEnabled(false)
+                    .build()
+
+                val request = GetCredentialRequest.Builder()
+                    .addCredentialOption(googleIdOption)
+                    .build()
+
+                val result = credentialManager.getCredential(
+                    context = this@MainActivity,
+                    request = request
+                )
+                val credential = result.credential
+
+                if (credential is CustomCredential &&
+                    credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+                ) {
+                    val googleCredential = GoogleIdTokenCredential.createFrom(credential.data)
+                    dispatchJsGoogleIdToken(googleCredential.idToken)
+                } else {
+                    dispatchJsGoogleError("Unexpected Google credential type returned.")
+                }
+            } catch (_: GetCredentialCancellationException) {
+                dispatchJsGoogleError("Sign-in cancelled by user.")
+            } catch (_: NoCredentialException) {
+                dispatchJsGoogleError(
+                    "No Google account found on device or SHA-1 fingerprint is not yet registered in Firebase Console."
+                )
+            } catch (e: Exception) {
+                dispatchJsGoogleError(e.localizedMessage ?: "Google Sign-In failed.")
+            }
+        }
+    }
+
+    private fun clearNativeCredentialState() {
+        lifecycleScope.launch {
+            try {
+                credentialManager.clearCredentialState(ClearCredentialStateRequest())
+            } catch (_: Exception) {
+                // Non-fatal
+            }
+        }
+    }
+
+    private fun dispatchJsGoogleIdToken(idToken: String) {
+        val quoted = JSONObject.quote(idToken)
+        runOnUiThread {
+            webView.evaluateJavascript(
+                "window.__onNovaGoogleIdToken && window.__onNovaGoogleIdToken($quoted);",
+                null
+            )
+        }
+    }
+
+    private fun dispatchJsGoogleError(message: String) {
+        val quoted = JSONObject.quote(message)
+        runOnUiThread {
+            webView.evaluateJavascript(
+                "window.__onNovaGoogleAuthError && window.__onNovaGoogleAuthError($quoted);",
+                null
+            )
+        }
+    }
+
+    private fun savePdfToDownloads(base64Data: String, rawFilename: String): Boolean {
+        return try {
+            val bytes = Base64.decode(base64Data, Base64.DEFAULT)
+            val safeName = rawFilename
+                .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                .let { if (it.endsWith(".pdf", ignoreCase = true)) it else "$it.pdf" }
+
+            var openedUri: Uri? = null
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+                    put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
+                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/NOVA")
+                }
+                val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                if (uri != null) {
+                    contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                    openedUri = uri
+                }
+            } else {
+                val outDir = File(cacheDir, "pdfs").apply { mkdirs() }
+                val outFile = File(outDir, safeName)
+                FileOutputStream(outFile).use { it.write(bytes) }
+                openedUri = FileProvider.getUriForFile(
+                    this,
+                    "${BuildConfig.APPLICATION_ID}.fileprovider",
+                    outFile
+                )
+            }
+
+            runOnUiThread {
+                Toast.makeText(this, "Saved PDF: $safeName", Toast.LENGTH_SHORT).show()
+                openedUri?.let { uri ->
+                    val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, "application/pdf")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    try {
+                        startActivity(Intent.createChooser(viewIntent, "Open PDF"))
+                    } catch (_: Exception) {
+                        // Saved cleanly even if no PDF viewer is installed
+                    }
+                }
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun openExternalUri(uri: Uri) {
+        try {
+            val scheme = uri.scheme?.lowercase()
+            if (scheme == "http" || scheme == "https") {
+                CustomTabsIntent.Builder().build().launchUrl(this, uri)
+            } else {
+                startActivity(Intent(Intent.ACTION_VIEW, uri))
+            }
+        } catch (_: Exception) {
+            // Ignore unresolvable external URIs
+        }
+    }
+
+    private fun applySystemBarTheme(isDark: Boolean) {
+        val bgColor = if (isDark) Color.parseColor("#0B0D11") else Color.parseColor("#FAFAF9")
+        window.statusBarColor = bgColor
+        window.navigationBarColor = bgColor
+        WindowCompat.setDecorFitsSystemWindows(window, true)
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.isAppearanceLightStatusBars = !isDark
+        controller.isAppearanceLightNavigationBars = !isDark
+    }
+
+    private fun isDeviceOnline(): Boolean {
+        val network = connectivityManager.activeNetwork ?: return false
+        val caps = connectivityManager.getNetworkCapabilities(network) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
+    private fun notifyWebNetworkState(online: Boolean) {
+        runOnUiThread {
+            if (::webView.isInitialized) {
+                webView.evaluateJavascript(
+                    "window.__onNovaNetworkChange && window.__onNovaNetworkChange($online);",
+                    null
+                )
+            }
+        }
+    }
+
+    private fun registerNetworkMonitor() {
+        try {
+            val request = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            connectivityManager.registerNetworkCallback(request, networkCallback)
+            isNetworkCallbackRegistered = true
+        } catch (_: Exception) {
+            isNetworkCallbackRegistered = false
+        }
+    }
+
+    private fun setupBackNavigation() {
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (::webView.isInitialized && webView.canGoBack()) {
+                    webView.goBack()
+                } else {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        })
+    }
+
+    private fun scheduleAutoKeyboardOpen(delayMs: Long) {
+        if (!::webView.isInitialized) return
+        webView.postDelayed({
+            if (isFinishing || isDestroyed || !::webView.isInitialized) return@postDelayed
+            if (!hasWindowFocus()) {
+                pendingAutoKeyboard = true
+                return@postDelayed
+            }
+            webView.evaluateJavascript(
+                "(function(){ return typeof window.__novaFocusComposer === 'function' ? window.__novaFocusComposer() : { ok: false }; })();"
+            ) { raw ->
+                try {
+                    val json = JSONObject(raw ?: "{}")
+                    if (json.optBoolean("ok", false)) {
+                        pendingAutoKeyboard = false
+                        val cssX = json.optDouble("x", -1.0)
+                        val cssY = json.optDouble("y", -1.0)
+                        if (cssX > 0 && cssY > 0) {
+                            tapWebViewComposerAndShowIme(cssX.toFloat(), cssY.toFloat())
+                        } else {
+                            showSoftKeyboard()
+                        }
+                    }
+                } catch (_: Exception) {
+                    // Ignore non-JSON transient states
+                }
+            }
+        }, delayMs)
+    }
+
+    private fun tapWebViewComposerAndShowIme(cssX: Float, cssY: Float) {
+        runOnUiThread {
+            if (isFinishing || isDestroyed || !::webView.isInitialized) return@runOnUiThread
+            webView.isFocusable = true
+            webView.isFocusableInTouchMode = true
+            webView.requestFocus(View.FOCUS_DOWN)
+
+            val density = resources.displayMetrics.density
+            val viewX = (cssX * density).coerceIn(1f, (webView.width - 1).coerceAtLeast(1).toFloat())
+            val viewY = (cssY * density).coerceIn(1f, (webView.height - 1).coerceAtLeast(1).toFloat())
+            val downTime = SystemClock.uptimeMillis()
+
+            val downEvent = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, viewX, viewY, 0)
+            val upEvent = MotionEvent.obtain(downTime, downTime + 35L, MotionEvent.ACTION_UP, viewX, viewY, 0)
+            try {
+                webView.dispatchTouchEvent(downEvent)
+                webView.dispatchTouchEvent(upEvent)
+            } finally {
+                downEvent.recycle()
+                upEvent.recycle()
+            }
+
+            showSoftKeyboard()
+        }
+    }
+
+    private fun showSoftKeyboard() {
+        runOnUiThread {
+            if (isFinishing || isDestroyed || !::webView.isInitialized) return@runOnUiThread
+            webView.isFocusable = true
+            webView.isFocusableInTouchMode = true
+            webView.requestFocus(View.FOCUS_DOWN)
+
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            WindowInsetsControllerCompat(window, webView).show(WindowInsetsCompat.Type.ime())
+            val shown = imm?.showSoftInput(webView, InputMethodManager.SHOW_IMPLICIT) ?: false
+            if (!shown) {
+                webView.postDelayed({
+                    if (!isFinishing && !isDestroyed && ::webView.isInitialized) {
+                        webView.requestFocus(View.FOCUS_DOWN)
+                        WindowInsetsControllerCompat(window, webView).show(WindowInsetsCompat.Type.ime())
+                        imm?.showSoftInput(webView, InputMethodManager.SHOW_IMPLICIT)
+                    }
+                }, 180L)
+            }
+        }
+    }
+
+    private fun hideSoftKeyboard() {
+        runOnUiThread {
+            if (!::webView.isInitialized) return@runOnUiThread
+            WindowInsetsControllerCompat(window, webView).hide(WindowInsetsCompat.Type.ime())
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.hideSoftInputFromWindow(webView.windowToken, 0)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        pendingAutoKeyboard = true
+        if (hasPageLoaded) {
+            scheduleAutoKeyboardOpen(delayMs = 180L)
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && hasPageLoaded && pendingAutoKeyboard) {
+            scheduleAutoKeyboardOpen(delayMs = 120L)
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (::webView.isInitialized) {
+            webView.saveState(outState)
+        }
+    }
+
+    override fun onDestroy() {
+        if (isNetworkCallbackRegistered) {
+            try {
+                connectivityManager.unregisterNetworkCallback(networkCallback)
+            } catch (_: Exception) {
+                // ignore
+            }
+        }
+        CookieManager.getInstance().flush()
+        super.onDestroy()
+    }
+}

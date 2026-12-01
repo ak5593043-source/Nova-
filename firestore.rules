@@ -1,0 +1,337 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net — default deny everything not explicitly permitted
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTheme(val) {
+      return val is string && val.size() <= 10 && val in ['light', 'dark', 'system'];
+    }
+
+    function isValidAccentColor(val) {
+      return val is string && val.size() <= 20 && val in [
+        'teal', 'rose', 'violet', 'ocean', 'emerald', 'amber',
+        'coral', 'indigo', 'fuchsia', 'crimson', 'cyan', 'gold'
+      ];
+    }
+
+    function isValidLanguage(val) {
+      return val is string && val.size() <= 16 && val in ['auto', 'en', 'hi', 'hinglish'];
+    }
+
+    function isValidRoutingMode(val) {
+      return val is string && val.size() <= 16 && val in ['auto', 'manual'];
+    }
+
+    function isValidReasoningMode(val) {
+      return val is string && val.size() <= 16 && val in ['fast', 'balanced', 'thinking'];
+    }
+
+    function isValidProvider(val) {
+      return val is string && val.size() <= 20 && val in ['auto', 'groq', 'pollinations', 'nvidia', 'mistral', 'huggingface', 'gemini', 'sambanova', 'cerebras', 'openrouter', 'custom'];
+    }
+
+    function isValidResponseLength(val) {
+      return val is string && val.size() <= 16 && val in ['concise', 'balanced', 'detailed'];
+    }
+
+    function isValidResponseStyle(val) {
+      return val is string && val.size() <= 16 && val in ['casual', 'balanced', 'formal'];
+    }
+
+    function isValidLearningPref(val) {
+      return val is string && val.size() <= 24 && val in ['step-by-step', 'examples', 'deep-theory', 'quick-summary'];
+    }
+
+    function isValidMemoryCategory(val) {
+      return val is string && val.size() <= 20 && val in ['preference', 'style', 'instruction', 'project', 'fact'];
+    }
+
+    function isValidVoiceTone(val) {
+      return val is string && val.size() <= 32 && val in ['nova-studio', 'nova-expressive', 'nova-calm'];
+    }
+
+    function isValidEmotionalTone(val) {
+      return val is string && val.size() <= 20 && val in ['empathetic', 'cheerful', 'calm', 'poetic'];
+    }
+
+    function isValidMemoriesList(listVal) {
+      return listVal is list
+        && listVal.size() <= 200
+        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= 20000));
+    }
+
+    function isValidMessagesList(listVal) {
+      return listVal is list
+        && listVal.size() <= 200
+        && (listVal.size() == 0 || listVal[0] is map);
+    }
+
+    // 3. Validation Blueprint: UserProfile
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'email', 'displayName', 'theme', 'accentColor',
+          'emotionalMode', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'photoURL',
+          'theme', 'accentColor', 'language', 'model',
+          'routingMode', 'reasoningMode', 'preferredProvider',
+          'responseLength', 'responseStyle', 'learningPreference',
+          'memoryEnabled', 'reducedMotion', 'showProviderSwitchNotice',
+          'voiceTone', 'voiceRate', 'voiceVolume',
+          'autoSpeak', 'webSearchDefault', 'customInstructions',
+          'memories', 'emotionalMode', 'emotionalTone',
+          'chatLockPinHash', 'chatLockSecurityQuestion', 'chatLockSecurityAnswerHash',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.email is string && data.email.size() <= 254
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && isValidTheme(data.theme)
+        && isValidAccentColor(data.accentColor)
+        && (!('language' in data) || isValidLanguage(data.language))
+        && (!('model' in data) || (data.model is string && data.model.size() <= 100))
+        && (!('routingMode' in data) || isValidRoutingMode(data.routingMode))
+        && (!('reasoningMode' in data) || isValidReasoningMode(data.reasoningMode))
+        && (!('preferredProvider' in data) || isValidProvider(data.preferredProvider))
+        && (!('responseLength' in data) || isValidResponseLength(data.responseLength))
+        && (!('responseStyle' in data) || isValidResponseStyle(data.responseStyle))
+        && (!('learningPreference' in data) || isValidLearningPref(data.learningPreference))
+        && (!('memoryEnabled' in data) || data.memoryEnabled is bool)
+        && (!('reducedMotion' in data) || data.reducedMotion is bool)
+        && (!('showProviderSwitchNotice' in data) || data.showProviderSwitchNotice is bool)
+        && (!('voiceTone' in data) || isValidVoiceTone(data.voiceTone))
+        && (!('voiceRate' in data) || (data.voiceRate is number && data.voiceRate >= 0.5 && data.voiceRate <= 2.0))
+        && (!('voiceVolume' in data) || (data.voiceVolume is number && data.voiceVolume >= 0.0 && data.voiceVolume <= 1.0))
+        && (!('autoSpeak' in data) || data.autoSpeak is bool)
+        && (!('webSearchDefault' in data) || data.webSearchDefault is bool)
+        && (!('customInstructions' in data) || (data.customInstructions is string && data.customInstructions.size() <= 50000))
+        && (!('memories' in data) || isValidMemoriesList(data.memories))
+        && data.emotionalMode is bool
+        && (!('emotionalTone' in data) || isValidEmotionalTone(data.emotionalTone))
+        && (!('chatLockPinHash' in data) || (data.chatLockPinHash is string && data.chatLockPinHash.size() <= 64))
+        && (!('chatLockSecurityQuestion' in data) || (data.chatLockSecurityQuestion is string && data.chatLockSecurityQuestion.size() <= 200))
+        && (!('chatLockSecurityAnswerHash' in data) || (data.chatLockSecurityAnswerHash is string && data.chatLockSecurityAnswerHash.size() <= 64))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // 4. Validation Blueprint: CloudConversation
+    function isValidConversation(data, userId, conversationId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'title', 'locked', 'archived',
+          'messages', 'clientCreatedAt', 'clientUpdatedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'title', 'model', 'locked', 'archived',
+          'messages', 'clientCreatedAt', 'clientUpdatedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == conversationId
+        && isValidId(data.userId)
+        && data.userId == request.auth.uid
+        && data.userId == userId
+        && data.title is string && data.title.size() <= 160
+        && (!('model' in data) || (data.model is string && data.model.size() <= 100))
+        && data.locked is bool
+        && data.archived is bool
+        && isValidMessagesList(data.messages)
+        && data.clientCreatedAt is number && data.clientCreatedAt >= 0
+        && data.clientUpdatedAt is number && data.clientUpdatedAt >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // 5. Validation Blueprint: SmartMemory
+    function isValidSmartMemory(data, userId, memoryId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'content', 'category', 'pinned',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'content', 'category', 'pinned', 'autoExtracted',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == memoryId
+        && isValidId(data.userId)
+        && data.userId == request.auth.uid
+        && data.userId == userId
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 20000
+        && isValidMemoryCategory(data.category)
+        && data.pinned is bool
+        && (!('autoExtracted' in data) || data.autoExtracted is bool)
+        && data.clientCreatedAt is number && data.clientCreatedAt >= 0
+        && data.clientUpdatedAt is number && data.clientUpdatedAt >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // 6. Private User Profile & Synced Preferences (/users/{userId})
+    match /users/{userId} {
+      // Strictly owner-only PII read; never allow listing all users
+      allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update Profile, AI Routing, Personalization & Preferences
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'email', 'photoURL',
+            'theme', 'accentColor', 'language', 'model',
+            'routingMode', 'reasoningMode', 'preferredProvider',
+            'responseLength', 'responseStyle', 'learningPreference',
+            'memoryEnabled', 'reducedMotion', 'showProviderSwitchNotice',
+            'voiceTone', 'voiceRate', 'voiceVolume',
+            'autoSpeak', 'webSearchDefault', 'customInstructions',
+            'memories', 'emotionalMode', 'emotionalTone',
+            'chatLockPinHash', 'chatLockSecurityQuestion', 'chatLockSecurityAnswerHash',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
+
+      // 7. Private Cloud-Synced Conversations (/users/{userId}/conversations/{conversationId})
+      match /conversations/{conversationId} {
+        allow get: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(conversationId)
+          && isOwner(userId)
+          && (resource == null || existing().userId == request.auth.uid);
+
+        // Secure List Query: explicitly evaluates resource.data with zero get()/exists() calls
+        allow list: if isSignedIn()
+          && isOwner(userId)
+          && resource.data.userId == request.auth.uid;
+
+        // Master Gate: parent /users/{userId} must exist before creating conversations
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(conversationId)
+          && isOwner(userId)
+          && isValidConversation(incoming(), userId, conversationId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(conversationId)
+          && isOwner(userId)
+          && existing().userId == request.auth.uid
+          && isValidConversation(incoming(), userId, conversationId)
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'model', 'locked', 'archived',
+              'messages', 'clientUpdatedAt', 'updatedAt'
+            ])
+          )
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(conversationId)
+          && isOwner(userId)
+          && (resource == null || existing().userId == request.auth.uid);
+      }
+
+      // 8. Private Smart Memory 2.0 Entries (/users/{userId}/memories/{memoryId})
+      match /memories/{memoryId} {
+        allow get: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(memoryId)
+          && isOwner(userId)
+          && (resource == null || existing().userId == request.auth.uid);
+
+        allow list: if isSignedIn()
+          && isOwner(userId)
+          && resource.data.userId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(memoryId)
+          && isOwner(userId)
+          && isValidSmartMemory(incoming(), userId, memoryId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(memoryId)
+          && isOwner(userId)
+          && existing().userId == request.auth.uid
+          && isValidSmartMemory(incoming(), userId, memoryId)
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'content', 'category', 'pinned', 'autoExtracted',
+              'clientUpdatedAt', 'updatedAt'
+            ])
+          )
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(memoryId)
+          && isOwner(userId)
+          && (resource == null || existing().userId == request.auth.uid);
+      }
+    }
+  }
+}

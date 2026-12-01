@@ -1,0 +1,357 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user account and synced NOVA preferences stored privately per user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the account owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name from Google profile.",
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified account email address (owner-only PII).",
+          "maxLength": 254
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Optional user profile photo URL.",
+          "maxLength": 500
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["light", "dark", "system"],
+          "description": "Active light, dark, or system default theme preference.",
+          "maxLength": 10
+        },
+        "accentColor": {
+          "type": "string",
+          "enum": [
+            "teal",
+            "rose",
+            "violet",
+            "ocean",
+            "emerald",
+            "amber",
+            "coral",
+            "indigo",
+            "fuchsia",
+            "crimson",
+            "cyan",
+            "gold"
+          ],
+          "description": "Selected multi-color UI accent theme.",
+          "maxLength": 20
+        },
+        "language": {
+          "type": "string",
+          "enum": ["auto", "en", "hi", "hinglish"],
+          "description": "Preferred conversation language.",
+          "maxLength": 16
+        },
+        "model": {
+          "type": "string",
+          "description": "Preferred AI model identifier or auto.",
+          "maxLength": 100
+        },
+        "routingMode": {
+          "type": "string",
+          "enum": ["auto", "manual"],
+          "description": "Automatic smart router vs manual provider/model selection.",
+          "maxLength": 16
+        },
+        "reasoningMode": {
+          "type": "string",
+          "enum": ["fast", "balanced", "thinking"],
+          "description": "Preferred AI speed vs advanced thinking mode.",
+          "maxLength": 16
+        },
+        "preferredProvider": {
+          "type": "string",
+          "enum": ["auto", "groq", "pollinations", "nvidia", "mistral", "huggingface", "gemini", "sambanova", "cerebras", "openrouter", "custom"],
+          "description": "Preferred primary AI provider when overriding default priority.",
+          "maxLength": 20
+        },
+        "responseLength": {
+          "type": "string",
+          "enum": ["concise", "balanced", "detailed"],
+          "description": "Preferred response length.",
+          "maxLength": 16
+        },
+        "responseStyle": {
+          "type": "string",
+          "enum": ["casual", "balanced", "formal"],
+          "description": "Preferred formal or casual tone.",
+          "maxLength": 16
+        },
+        "learningPreference": {
+          "type": "string",
+          "enum": ["step-by-step", "examples", "deep-theory", "quick-summary"],
+          "description": "Preferred learning and explanation format.",
+          "maxLength": 24
+        },
+        "memoryEnabled": {
+          "type": "boolean",
+          "description": "Whether Smart Memory 2.0 is active."
+        },
+        "reducedMotion": {
+          "type": "boolean",
+          "description": "Whether reduced motion accessibility setting is active."
+        },
+        "showProviderSwitchNotice": {
+          "type": "boolean",
+          "description": "Whether to show subtle notice when AI failover switches providers."
+        },
+        "voiceTone": {
+          "type": "string",
+          "enum": ["nova-studio", "nova-expressive", "nova-calm"],
+          "description": "Selected NOVA female voice preset.",
+          "maxLength": 32
+        },
+        "voiceRate": {
+          "type": "number",
+          "description": "Speech playback rate multiplier."
+        },
+        "voiceVolume": {
+          "type": "number",
+          "description": "Speech playback volume level."
+        },
+        "autoSpeak": {
+          "type": "boolean",
+          "description": "Whether NOVA automatically reads replies aloud."
+        },
+        "webSearchDefault": {
+          "type": "boolean",
+          "description": "Whether live web search is active by default."
+        },
+        "customInstructions": {
+          "type": "string",
+          "description": "User custom instructions for NOVA.",
+          "maxLength": 50000
+        },
+        "memories": {
+          "type": "array",
+          "description": "Bounded list of up to 200 saved memory strings."
+        },
+        "emotionalMode": {
+          "type": "boolean",
+          "description": "Whether Emotional Mode (true) or Normal Mode (false) is active."
+        },
+        "emotionalTone": {
+          "type": "string",
+          "enum": ["empathetic", "cheerful", "calm", "poetic"],
+          "description": "Emotional Mode tone style.",
+          "maxLength": 20
+        },
+        "chatLockPinHash": {
+          "type": "string",
+          "description": "Salted hash of user chat lock PIN for multi-device consistency.",
+          "maxLength": 64
+        },
+        "chatLockSecurityQuestion": {
+          "type": "string",
+          "description": "User-selected or custom security question for safe PIN recovery and locked chat protection.",
+          "maxLength": 200
+        },
+        "chatLockSecurityAnswerHash": {
+          "type": "string",
+          "description": "Salted hash of normalized security question answer.",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "theme",
+        "accentColor",
+        "emotionalMode",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudConversation": {
+      "title": "CloudConversation",
+      "description": "Cloud-synced NOVA chat thread stored privately under the owning user.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Conversation document ID matching path variable.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "description": "Owning Firebase Auth UID matching parent userId.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Conversation title.",
+          "maxLength": 160
+        },
+        "model": {
+          "type": "string",
+          "description": "AI model used for the conversation.",
+          "maxLength": 100
+        },
+        "locked": {
+          "type": "boolean",
+          "description": "Whether the conversation is PIN-locked."
+        },
+        "archived": {
+          "type": "boolean",
+          "description": "Whether the conversation is archived."
+        },
+        "messages": {
+          "type": "array",
+          "description": "Bounded list of up to 200 sanitized conversation messages."
+        },
+        "clientCreatedAt": {
+          "type": "number",
+          "description": "Client creation epoch milliseconds for cross-device ordering."
+        },
+        "clientUpdatedAt": {
+          "type": "number",
+          "description": "Client update epoch milliseconds for cross-device conflict resolution."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "title",
+        "locked",
+        "archived",
+        "messages",
+        "clientCreatedAt",
+        "clientUpdatedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SmartMemory": {
+      "title": "SmartMemory",
+      "description": "Structured Smart Memory 2.0 record stored privately under the owning user.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Memory document ID matching path variable.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "description": "Owning Firebase Auth UID matching parent userId.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "content": {
+          "type": "string",
+          "description": "User preference, instruction, personalization note, project context, or fact.",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "category": {
+          "type": "string",
+          "enum": ["preference", "style", "instruction", "project", "fact"],
+          "description": "Smart Memory category.",
+          "maxLength": 20
+        },
+        "pinned": {
+          "type": "boolean",
+          "description": "Whether this memory is pinned for priority retrieval."
+        },
+        "autoExtracted": {
+          "type": "boolean",
+          "description": "Whether this memory was extracted automatically from chat."
+        },
+        "clientCreatedAt": {
+          "type": "number",
+          "description": "Client creation epoch milliseconds."
+        },
+        "clientUpdatedAt": {
+          "type": "number",
+          "description": "Client update epoch milliseconds."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "content",
+        "category",
+        "pinned",
+        "clientCreatedAt",
+        "clientUpdatedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Private user profile and synced NOVA settings (owner-only read/write)."
+    },
+    "/users/{userId}/conversations/{conversationId}": {
+      "schema": {
+        "$ref": "#/entities/CloudConversation"
+      },
+      "description": "Private cloud-synced chat conversations belonging exclusively to the parent user."
+    },
+    "/users/{userId}/memories/{memoryId}": {
+      "schema": {
+        "$ref": "#/entities/SmartMemory"
+      },
+      "description": "Private Smart Memory 2.0 entries belonging exclusively to the parent user."
+    }
+  }
+}

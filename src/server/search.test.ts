@@ -1,0 +1,374 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  searchWeb,
+  searchWebWithMeta,
+  decideWebSearchNeed,
+  parseGoogleNewsRssXml,
+  parseDuckDuckGoHtml,
+  parseBingShoppingHtml,
+  extractResultsFromGroqExecutedTools,
+  cleanSearchQuery,
+  isSafePublicHttpUrl,
+} from './search.ts';
+import { extractShoppingPreferences, researchProducts } from './productResearch.ts';
+import { analyzeCapabilities, buildCapabilityDirectives } from './intelligenceOrchestrator.ts';
+import { extractFollowUpsPayload, buildFallbackFollowUps } from '../utils/followUpParser.ts';
+
+test('decideWebSearchNeed auto-triggers live news even when Web Search toggle is OFF', () => {
+  const hinglishNews = decideWebSearchNeed('news batao', { enableWebSearch: false });
+  assert.equal(hinglishNews.shouldSearch, true);
+  assert.equal(hinglishNews.mode, 'news');
+
+  const hindiNews = decideWebSearchNeed('आज की ताज़ा खबर बताओ', { enableWebSearch: false });
+  assert.equal(hindiNews.shouldSearch, true);
+  assert.equal(hindiNews.mode, 'news');
+  assert.equal(hindiNews.isHindiScript, true);
+
+  const topicNews = decideWebSearchNeed('aaj ki cricket news batao', { enableWebSearch: false });
+  assert.equal(topicNews.shouldSearch, true);
+  assert.equal(topicNews.mode, 'news');
+  assert.equal(topicNews.cleanedQuery.toLowerCase(), 'cricket');
+});
+
+test('decideWebSearchNeed auto-triggers Product Research Mode and contextual shopping follow-ups', () => {
+  const directBuy = decideWebSearchNeed('best wireless earbuds under 1500', {
+    enableWebSearch: false,
+  });
+  assert.equal(directBuy.shouldSearch, true);
+  assert.equal(directBuy.mode, 'product');
+
+  const followUpWithHistory = decideWebSearchNeed('₹800 ke andar dikhao', {
+    enableWebSearch: false,
+    recentMessages: [
+      { role: 'user', content: 'best wireless earbuds under 1500' },
+      { role: 'assistant', content: 'Here are the top earbuds...' },
+    ],
+  });
+  assert.equal(followUpWithHistory.shouldSearch, true);
+  assert.equal(followUpWithHistory.mode, 'product');
+
+  const betterOpts = decideWebSearchNeed('Better options dikhao', {
+    enableWebSearch: false,
+    recentMessages: [
+      { role: 'user', content: 'best running shoes on Flipkart under 2000' },
+      { role: 'assistant', content: 'Here are the top running shoes...' },
+    ],
+  });
+  assert.equal(betterOpts.shouldSearch, true);
+  assert.equal(betterOpts.mode, 'product');
+
+  // Natural Hinglish & Hindi shopping queries without "best" or "₹"
+  const hinglishShoes = decideWebSearchNeed('1000 ke andar running shoes batao', {
+    enableWebSearch: false,
+  });
+  assert.equal(hinglishShoes.shouldSearch, true);
+  assert.equal(hinglishShoes.mode, 'product');
+
+  const sizeShoes = decideWebSearchNeed('mujhe size 8 sprinting shoes chahiye', {
+    enableWebSearch: false,
+  });
+  assert.equal(sizeShoes.shouldSearch, true);
+  assert.equal(sizeShoes.mode, 'product');
+
+  const hindiShoes = decideWebSearchNeed('1000 रुपये के अंदर रनिंग शूज बताओ साइज 8', {
+    enableWebSearch: false,
+  });
+  assert.equal(hindiShoes.shouldSearch, true);
+  assert.equal(hindiShoes.mode, 'product');
+  const hindiPrefs = extractShoppingPreferences([
+    { role: 'user', content: '1000 रुपये के अंदर रनिंग शूज बताओ साइज 8' },
+  ]);
+  assert.equal(hindiPrefs.maxPriceInr, 1000);
+  assert.equal(hindiPrefs.sizeOrVariant, 'Size 8');
+});
+
+test('decideWebSearchNeed auto-triggers Hinglish explicit web search & real-world factual lookups', () => {
+  const dundh = decideWebSearchNeed('dundh ke batao ISRO next lunar mission', {
+    enableWebSearch: false,
+  });
+  assert.equal(dundh.shouldSearch, true);
+  assert.equal(dundh.mode, 'web');
+
+  const webPar = decideWebSearchNeed('web par dhundh ke batao UPSC CSE 2026 exam date', {
+    enableWebSearch: false,
+  });
+  assert.equal(webPar.shouldSearch, true);
+  assert.equal(webPar.mode, 'web');
+
+  const netPe = decideWebSearchNeed('net pe pata karo Bharat ka current RBI governor kaun hai', {
+    enableWebSearch: false,
+  });
+  assert.equal(netPe.shouldSearch, true);
+  assert.equal(netPe.mode, 'web');
+});
+
+test('parseDuckDuckGoHtml preserves snippets after nested result__extras divs & extractResultsFromGroqExecutedTools parses tool results', () => {
+  const ddgHtml = `
+    <div class="result results_links results_links_deep web-result">
+      <div class="links_main links_deep result__body">
+        <h2 class="result__title">
+          <a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fwww.isro.gov.in%2Fmission.html">ISRO Mission Update</a>
+        </h2>
+        <div class="result__extras">
+          <div class="result__extras__url"><a class="result__url" href="#">www.isro.gov.in/mission.html</a></div>
+        </div>
+        <a class="result__snippet" href="#">Official schedule and launch timeline for upcoming lunar and Gaganyaan missions.</a>
+      </div>
+    </div>`;
+
+  const ddgParsed = parseDuckDuckGoHtml(ddgHtml, 5);
+  assert.equal(ddgParsed.length, 1);
+  assert.equal(ddgParsed[0].url, 'https://www.isro.gov.in/mission.html');
+  assert.ok(ddgParsed[0].snippet.includes('Official schedule and launch timeline'));
+
+  const groqTools = [
+    {
+      type: 'browser_search',
+      search_results: {
+        results: [
+          {
+            title: 'KILLER Running Shoes - Flipkart',
+            url: 'https://www.flipkart.com/killer-running-shoes/p/itm123',
+            content: '₹998, 4.2 stars, 19,793 ratings, Size 8 in stock.',
+          },
+          {
+            title: 'Blocked Private Host',
+            url: 'http://127.0.0.1:8080/internal',
+            content: 'Should never pass SSRF filter',
+          },
+        ],
+      },
+      browser_results: [
+        {
+          title: 'Sparx SM 676 - Flipkart',
+          url: 'https://www.flipkart.com/sparx-sm-676/p/itm456',
+          content: '₹863, 4.0 stars, 3,897 ratings.',
+        },
+      ],
+    },
+  ];
+
+  const groqParsed = extractResultsFromGroqExecutedTools(groqTools, 6);
+  assert.equal(groqParsed.length, 2);
+  assert.equal(groqParsed[0].url, 'https://www.flipkart.com/killer-running-shoes/p/itm123');
+  assert.ok(groqParsed[0].snippet.includes('₹998'));
+  assert.equal(groqParsed[1].url, 'https://www.flipkart.com/sparx-sm-676/p/itm456');
+});
+
+test('parseBingShoppingHtml extracts real INR prices, ratings, review counts, sellers, and eager/lazy OPAC photos', () => {
+  const sampleHtml = `<html><body><ul>
+    <li class="br-item">
+      <a class="br-titlelink" href="/shop/productpage?q=killer+shoes">
+        <div class="br-title"><span title="KILLER Lightweight Running Shoes">KILLER</span></div>
+      </a>
+      <img src="https://th.bing.com/th?id=OPAC.eager123&amp;w=220" alt="KILLER Lightweight Running Shoes" />
+      <div class="pd-price"><span>₹998</span></div>
+      <span class="rating-num">4.2</span>
+      <span class="review-cnt">19,793</span>
+      <span class="br-seller">flipkart.com</span>
+    </li>
+    <li class="br-item">
+      <a class="br-titlelink" href="https://www.amazon.in/dp/B09SPARX676">
+        <div class="br-title"><span title="Sparx SM 676 Men Running Shoes">Sparx SM 676</span></div>
+      </a>
+      <div class="rms_iac" data-src="https://th.bing.com/th?id=OPAC.lazy456&amp;w=220"></div>
+      <div class="pd-price"><span>&#8377; 863.00</span></div>
+      <span class="rating-num">4.1</span>
+      <span class="review-cnt">3.8K+</span>
+      <span class="br-seller">Amazon.in</span>
+    </li>
+  </ul></body></html>`;
+
+  const parsed = parseBingShoppingHtml(sampleHtml, 10);
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0].title, 'KILLER Lightweight Running Shoes');
+  assert.equal(parsed[0].price, '₹998');
+  assert.equal(parsed[0].numPrice, 998);
+  assert.equal(parsed[0].rating, '4.2');
+  assert.equal(parsed[0].reviewCount, '19,793 ratings');
+  assert.equal(parsed[0].seller, 'Flipkart');
+  assert.equal(parsed[0].imageUrl, 'https://th.bing.com/th?id=OPAC.eager123&w=220');
+  assert.equal(parsed[0].productUrl, 'https://www.bing.com/shop/productpage?q=killer+shoes');
+
+  assert.equal(parsed[1].title, 'Sparx SM 676 Men Running Shoes');
+  assert.equal(parsed[1].price, '₹863');
+  assert.equal(parsed[1].numPrice, 863);
+  assert.equal(parsed[1].rating, '4.1');
+  assert.equal(parsed[1].reviewCount, '3.8K+ ratings');
+  assert.equal(parsed[1].seller, 'Amazon');
+  assert.equal(parsed[1].imageUrl, 'https://th.bing.com/th?id=OPAC.lazy456&w=220');
+  assert.equal(parsed[1].productUrl, 'https://www.amazon.in/dp/B09SPARX676');
+});
+
+test('decideWebSearchNeed auto-triggers Deep Research and SSRF-safe URL Reading', () => {
+  const deep = decideWebSearchNeed('do a deep research report on solid state batteries in India', {
+    enableWebSearch: false,
+  });
+  assert.equal(deep.shouldSearch, true);
+  assert.equal(deep.mode, 'deep_research');
+
+  const voterDeep = decideWebSearchNeed('Bihar Patna voter list 2025 download', {
+    enableWebSearch: false,
+  });
+  assert.equal(voterDeep.shouldSearch, true);
+  assert.equal(voterDeep.mode, 'deep_research');
+
+  const publicUrl = decideWebSearchNeed('summarize https://en.wikipedia.org/wiki/ISRO', {
+    enableWebSearch: false,
+  });
+  assert.equal(publicUrl.shouldSearch, true);
+  assert.equal(publicUrl.mode, 'url_read');
+  assert.equal(publicUrl.targetUrl, 'https://en.wikipedia.org/wiki/ISRO');
+
+  assert.equal(isSafePublicHttpUrl('http://127.0.0.1:3000/api/status'), false);
+  assert.equal(isSafePublicHttpUrl('http://localhost:3000'), false);
+  assert.equal(isSafePublicHttpUrl('http://169.254.169.254/latest/meta-data/'), false);
+  assert.equal(isSafePublicHttpUrl('http://192.168.1.1/admin'), false);
+  assert.equal(isSafePublicHttpUrl('http://[::1]:3000/internal'), false);
+  assert.equal(isSafePublicHttpUrl('http://[fe80::1]/secret'), false);
+  assert.equal(isSafePublicHttpUrl('https://www.flipkart.com/'), true);
+  assert.equal(isSafePublicHttpUrl('https://voters.eci.gov.in/'), true);
+});
+
+test('decideWebSearchNeed suppresses web fetching on casual chat, personal memory, coding, and math even when toggle is ON', () => {
+  const greeting = decideWebSearchNeed('hi kaise ho', { enableWebSearch: true });
+  assert.equal(greeting.shouldSearch, false);
+  assert.equal(greeting.mode, 'none');
+
+  const personal = decideWebSearchNeed('mere bare me kya jante ho?', { enableWebSearch: true });
+  assert.equal(personal.shouldSearch, false);
+
+  const coding = decideWebSearchNeed('write a React navbar component with Tailwind', {
+    enableWebSearch: true,
+    isCoding: true,
+  });
+  assert.equal(coding.shouldSearch, false);
+
+  const math = decideWebSearchNeed('solve x^2 + 5x + 6 = 0', {
+    enableWebSearch: true,
+    isMath: true,
+  });
+  assert.equal(math.shouldSearch, false);
+
+  // Explicit online search on coding SHOULD still be allowed
+  const explicitCodingSearch = decideWebSearchNeed('search online for React 19 latest release notes', {
+    enableWebSearch: false,
+    isCoding: true,
+  });
+  assert.equal(explicitCodingSearch.shouldSearch, true);
+  assert.equal(explicitCodingSearch.mode, 'web');
+});
+
+test('extractShoppingPreferences remembers product, updates budget, platform, variant, features & rejected brands', () => {
+  const prefs = extractShoppingPreferences([
+    { role: 'user', content: 'best wireless ANC earbuds under ₹1500 on Flipkart' },
+    { role: 'assistant', content: 'Here are the top earbuds...' },
+    { role: 'user', content: 'no boAt, ₹800 ke andar dikhao' },
+  ]);
+
+  assert.ok(prefs.productQuery.toLowerCase().includes('earbuds'));
+  assert.equal(prefs.maxPriceInr, 800);
+  assert.equal(prefs.preferredPlatform, 'Flipkart');
+  assert.ok(prefs.requiredFeatures.includes('ANC'));
+  assert.ok(prefs.rejectedProducts.some((r) => r.toLowerCase().includes('boat')));
+});
+
+test('extractFollowUpsPayload strips complete & partial streaming tags and filters Skip for now', () => {
+  const raw =
+    'Here is my #1 pick for your budget.\n\n[FOLLOWUPS:["In products ka comparison karo","₹800 ke andar dikhao","Skip for now","Best deal find karo"]]';
+  const parsed = extractFollowUpsPayload(raw);
+  assert.equal(parsed.cleanText, 'Here is my #1 pick for your budget.');
+  assert.deepEqual(parsed.followUps, [
+    'In products ka comparison karo',
+    '₹800 ke andar dikhao',
+    'Best deal find karo',
+  ]);
+
+  // Partial streaming safety: never leak unfinished tag
+  const streaming = 'Great choice for daily use.\n[FOLLOWUPS:["Compare these';
+  const partial = extractFollowUpsPayload(streaming);
+  assert.equal(partial.cleanText, 'Great choice for daily use.');
+  assert.deepEqual(partial.followUps, []);
+
+  const fallback = buildFallbackFollowUps({
+    userQuery: 'best earbuds ₹1200 ke andar dikhao',
+    mode: 'product',
+    budgetInr: 1200,
+    assistantReplyLength: 240,
+  });
+  assert.equal(fallback.length, 3);
+  assert.ok(fallback.some((s) => s.includes('₹900')));
+});
+
+test('analyzeCapabilities auto-activates Study, Data Analysis, File Intelligence, and Advanced Thinking', () => {
+  const physics = analyzeCapabilities([
+    { role: 'user', content: 'Explain Kirchhoff law and derive the loop equation for JEE Physics with MCQs' },
+  ]);
+  assert.equal(physics.isStudy, true);
+  assert.equal(physics.studySubject, 'Physics');
+  assert.equal(physics.wantsQuizOrPractice, true);
+  assert.equal(physics.needsAdvancedThinking, true);
+  assert.ok(buildCapabilityDirectives(physics).includes('STUDY INTELLIGENCE ACTIVE'));
+
+  const excel = analyzeCapabilities([
+    {
+      role: 'user',
+      content: 'Summarize sales trends\n\n[ATTACHED FILE: sales.xlsx (application/vnd.ms-excel, category: spreadsheet)]\n[Spreadsheet Analysis for sales.xlsx]',
+    },
+  ]);
+  assert.equal(excel.hasAttachedFile, true);
+  assert.equal(excel.hasSpreadsheetFile, true);
+  assert.equal(excel.isDataAnalysis, true);
+  assert.ok(buildCapabilityDirectives(excel).includes('DATA ANALYSIS INTELLIGENCE ACTIVE'));
+});
+
+test('parseGoogleNewsRssXml parses headlines, publishers, dates, and URLs cleanly', () => {
+  const sampleXml = `<?xml version="1.0" encoding="UTF-8"?>
+  <rss version="2.0"><channel>
+    <item>
+      <title>ISRO announces new lunar mission timeline - The Hindu</title>
+      <link>https://news.google.com/rss/articles/abc123</link>
+      <pubDate>Thu, 20 Nov 2026 09:30:00 GMT</pubDate>
+      <source url="https://www.thehindu.com">The Hindu</source>
+      <description>&lt;a href="https://news.google.com/rss/articles/abc123"&gt;ISRO announces new lunar mission timeline&lt;/a&gt;</description>
+    </item>
+  </channel></rss>`;
+
+  const parsed = parseGoogleNewsRssXml(sampleXml, 5);
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].title, 'ISRO announces new lunar mission timeline');
+  assert.equal(parsed[0].source, 'The Hindu');
+  assert.equal(parsed[0].url, 'https://news.google.com/rss/articles/abc123');
+  assert.ok(parsed[0].snippet.includes('Source: The Hindu'));
+});
+
+test('cleanSearchQuery strips Hinglish conversational filler cleanly', () => {
+  assert.equal(cleanSearchQuery('aaj ki tech news batao bhai please'), 'tech');
+  assert.equal(cleanSearchQuery('news batao'), '');
+});
+
+test('searchWeb, searchWebWithMeta & researchProducts handle live queries safely', async () => {
+  const emptyResults = await searchWeb('', 3);
+  assert.ok(Array.isArray(emptyResults), 'Should return an array');
+
+  const newsRes = await searchWebWithMeta('news batao', 4, { mode: 'news' });
+  assert.ok(Array.isArray(newsRes.results), 'Should return an array of news results');
+  if (newsRes.results.length > 0) {
+    assert.equal(newsRes.available, true);
+    assert.ok(newsRes.results[0].title.length > 5);
+    assert.ok(newsRes.results[0].url.startsWith('http'));
+  }
+
+  const prodRes = await researchProducts({
+    query: 'best wireless earbuds under 1500',
+    messages: [{ role: 'user', content: 'best wireless earbuds under 1500' }],
+  });
+  assert.ok(Array.isArray(prodRes.products), 'Should return product array');
+  if (prodRes.products.length > 0) {
+    assert.equal(prodRes.available, true);
+    assert.ok(prodRes.products[0].productUrl.startsWith('http'));
+    assert.equal(prodRes.products[0].badge, 'BEST PICK');
+  }
+});
+

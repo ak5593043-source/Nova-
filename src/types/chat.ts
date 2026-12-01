@@ -1,0 +1,217 @@
+export interface AttachedFile {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
+  text?: string;
+  isImage?: boolean;
+  base64Data?: string;
+  category?:
+    | 'document'
+    | 'spreadsheet'
+    | 'presentation'
+    | 'data'
+    | 'image'
+    | 'audio'
+    | 'video'
+    | 'archive'
+    | 'code'
+    | 'other';
+  metadata?: Record<string, any>;
+}
+
+export interface SearchSource {
+  title: string;
+  url: string;
+  snippet: string;
+}
+
+export interface GeneratedImage {
+  dataUrl: string;
+  mimeType: string;
+  prompt?: string;
+  model?: string;
+}
+
+export interface VisualReferenceImage {
+  id: string;
+  title: string;
+  imageUrl: string;
+  thumbnailUrl?: string;
+  sourceUrl: string;
+  sourceName: string;
+}
+
+export interface ProductCardItem {
+  id: string;
+  name: string;
+  brand?: string;
+  price?: string;
+  rating?: string;
+  reviewCount?: string;
+  badge?: 'BEST PICK' | 'BEST VALUE';
+  variantInfo?: string;
+  imageUrl?: string;
+  productUrl: string;
+  platform: string;
+  snippet?: string;
+}
+
+export interface Message {
+  id: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  timestamp: number;
+  attachedFiles?: AttachedFile[];
+  generatedImages?: GeneratedImage[];
+  visualImages?: VisualReferenceImage[];
+  sources?: SearchSource[];
+  products?: ProductCardItem[];
+  followUps?: string[];
+  isStreaming?: boolean;
+  isImageGenerating?: boolean;
+  imageProgress?: number;
+  imageProgressStage?: string;
+  imageProgressEngine?: string;
+  streamingPhase?: string;
+  streamingPhaseKind?: 'understanding' | 'council' | 'search' | 'thinking' | 'writing' | 'generating';
+  councilStatus?: 'completed' | 'partial';
+  councilCategory?: string;
+  councilNote?: string;
+  error?: string;
+  modelUsed?: string;
+  providerUsed?: string;
+  switchedFromProvider?: string;
+  switchReason?: string;
+}
+
+export interface Conversation {
+  id: string;
+  title: string;
+  customTitle?: boolean;
+  createdAt: number;
+  updatedAt: number;
+  messages: Message[];
+  model?: string;
+  locked?: boolean;
+  archived?: boolean;
+}
+
+export type ThemeMode = 'light' | 'dark' | 'system';
+
+export type AccentColor =
+  | 'teal'
+  | 'rose'
+  | 'violet'
+  | 'ocean'
+  | 'emerald'
+  | 'amber'
+  | 'coral'
+  | 'indigo'
+  | 'fuchsia'
+  | 'crimson'
+  | 'cyan'
+  | 'gold';
+
+export type VoiceTonePreset = 'nova-studio' | 'nova-expressive' | 'nova-calm';
+
+export type EmotionalTone = 'empathetic' | 'cheerful' | 'calm' | 'poetic';
+
+export type ProviderId =
+  | 'groq'
+  | 'pollinations'
+  | 'nvidia'
+  | 'mistral'
+  | 'gemini'
+  | 'openrouter'
+  | 'sambanova';
+
+export type ReasoningMode = 'fast' | 'balanced' | 'thinking';
+
+export type RoutingMode = 'auto' | 'manual';
+
+export type ResponseLength = 'concise' | 'balanced' | 'detailed';
+
+export type ResponseStyle = 'casual' | 'balanced' | 'formal';
+
+export type LearningPreference = 'step-by-step' | 'examples' | 'deep-theory' | 'quick-summary';
+
+export type SmartMemoryCategory = 'preference' | 'style' | 'instruction' | 'project' | 'fact';
+
+export interface SmartMemoryItem {
+  id: string;
+  content: string;
+  category: SmartMemoryCategory;
+  pinned?: boolean;
+  autoExtracted?: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface UserSettings {
+  theme: ThemeMode;
+  accentColor: AccentColor;
+  model: string;
+  routingMode: RoutingMode;
+  reasoningMode: ReasoningMode;
+  preferredProvider: ProviderId | 'auto';
+  language: 'auto' | 'en' | 'hi' | 'hinglish';
+  responseLength: ResponseLength;
+  responseStyle: ResponseStyle;
+  learningPreference: LearningPreference;
+  voiceURI: string;
+  selectedVoiceId?: string;
+  voiceTone?: VoiceTonePreset;
+  voiceRate: number;
+  voicePitch: number;
+  voiceVolume?: number;
+  preferNeuralVoice: boolean;
+  autoSpeak: boolean;
+  webSearchDefault: boolean;
+  customInstructions: string;
+  memories: string[];
+  smartMemories: SmartMemoryItem[];
+  memoryEnabled: boolean;
+  reducedMotion: boolean;
+  showProviderSwitchNotice: boolean;
+  // Normal Mode (false) vs Emotional Mode (true)
+  emotionalMode?: boolean;
+  emotionalTone?: EmotionalTone;
+  // Chat Lock 4-6 digit PIN hash + mandatory Security Question recovery
+  chatLockPinHash?: string;
+  chatLockSecurityQuestion?: string;
+  chatLockSecurityAnswerHash?: string;
+}
+
+export const DEFAULT_SETTINGS: UserSettings = {
+  theme: 'dark',
+  accentColor: 'teal',
+  model: 'auto',
+  routingMode: 'auto',
+  reasoningMode: 'balanced',
+  preferredProvider: 'auto',
+  language: 'auto',
+  responseLength: 'balanced',
+  responseStyle: 'balanced',
+  learningPreference: 'step-by-step',
+  voiceURI: 'hi-IN-SwaraNeural',
+  selectedVoiceId: 'hi-IN-SwaraNeural',
+  voiceTone: 'nova-studio',
+  voiceRate: 1.0,
+  voicePitch: 1.0,
+  voiceVolume: 1.0,
+  preferNeuralVoice: true,
+  autoSpeak: false,
+  webSearchDefault: false,
+  customInstructions: '',
+  memories: [],
+  smartMemories: [],
+  memoryEnabled: true,
+  reducedMotion: false,
+  showProviderSwitchNotice: true,
+  emotionalMode: false,
+  emotionalTone: 'empathetic',
+  chatLockPinHash: '',
+  chatLockSecurityQuestion: '',
+  chatLockSecurityAnswerHash: '',
+};
