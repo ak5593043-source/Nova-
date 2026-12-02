@@ -1,3 +1,4 @@
+
 name: Build NOVA APK
 
 on:
@@ -10,6 +11,17 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Build Web App and Sync Android Assets
+        run: npm run build:android
 
       - name: Setup Java
         uses: actions/setup-java@v4
