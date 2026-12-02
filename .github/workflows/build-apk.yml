@@ -127,20 +127,59 @@ jobs:
             echo "::error::No debug APK found to inspect."
             exit 1
           fi
-          CERT_INFO=$(keytool -printcert -jarfile "$APK_PATH")
-          SHA1=$(echo "$CERT_INFO" | awk '/SHA1:/ {print $2; exit}')
-          SHA256=$(echo "$CERT_INFO" | awk '/SHA256:/ {print $2; exit}')
+
+          format_hex_colon() {
+            printf '%s' "$1" | tr -d '[:space:]:' | tr '[:lower:]' '[:upper:]' | sed 's/../&:/g; s/:$//'
+          }
+
+          SHA1=""
+          SHA256=""
+
+          # Method 1 (Primary): Android SDK apksigner (reads APK Signature Scheme v1/v2/v3/v4 directly)
+          SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          APKSIGNER=$(find "$SDK_DIR/build-tools" -maxdepth 2 -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$APKSIGNER" ] && [ -x "$APKSIGNER" ]; then
+            CERT_OUT=$("$APKSIGNER" verify --print-certs "$APK_PATH" 2>/dev/null || true)
+            RAW_SHA1=$(printf '%s\n' "$CERT_OUT" | awk '/SHA-1 digest:/ {print $NF; exit}')
+            RAW_SHA256=$(printf '%s\n' "$CERT_OUT" | awk '/SHA-256 digest:/ {print $NF; exit}')
+            if [ -n "$RAW_SHA1" ]; then SHA1=$(format_hex_colon "$RAW_SHA1"); fi
+            if [ -n "$RAW_SHA256" ]; then SHA256=$(format_hex_colon "$RAW_SHA256"); fi
+          fi
+
+          # Method 2 (Fallback): Read cached Android debug keystore directly via keytool
+          if [ -z "$SHA1" ] && [ -f "$HOME/.android/debug.keystore" ]; then
+            KT_OUT=$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -alias androiddebugkey -storepass android -keypass android 2>/dev/null || true)
+            RAW_SHA1=$(printf '%s\n' "$KT_OUT" | awk '/SHA1:/ {print $2; exit}')
+            RAW_SHA256=$(printf '%s\n' "$KT_OUT" | awk '/SHA256:/ {print $2; exit}')
+            if [ -n "$RAW_SHA1" ]; then SHA1=$(format_hex_colon "$RAW_SHA1"); fi
+            if [ -n "$RAW_SHA256" ]; then SHA256=$(format_hex_colon "$RAW_SHA256"); fi
+          fi
+
+          # Method 3 (Ultimate fallback): Gradle signingReport for debug variant
+          if [ -z "$SHA1" ]; then
+            SR_OUT=$(cd android-app && ./gradlew signingReport --no-daemon 2>/dev/null || true)
+            RAW_SHA1=$(printf '%s\n' "$SR_OUT" | awk '/Variant: debug/{f=1} f && /SHA1:/ {print $2; exit}')
+            RAW_SHA256=$(printf '%s\n' "$SR_OUT" | awk '/Variant: debug/{f=1} f && /SHA-256:/ {print $2; exit}')
+            if [ -n "$RAW_SHA1" ]; then SHA1=$(format_hex_colon "$RAW_SHA1"); fi
+            if [ -n "$RAW_SHA256" ]; then SHA256=$(format_hex_colon "$RAW_SHA256"); fi
+          fi
+
+          if [ -z "$SHA1" ]; then
+            echo "::error::Could not extract Debug SHA-1 fingerprint from APK or debug.keystore."
+            exit 1
+          fi
+
           echo "=== NOVA Debug APK Signing Certificate (Public Digests) ==="
           echo "Package: com.nova.assistant"
           echo "SHA-1:   $SHA1"
-          echo "SHA-256: $SHA256"
+          echo "SHA-256: ${SHA256:-N/A}"
           {
             echo "## NOVA Debug APK Build Summary"
             echo ""
             echo "- **Android Package:** \`com.nova.assistant\`"
             echo "- **Firebase Project:** \`gifted-gasket-r7cdj\`"
             echo "- **Debug SHA-1 (Firebase Console -> Project Settings -> Android app):** \`$SHA1\`"
-            echo "- **Debug SHA-256:** \`$SHA256\`"
+            echo "- **Debug SHA-256:** \`${SHA256:-N/A}\`"
             echo "- **Required Firebase Authorized Domain:** \`appassets.androidplatform.net\`"
           } >> "$GITHUB_STEP_SUMMARY"
 

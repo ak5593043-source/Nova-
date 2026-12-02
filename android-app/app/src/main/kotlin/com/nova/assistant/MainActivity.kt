@@ -45,12 +45,17 @@ import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
+import androidx.credentials.GetCredentialResponse
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.GetCredentialUnsupportedException
 import androidx.credentials.exceptions.NoCredentialException
 import androidx.lifecycle.lifecycleScope
 import androidx.webkit.WebViewAssetLoader
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.File
@@ -310,39 +315,82 @@ class MainActivity : AppCompatActivity() {
 
         lifecycleScope.launch {
             try {
-                val googleIdOption = GetGoogleIdOption.Builder()
-                    .setFilterByAuthorizedAccounts(false)
-                    .setServerClientId(webClientId)
-                    .setAutoSelectEnabled(false)
-                    .build()
-
-                val request = GetCredentialRequest.Builder()
-                    .addCredentialOption(googleIdOption)
+                // Primary flow: explicit "Sign in with Google" full account picker
+                // (avoids One Tap throttling and fresh-install NoCredentialException)
+                val signInWithGoogleOption = GetSignInWithGoogleOption.Builder(webClientId).build()
+                val explicitRequest = GetCredentialRequest.Builder()
+                    .addCredentialOption(signInWithGoogleOption)
                     .build()
 
                 val result = credentialManager.getCredential(
                     context = this@MainActivity,
-                    request = request
+                    request = explicitRequest
                 )
-                val credential = result.credential
-
-                if (credential is CustomCredential &&
-                    credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
-                ) {
-                    val googleCredential = GoogleIdTokenCredential.createFrom(credential.data)
-                    dispatchJsGoogleIdToken(googleCredential.idToken)
-                } else {
-                    dispatchJsGoogleError("Unexpected Google credential type returned.")
-                }
+                handleGoogleCredentialResponse(result)
             } catch (_: GetCredentialCancellationException) {
                 dispatchJsGoogleError("Sign-in cancelled by user.")
-            } catch (_: NoCredentialException) {
-                dispatchJsGoogleError(
-                    "No Google account found on device or SHA-1 fingerprint is not yet registered in Firebase Console."
-                )
-            } catch (e: Exception) {
-                dispatchJsGoogleError(e.localizedMessage ?: "Google Sign-In failed.")
+            } catch (primaryErr: Exception) {
+                if (primaryErr !is NoCredentialException &&
+                    primaryErr !is GetCredentialUnsupportedException
+                ) {
+                    val detail = (primaryErr as? GetCredentialException)
+                        ?.errorMessage?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: primaryErr.localizedMessage
+                        ?: "Google Sign-In failed."
+                    dispatchJsGoogleError(detail)
+                    return@launch
+                }
+
+                // Secondary fallback: general Google ID option
+                try {
+                    val googleIdOption = GetGoogleIdOption.Builder()
+                        .setFilterByAuthorizedAccounts(false)
+                        .setServerClientId(webClientId)
+                        .setAutoSelectEnabled(false)
+                        .build()
+
+                    val fallbackRequest = GetCredentialRequest.Builder()
+                        .addCredentialOption(googleIdOption)
+                        .build()
+
+                    val fallbackResult = credentialManager.getCredential(
+                        context = this@MainActivity,
+                        request = fallbackRequest
+                    )
+                    handleGoogleCredentialResponse(fallbackResult)
+                } catch (_: GetCredentialCancellationException) {
+                    dispatchJsGoogleError("Sign-in cancelled by user.")
+                } catch (fallbackErr: NoCredentialException) {
+                    val reason = fallbackErr.errorMessage?.toString()?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                    val suffix = if (reason != null) " ($reason)" else ""
+                    dispatchJsGoogleError(
+                        "Google Sign-In could not verify this APK. Add the Debug SHA-1 from GitHub Actions Summary in Firebase Console for com.nova.assistant, and ensure a Google account is signed in on this phone.$suffix"
+                    )
+                } catch (fallbackErr: Exception) {
+                    val detail = (fallbackErr as? GetCredentialException)
+                        ?.errorMessage?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: fallbackErr.localizedMessage
+                        ?: "Google Sign-In failed."
+                    dispatchJsGoogleError(detail)
+                }
             }
+        }
+    }
+
+    private fun handleGoogleCredentialResponse(result: GetCredentialResponse) {
+        val credential = result.credential
+        if (credential is CustomCredential &&
+            credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+        ) {
+            try {
+                val googleCredential = GoogleIdTokenCredential.createFrom(credential.data)
+                dispatchJsGoogleIdToken(googleCredential.idToken)
+            } catch (_: GoogleIdTokenParsingException) {
+                dispatchJsGoogleError("Received an invalid Google ID token response.")
+            }
+        } else {
+            dispatchJsGoogleError("Unexpected Google credential type returned.")
         }
     }
 
