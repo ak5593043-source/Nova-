@@ -82,35 +82,14 @@
           });
         }).catch(function() {});
       }
-      // In AI Studio preview environment, HMR WebSocket is not proxied.
-      // Suppress Vite HMR WebSocket connection notices.
+      // Suppress Vite HMR console noise strictly on local/dev preview hosts without altering native WebSocket behavior.
       (function() {
-        if (typeof window !== 'undefined' && window.WebSocket) {
-          var NativeWebSocket = window.WebSocket;
-          window.WebSocket = function(url, protocols) {
-            var ws;
-            try {
-              ws = protocols ? new NativeWebSocket(url, protocols) : new NativeWebSocket(url);
-            } catch (err) {
-              return { addEventListener: function() {}, removeEventListener: function() {}, close: function() {}, send: function() {} };
-            }
-            ws.addEventListener('error', function(e) {
-              e.stopImmediatePropagation();
-            }, true);
-            ws.addEventListener('close', function(e) {
-              e.stopImmediatePropagation();
-            }, true);
-            return ws;
-          };
-          window.WebSocket.prototype = NativeWebSocket.prototype;
-          window.WebSocket.CONNECTING = NativeWebSocket.CONNECTING;
-          window.WebSocket.OPEN = NativeWebSocket.OPEN;
-          window.WebSocket.CLOSING = NativeWebSocket.CLOSING;
-          window.WebSocket.CLOSED = NativeWebSocket.CLOSED;
-        }
+        var host = (typeof window !== 'undefined' && window.location && window.location.hostname) || '';
+        var isDevHost = host === 'localhost' || host === '127.0.0.1' || /^ais-dev-/i.test(host);
+        if (!isDevHost) return;
         window.addEventListener('error', function(e) {
           var msg = (e && (e.message || (e.error && e.error.message))) || '';
-          if (typeof msg === 'string' && (msg.indexOf('WebSocket') !== -1 || msg.indexOf('vite') !== -1)) {
+          if (typeof msg === 'string' && msg.indexOf('vite') !== -1 && msg.indexOf('WebSocket') !== -1) {
             e.stopImmediatePropagation();
             e.preventDefault();
             return true;
@@ -118,15 +97,15 @@
         }, true);
         window.addEventListener('unhandledrejection', function(e) {
           var reason = (e && e.reason) ? String(e.reason.message || e.reason) : '';
-          if (reason.indexOf('WebSocket') !== -1 || reason.indexOf('vite') !== -1) {
+          if (reason.indexOf('vite') !== -1 && reason.indexOf('WebSocket') !== -1) {
             e.stopImmediatePropagation();
             e.preventDefault();
           }
         }, true);
       })();
     </script>
-    <script type="module" crossorigin src="/assets/index-BWBwYFE3.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-DR17cdCt.css">
+    <script type="module" crossorigin src="/assets/index-BD7LKmjz.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-xPRc0GsL.css">
   <link rel="manifest" href="/manifest.webmanifest"></head>
   <body class="bg-[#FAFAF9] dark:bg-[#000000] text-[#18181B] dark:text-[#F4F4F5] antialiased selection:bg-teal-500/20 selection:text-teal-900 dark:selection:text-teal-100 overflow-x-hidden min-h-screen font-sans">
     <div id="root"></div>

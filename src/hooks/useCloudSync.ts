@@ -159,6 +159,7 @@ export function useCloudSync({
   const syncedConvTimestampsRef = useRef<Map<string, number>>(new Map());
   const inFlightUploadsRef = useRef<Set<string>>(new Set());
   const profileReadyRef = useRef<boolean>(false);
+  const ensureProfilePromiseRef = useRef<Promise<boolean> | null>(null);
   const lastUploadedSettingsHashRef = useRef<string>('');
 
   // Immediately hydrate cached user workspace on offline cold start so chats appear with zero delay
@@ -185,98 +186,124 @@ export function useCloudSync({
     }
   }, []);
 
-  const ensureUserProfile = useCallback(async (activeUser: User, currentSettings: UserSettings) => {
-    if (!isOnlineRef.current) return;
-    const userPath = `users/${activeUser.uid}`;
-    const userRef = doc(db, 'users', activeUser.uid);
-    let op: OperationType = OperationType.GET;
-    try {
-      const snap = await getDoc(userRef);
-      const profileFields = buildCloudUserProfileFields(activeUser, currentSettings);
-
-      if (!snap.exists()) {
-        op = OperationType.CREATE;
-        await setDoc(userRef, {
-          ...profileFields,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      } else {
-        const data = snap.data();
-        if (data) {
-          const cloudSettings: Partial<UserSettings> = {
-            theme: data.theme === 'light' || data.theme === 'system' ? data.theme : 'dark',
-            accentColor: resolveAccentColor(data.accentColor),
-            ...(data.language ? { language: data.language } : {}),
-            ...(data.model ? { model: data.model } : {}),
-            ...(data.routingMode ? { routingMode: data.routingMode } : {}),
-            ...(data.reasoningMode ? { reasoningMode: data.reasoningMode } : {}),
-            ...(data.preferredProvider ? { preferredProvider: data.preferredProvider } : {}),
-            ...(data.responseLength ? { responseLength: data.responseLength } : {}),
-            ...(data.responseStyle ? { responseStyle: data.responseStyle } : {}),
-            ...(data.learningPreference ? { learningPreference: data.learningPreference } : {}),
-            ...(typeof data.memoryEnabled === 'boolean' ? { memoryEnabled: data.memoryEnabled } : {}),
-            ...(typeof data.reducedMotion === 'boolean' ? { reducedMotion: data.reducedMotion } : {}),
-            ...(typeof data.showProviderSwitchNotice === 'boolean'
-              ? { showProviderSwitchNotice: data.showProviderSwitchNotice }
-              : {}),
-            ...(data.voiceTone ? { voiceTone: data.voiceTone } : {}),
-            ...(typeof data.voiceRate === 'number' ? { voiceRate: data.voiceRate } : {}),
-            ...(typeof data.voiceVolume === 'number' ? { voiceVolume: data.voiceVolume } : {}),
-            ...(typeof data.autoSpeak === 'boolean' ? { autoSpeak: data.autoSpeak } : {}),
-            ...(typeof data.webSearchDefault === 'boolean'
-              ? { webSearchDefault: data.webSearchDefault }
-              : {}),
-            ...(typeof data.customInstructions === 'string'
-              ? { customInstructions: data.customInstructions }
-              : {}),
-            ...(Array.isArray(data.memories) ? { memories: data.memories } : {}),
-            ...(typeof data.emotionalMode === 'boolean'
-              ? { emotionalMode: data.emotionalMode }
-              : {}),
-            ...(data.emotionalTone ? { emotionalTone: data.emotionalTone } : {}),
-            ...(typeof data.chatLockPinHash === 'string' && data.chatLockPinHash
-              ? { chatLockPinHash: data.chatLockPinHash }
-              : {}),
-            ...(typeof data.chatLockSecurityQuestion === 'string' && data.chatLockSecurityQuestion
-              ? { chatLockSecurityQuestion: data.chatLockSecurityQuestion }
-              : {}),
-            ...(typeof data.chatLockSecurityAnswerHash === 'string' && data.chatLockSecurityAnswerHash
-              ? { chatLockSecurityAnswerHash: data.chatLockSecurityAnswerHash }
-              : {}),
-          };
-          onReceiveSettingsRef.current(cloudSettings);
-        }
+  const ensureUserProfile = useCallback(
+    async (activeUser: User, currentSettings: UserSettings): Promise<boolean> => {
+      if (profileReadyRef.current) return true;
+      if (!isOnlineRef.current) return false;
+      if (ensureProfilePromiseRef.current) {
+        return ensureProfilePromiseRef.current;
       }
-      profileReadyRef.current = true;
-    } catch (error) {
-      if (!isOnlineRef.current || isFirestoreOfflineError(error)) {
+
+      const task = (async (): Promise<boolean> => {
+        const userPath = `users/${activeUser.uid}`;
+        const userRef = doc(db, 'users', activeUser.uid);
+        let op: OperationType = OperationType.GET;
+        try {
+          const snap = await getDoc(userRef);
+          const profileFields = buildCloudUserProfileFields(activeUser, currentSettings);
+
+          if (!snap.exists()) {
+            op = OperationType.CREATE;
+            await setDoc(userRef, {
+              ...profileFields,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            const data = snap.data();
+            if (data) {
+              const cloudSettings: Partial<UserSettings> = {
+                theme: data.theme === 'light' || data.theme === 'system' ? data.theme : 'dark',
+                accentColor: resolveAccentColor(data.accentColor),
+                ...(data.language ? { language: data.language } : {}),
+                ...(data.model ? { model: data.model } : {}),
+                ...(data.routingMode ? { routingMode: data.routingMode } : {}),
+                ...(data.reasoningMode ? { reasoningMode: data.reasoningMode } : {}),
+                ...(data.preferredProvider ? { preferredProvider: data.preferredProvider } : {}),
+                ...(data.responseLength ? { responseLength: data.responseLength } : {}),
+                ...(data.responseStyle ? { responseStyle: data.responseStyle } : {}),
+                ...(data.learningPreference ? { learningPreference: data.learningPreference } : {}),
+                ...(typeof data.memoryEnabled === 'boolean' ? { memoryEnabled: data.memoryEnabled } : {}),
+                ...(typeof data.reducedMotion === 'boolean' ? { reducedMotion: data.reducedMotion } : {}),
+                ...(typeof data.showProviderSwitchNotice === 'boolean'
+                  ? { showProviderSwitchNotice: data.showProviderSwitchNotice }
+                  : {}),
+                ...(data.voiceTone ? { voiceTone: data.voiceTone } : {}),
+                ...(typeof data.voiceRate === 'number' ? { voiceRate: data.voiceRate } : {}),
+                ...(typeof data.voiceVolume === 'number' ? { voiceVolume: data.voiceVolume } : {}),
+                ...(typeof data.autoSpeak === 'boolean' ? { autoSpeak: data.autoSpeak } : {}),
+                ...(typeof data.webSearchDefault === 'boolean'
+                  ? { webSearchDefault: data.webSearchDefault }
+                  : {}),
+                ...(typeof data.customInstructions === 'string'
+                  ? { customInstructions: data.customInstructions }
+                  : {}),
+                ...(Array.isArray(data.memories) ? { memories: data.memories } : {}),
+                ...(typeof data.emotionalMode === 'boolean'
+                  ? { emotionalMode: data.emotionalMode }
+                  : {}),
+                ...(data.emotionalTone ? { emotionalTone: data.emotionalTone } : {}),
+                ...(typeof data.chatLockPinHash === 'string' && data.chatLockPinHash
+                  ? { chatLockPinHash: data.chatLockPinHash }
+                  : {}),
+                ...(typeof data.chatLockSecurityQuestion === 'string' && data.chatLockSecurityQuestion
+                  ? { chatLockSecurityQuestion: data.chatLockSecurityQuestion }
+                  : {}),
+                ...(typeof data.chatLockSecurityAnswerHash === 'string' && data.chatLockSecurityAnswerHash
+                  ? { chatLockSecurityAnswerHash: data.chatLockSecurityAnswerHash }
+                  : {}),
+              };
+              onReceiveSettingsRef.current(cloudSettings);
+            }
+          }
+          profileReadyRef.current = true;
+          setSyncError(null);
+          return true;
+        } catch (error) {
+          if (!isOnlineRef.current || isFirestoreOfflineError(error)) {
+            setSyncState('offline');
+            return false;
+          }
+          if (isSessionExpiredError(error)) {
+            try {
+              await activeUser.getIdToken(true);
+            } catch {
+              setSyncState('error');
+              setSyncError('Your sign-in session expired. Please sign in with Google again.');
+              return false;
+            }
+          }
+          try {
+            handleFirestoreError(error, op, userPath);
+          } catch (wrapped: unknown) {
+            setSyncState('error');
+            setSyncError('Unable to initialize cloud profile. Tap Sync Now to retry.');
+            console.error(wrapped);
+          }
+          return false;
+        } finally {
+          ensureProfilePromiseRef.current = null;
+        }
+      })();
+
+      ensureProfilePromiseRef.current = task;
+      return task;
+    },
+    []
+  );
+
+  const uploadConversation = useCallback(
+    async (activeUser: User, conv: Conversation) => {
+      if (!isOnlineRef.current) {
         setSyncState('offline');
         return;
       }
-      if (isSessionExpiredError(error)) {
-        setSyncState('error');
-        setSyncError('Your sign-in session expired. Please sign in with Google again.');
-        return;
+      if (!profileReadyRef.current) {
+        const ready = await ensureUserProfile(activeUser, settingsRef.current);
+        if (!ready) return;
       }
-      try {
-        handleFirestoreError(error, op, userPath);
-      } catch (wrapped: unknown) {
-        setSyncState('error');
-        setSyncError('Unable to initialize cloud profile. Please try again.');
-        console.error(wrapped);
-      }
-    }
-  }, []);
-
-  const uploadConversation = useCallback(async (activeUser: User, conv: Conversation) => {
-    if (!isOnlineRef.current) {
-      setSyncState('offline');
-      return;
-    }
-    if (!profileReadyRef.current) return;
-    if (!conv.messages || conv.messages.length === 0) return;
-    if (conv.messages.some((m) => m.isStreaming)) return;
+      if (!conv.messages || conv.messages.length === 0) return;
+      if (conv.messages.some((m) => m.isStreaming)) return;
 
     const safeId = sanitizeFirestoreId(conv.id, 'conv');
     if (inFlightUploadsRef.current.has(safeId)) return;
@@ -338,7 +365,9 @@ export function useCloudSync({
     } finally {
       inFlightUploadsRef.current.delete(safeId);
     }
-  }, []);
+    },
+    [ensureUserProfile]
+  );
 
   // Listen to Firebase Auth state and preserve cached session smoothly while offline
   useEffect(() => {
@@ -382,11 +411,13 @@ export function useCloudSync({
         inFlightUploadsRef.current.clear();
         lastUploadedSettingsHashRef.current = '';
         profileReadyRef.current = false;
+        ensureProfilePromiseRef.current = null;
         onAccountChangeRef.current?.(nextUid);
       }
 
       if (!nextFirebaseUser && isOnlineRef.current) {
         profileReadyRef.current = false;
+        ensureProfilePromiseRef.current = null;
         syncedConvTimestampsRef.current.clear();
         inFlightUploadsRef.current.clear();
         lastUploadedSettingsHashRef.current = '';
@@ -422,13 +453,25 @@ export function useCloudSync({
     let cancelled = false;
     let unsubConvs: (() => void) | null = null;
     let unsubProfile: (() => void) | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const bootstrapSync = async () => {
+    const bootstrapSync = async (attempt = 0) => {
       setSyncState('syncing');
       setSyncError(null);
       void refreshAccountUsage();
-      await ensureUserProfile(firebaseUser, settingsRef.current);
+      const ready = await ensureUserProfile(firebaseUser, settingsRef.current);
       if (cancelled || !isOnlineRef.current) return;
+      if (!ready) {
+        const retryDelays = [3000, 8000, 20000];
+        if (attempt < retryDelays.length) {
+          retryTimer = setTimeout(() => {
+            if (!cancelled && isOnlineRef.current) {
+              void bootstrapSync(attempt + 1);
+            }
+          }, retryDelays[attempt]);
+        }
+        return;
+      }
 
       // 1. Live settings listener for multi-device preference sync
       const userPath = `users/${firebaseUser.uid}`;
@@ -585,10 +628,11 @@ export function useCloudSync({
       })();
     };
 
-    void bootstrapSync();
+    void bootstrapSync(0);
 
     return () => {
       cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
       if (unsubConvs) unsubConvs();
       if (unsubProfile) unsubProfile();
     };
@@ -619,8 +663,12 @@ export function useCloudSync({
 
   const syncSettingsToCloud = useCallback(
     async (nextSettings: UserSettings) => {
-      if (!isOnlineRef.current || !firebaseUser || !profileReadyRef.current) {
+      if (!isOnlineRef.current || !firebaseUser) {
         return;
+      }
+      if (!profileReadyRef.current) {
+        const ready = await ensureUserProfile(firebaseUser, nextSettings);
+        if (!ready) return;
       }
       const userPath = `users/${firebaseUser.uid}`;
       const userRef = doc(db, 'users', firebaseUser.uid);
@@ -661,13 +709,17 @@ export function useCloudSync({
         }
       }
     },
-    [firebaseUser]
+    [firebaseUser, ensureUserProfile]
   );
 
   const deleteCloudConversation = useCallback(
     async (convId: string) => {
-      if (!isOnlineRef.current || !firebaseUser || !profileReadyRef.current) {
+      if (!isOnlineRef.current || !firebaseUser) {
         return;
+      }
+      if (!profileReadyRef.current) {
+        const ready = await ensureUserProfile(firebaseUser, settingsRef.current);
+        if (!ready) return;
       }
       const safeId = sanitizeFirestoreId(convId, 'conv');
       const convPath = `users/${firebaseUser.uid}/conversations/${safeId}`;
@@ -686,12 +738,12 @@ export function useCloudSync({
         }
       }
     },
-    [firebaseUser]
+    [firebaseUser, ensureUserProfile]
   );
 
   const deleteAllCloudConversations = useCallback(
     async (ids: string[]) => {
-      if (!isOnlineRef.current || !firebaseUser || !profileReadyRef.current) {
+      if (!isOnlineRef.current || !firebaseUser) {
         return;
       }
       await Promise.all(ids.map((id) => deleteCloudConversation(id)));
@@ -701,7 +753,11 @@ export function useCloudSync({
 
   const upsertCloudMemory = useCallback(
     async (mem: SmartMemoryItem) => {
-      if (!isOnlineRef.current || !firebaseUser || !profileReadyRef.current) return;
+      if (!isOnlineRef.current || !firebaseUser) return;
+      if (!profileReadyRef.current) {
+        const ready = await ensureUserProfile(firebaseUser, settingsRef.current);
+        if (!ready) return;
+      }
       const safeId = sanitizeFirestoreId(mem.id, 'mem');
       const memRef = doc(db, 'users', firebaseUser.uid, 'memories', safeId);
       const fields = buildCloudMemoryFields({ ...mem, id: safeId }, firebaseUser.uid);
@@ -728,12 +784,16 @@ export function useCloudSync({
         console.warn('Smart memory cloud sync note:', error);
       }
     },
-    [firebaseUser]
+    [firebaseUser, ensureUserProfile]
   );
 
   const deleteCloudMemory = useCallback(
     async (memId: string) => {
-      if (!isOnlineRef.current || !firebaseUser || !profileReadyRef.current) return;
+      if (!isOnlineRef.current || !firebaseUser) return;
+      if (!profileReadyRef.current) {
+        const ready = await ensureUserProfile(firebaseUser, settingsRef.current);
+        if (!ready) return;
+      }
       const safeId = sanitizeFirestoreId(memId, 'mem');
       try {
         await deleteDoc(doc(db, 'users', firebaseUser.uid, 'memories', safeId));
@@ -742,7 +802,7 @@ export function useCloudSync({
         console.warn('Smart memory cloud delete note:', error);
       }
     },
-    [firebaseUser]
+    [firebaseUser, ensureUserProfile]
   );
 
   const syncNow = useCallback(async () => {
@@ -751,9 +811,13 @@ export function useCloudSync({
       setSyncError('You are offline. Sync will resume automatically once connected.');
       return;
     }
-    if (!firebaseUser || !profileReadyRef.current) return;
+    if (!firebaseUser) return;
     setSyncState('syncing');
     setSyncError(null);
+    if (!profileReadyRef.current) {
+      const ready = await ensureUserProfile(firebaseUser, settingsRef.current);
+      if (!ready) return;
+    }
     await syncSettingsToCloud(settingsRef.current);
     const localMems = settingsRef.current.smartMemories || [];
     if (localMems.length > 0) {
@@ -765,7 +829,7 @@ export function useCloudSync({
     await Promise.all(validConvs.map((c) => uploadConversation(firebaseUser, c)));
     setLastSyncedAt(Date.now());
     setSyncState('synced');
-  }, [firebaseUser, syncSettingsToCloud, uploadConversation]);
+  }, [firebaseUser, ensureUserProfile, syncSettingsToCloud, upsertCloudMemory, uploadConversation]);
 
   const signInWithGoogle = useCallback(async () => {
     if (!isOnlineRef.current) {

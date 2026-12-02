@@ -13,24 +13,34 @@ import {
   initializeFirestore,
   persistentLocalCache,
   persistentMultipleTabManager,
+  persistentSingleTabManager,
   doc,
   getDocFromServer,
   Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
+import { isNativeAndroidApp } from './utils/apiBase.ts';
 
 const app = initializeApp(firebaseConfig);
 
 function createOfflineCapableFirestore(): Firestore {
+  const inAndroidWebView = isNativeAndroidApp();
   try {
     return initializeFirestore(
       app,
-      {
-        localCache: persistentLocalCache({
-          tabManager: persistentMultipleTabManager(),
-        }),
-        experimentalAutoDetectLongPolling: true,
-      },
+      inAndroidWebView
+        ? {
+            localCache: persistentLocalCache({
+              tabManager: persistentSingleTabManager({ forceOwnership: true }),
+            }),
+            experimentalForceLongPolling: true,
+          }
+        : {
+            localCache: persistentLocalCache({
+              tabManager: persistentMultipleTabManager(),
+            }),
+            experimentalAutoDetectLongPolling: true,
+          },
       firebaseConfig.firestoreDatabaseId
     );
   } catch {
@@ -132,16 +142,26 @@ export async function signInWithGoogleSmart(): Promise<UserCredential> {
  * Returns Authorization Bearer headers for the active signed-in Google user
  * so server-side AI routes automatically isolate and track each account.
  */
-export async function getAuthHeaders(): Promise<Record<string, string>> {
+export async function getAuthHeaders(forceRefresh = false): Promise<Record<string, string>> {
   try {
     const current = auth.currentUser;
     if (!current) return {};
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       return {};
     }
-    const token = await current.getIdToken(false);
+    const token = await current.getIdToken(forceRefresh);
     return token ? { Authorization: `Bearer ${token}` } : {};
   } catch (err) {
+    if (!forceRefresh && !isSessionExpiredError(err)) {
+      try {
+        const refreshed = await auth.currentUser?.getIdToken(true);
+        if (refreshed) {
+          return { Authorization: `Bearer ${refreshed}` };
+        }
+      } catch {
+        // Fall through to warning
+      }
+    }
     if (isSessionExpiredError(err)) {
       console.warn('Firebase auth session expired; user will need to sign in again.');
     }

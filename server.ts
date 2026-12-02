@@ -16,10 +16,11 @@ import {
   warmGroqModelsCache,
 } from './src/server/groq.ts';
 import {
-  resolveRequestAccount,
+  resolveRequestAccountVerified,
   checkAndRecordAccountUsage,
   getAccountUsageSnapshot,
 } from './src/server/apiPool.ts';
+import { authorizeProviderConfigRequest } from './src/server/firebaseTokenVerifier.ts';
 import {
   isConfigurableProviderId,
   setUserProviderKey,
@@ -132,18 +133,32 @@ const ALLOWED_CORS_ORIGINS = new Set([
   'http://127.0.0.1:3000',
 ]);
 
+function isAllowedCorsOrigin(origin: string): boolean {
+  if (ALLOWED_CORS_ORIGINS.has(origin)) return true;
+  try {
+    const parsed = new URL(origin);
+    const host = parsed.hostname.toLowerCase();
+    if (parsed.protocol === 'https:' && host.endsWith('.run.app')) {
+      return true;
+    }
+    if (
+      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+      (host === 'localhost' || host === '127.0.0.1')
+    ) {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
 app.use((req: Request, res: Response, next) => {
   const origin = req.headers.origin;
-  if (
-    origin &&
-    (ALLOWED_CORS_ORIGINS.has(origin) ||
-      origin.endsWith('.run.app') ||
-      origin.startsWith('http://localhost:') ||
-      origin.startsWith('http://127.0.0.1:'))
-  ) {
+  if (origin && isAllowedCorsOrigin(origin)) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
   }
   if (req.method === 'OPTIONS') {
@@ -182,8 +197,8 @@ app.get('/api/status', (_req: Request, res: Response) => {
 });
 
 // Real-Time Multi-AI Provider Health & Routing Status (Settings -> AI Control Center & API Setup)
-app.get('/api/providers/status', (req: Request, res: Response) => {
-  const requestAccount = resolveRequestAccount(req);
+app.get('/api/providers/status', async (req: Request, res: Response) => {
+  const requestAccount = await resolveRequestAccountVerified(req);
   const providers = providerManager.getHealthSnapshots(requestAccount.accountId);
   const imageProvider = getImageProviderStatus();
   res.json({
@@ -231,32 +246,24 @@ app.get('/api/image-proxy', async (req: Request, res: Response) => {
   }
 });
 
-// Helper: verify same-origin or authenticated Bearer header on sensitive config mutations
-function isTrustedConfigOrigin(req: Request): boolean {
-  if (req.headers.authorization && req.headers.authorization.startsWith('Bearer ')) {
-    return true;
-  }
-  const origin = String(req.headers.origin || '').trim();
-  if (!origin) return true; // Same-origin/curl/native WebView requests without Origin header
-  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '')
-    .split(',')[0]
-    .trim()
-    .toLowerCase();
-  if (!host) return false;
-  try {
-    const parsedOrigin = new URL(origin);
-    return parsedOrigin.host.toLowerCase() === host;
-  } catch {
-    return false;
-  }
-}
-
 // Save User Provider API Key (Encrypted in server memory — NEVER logged or echoed back)
 app.post('/api/providers/config', async (req: Request, res: Response) => {
+  let accountId = 'guest:local';
   try {
-    if (!isTrustedConfigOrigin(req)) {
-      return res.status(403).json({ success: false, error: 'Cross-origin configuration request blocked.' });
+    const authz = await authorizeProviderConfigRequest(req);
+    if (!authz.allowed) {
+      return res.status(authz.status).json({ success: false, error: authz.error });
     }
+
+    const requestAccount = authz.identity
+      ? {
+          accountId: `user:${authz.identity.uid}`,
+          uid: authz.identity.uid,
+          email: authz.identity.email,
+          isAuthenticated: true,
+        }
+      : await resolveRequestAccountVerified(req);
+    accountId = requestAccount.accountId;
 
     const rawId = String(req.body?.providerId || '').trim().toLowerCase();
     if (!isConfigurableProviderId(rawId)) {
@@ -271,14 +278,13 @@ app.post('/api/providers/config', async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, error: keyCheck.error });
     }
 
-    const requestAccount = resolveRequestAccount(req);
-    const saved = setUserProviderKey(rawId, keyCheck.key, requestAccount.accountId);
+    const saved = setUserProviderKey(rawId, keyCheck.key, accountId);
     // Reset verified flag until a live connection test succeeds
     providerManager.invalidateProviderState(rawId);
 
     const runTest = Boolean(req.body?.testNow);
     const testResult = runTest
-      ? await providerManager.testProvider(rawId, requestAccount.accountId)
+      ? await providerManager.testProvider(rawId, accountId)
       : undefined;
 
     return res.json({
@@ -286,28 +292,39 @@ app.post('/api/providers/config', async (req: Request, res: Response) => {
       providerId: rawId,
       maskedKey: saved.maskedKey,
       ...(testResult ? { result: testResult } : {}),
-      providers: providerManager.getHealthSnapshots(requestAccount.accountId),
+      providers: providerManager.getHealthSnapshots(accountId),
       timestamp: new Date().toISOString(),
     });
   } catch (err: any) {
-    const requestAccount = resolveRequestAccount(req);
     return res.status(500).json({
       success: false,
       error: scrubSecretsFromText(
         extractCleanErrorMessage(err?.message || 'Failed to save provider configuration.'),
-        requestAccount.accountId
+        accountId
       ),
-      providers: providerManager.getHealthSnapshots(requestAccount.accountId),
+      providers: providerManager.getHealthSnapshots(accountId),
     });
   }
 });
 
 // Remove User Provider API Key cleanly
-app.delete('/api/providers/config/:providerId', (req: Request, res: Response) => {
+app.delete('/api/providers/config/:providerId', async (req: Request, res: Response) => {
+  let accountId = 'guest:local';
   try {
-    if (!isTrustedConfigOrigin(req)) {
-      return res.status(403).json({ success: false, error: 'Cross-origin configuration request blocked.' });
+    const authz = await authorizeProviderConfigRequest(req);
+    if (!authz.allowed) {
+      return res.status(authz.status).json({ success: false, error: authz.error });
     }
+
+    const requestAccount = authz.identity
+      ? {
+          accountId: `user:${authz.identity.uid}`,
+          uid: authz.identity.uid,
+          email: authz.identity.email,
+          isAuthenticated: true,
+        }
+      : await resolveRequestAccountVerified(req);
+    accountId = requestAccount.accountId;
 
     const rawId = String(req.params?.providerId || '').trim().toLowerCase();
     if (!isConfigurableProviderId(rawId)) {
@@ -317,30 +334,28 @@ app.delete('/api/providers/config/:providerId', (req: Request, res: Response) =>
       });
     }
 
-    const requestAccount = resolveRequestAccount(req);
-    const removed = removeUserProviderKey(rawId, requestAccount.accountId);
+    const removed = removeUserProviderKey(rawId, accountId);
     providerManager.invalidateProviderState(rawId);
 
     return res.json({
       success: true,
       providerId: rawId,
       removed,
-      providers: providerManager.getHealthSnapshots(requestAccount.accountId),
+      providers: providerManager.getHealthSnapshots(accountId),
       timestamp: new Date().toISOString(),
     });
   } catch (err: any) {
-    const requestAccount = resolveRequestAccount(req);
     return res.status(500).json({
       success: false,
       error: extractCleanErrorMessage(err?.message || 'Failed to remove API key.'),
-      providers: providerManager.getHealthSnapshots(requestAccount.accountId),
+      providers: providerManager.getHealthSnapshots(accountId),
     });
   }
 });
 
 // Live Server-Side Connection Verification Endpoint (Never logs or exposes API keys)
 app.post('/api/providers/test', async (req: Request, res: Response) => {
-  const requestAccount = resolveRequestAccount(req);
+  const requestAccount = await resolveRequestAccountVerified(req);
   try {
     const rawId = String(req.body?.providerId || '').trim().toLowerCase();
     const validIds: ProviderId[] = ['groq', 'gemini', 'mistral', 'pollinations'];
@@ -407,8 +422,8 @@ app.post('/api/providers/test', async (req: Request, res: Response) => {
 });
 
 // Per-Account Automatic API Usage & Isolated Quota Status
-app.get('/api/account-usage', (req: Request, res: Response) => {
-  const account = resolveRequestAccount(req);
+app.get('/api/account-usage', async (req: Request, res: Response) => {
+  const account = await resolveRequestAccountVerified(req);
   const snapshot = getAccountUsageSnapshot(account);
   res.json({ success: true, usage: snapshot });
 });
@@ -416,7 +431,7 @@ app.get('/api/account-usage', (req: Request, res: Response) => {
 // Dynamic Multi-Provider Models List
 app.get('/api/models', async (req: Request, res: Response) => {
   try {
-    const requestAccount = resolveRequestAccount(req);
+    const requestAccount = await resolveRequestAccountVerified(req);
     const models = await providerManager.listAllModels(requestAccount.accountId);
     if (models.length > 0) {
       return res.json({ models });
@@ -515,7 +530,7 @@ app.post('/api/transcribe', async (req: Request, res: Response) => {
 
     const cleanMime = (typeof mimeType === 'string' && mimeType.split(';')[0].trim()) || 'audio/webm';
     const ext = extensionForAudioMime(cleanMime);
-    const account = resolveRequestAccount(req);
+    const account = await resolveRequestAccountVerified(req);
     const groq = getGroqClient(account.accountId);
 
     if (groq) {
@@ -942,8 +957,8 @@ app.post('/api/chat', async (req: Request, res: Response) => {
     return res.status(400).json({ error: 'Valid messages array is required' });
   }
 
-  // Resolve signed-in Google account (or guest) for isolated rate limits & automatic server API routing
-  const requestAccount = resolveRequestAccount(req);
+  // Resolve cryptographically verified signed-in Google account (or guest) for isolated rate limits & automatic server API routing
+  const requestAccount = await resolveRequestAccountVerified(req);
   const quotaCheck = checkAndRecordAccountUsage(requestAccount);
   if (!quotaCheck.allowed) {
     return res.status(429).json({

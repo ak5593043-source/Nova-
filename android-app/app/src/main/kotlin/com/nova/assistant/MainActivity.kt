@@ -25,6 +25,7 @@ import android.webkit.CookieManager
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -224,24 +225,28 @@ class MainActivity : AppCompatActivity() {
                 return true
             }
 
+            override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                injectRuntimeConfig(view)
+            }
+
             override fun onPageFinished(view: WebView, url: String) {
                 super.onPageFinished(view, url)
                 hasPageLoaded = true
-                val safeApiBase = JSONObject.quote(BuildConfig.NOVA_API_BASE_URL)
-                val onlineNow = isDeviceOnline()
-                view.evaluateJavascript(
-                    """
-                    (function() {
-                      window.__NOVA_API_BASE__ = $safeApiBase;
-                      if (typeof window.__onNovaNetworkChange === 'function') {
-                        window.__onNovaNetworkChange($onlineNow);
-                      }
-                    })();
-                    """.trimIndent(),
-                    null
-                )
+                injectRuntimeConfig(view)
                 scheduleAutoKeyboardOpen(delayMs = 200L)
                 scheduleAutoKeyboardOpen(delayMs = 520L)
+            }
+
+            override fun onReceivedError(
+                view: WebView,
+                request: WebResourceRequest,
+                error: WebResourceError
+            ) {
+                super.onReceivedError(view, request, error)
+                if (request.isForMainFrame) {
+                    notifyWebNetworkState(isDeviceOnline())
+                }
             }
         }
 
@@ -445,11 +450,36 @@ class MainActivity : AppCompatActivity() {
         controller.isAppearanceLightNavigationBars = !isDark
     }
 
+    private fun injectRuntimeConfig(view: WebView) {
+        val safeApiBase = JSONObject.quote(BuildConfig.NOVA_API_BASE_URL)
+        val onlineNow = isDeviceOnline()
+        view.evaluateJavascript(
+            """
+            (function() {
+              window.__NOVA_API_BASE__ = $safeApiBase;
+              if (typeof window.__onNovaNetworkChange === 'function') {
+                window.__onNovaNetworkChange($onlineNow);
+              }
+            })();
+            """.trimIndent(),
+            null
+        )
+    }
+
     private fun isDeviceOnline(): Boolean {
-        val network = connectivityManager.activeNetwork ?: return false
-        val caps = connectivityManager.getNetworkCapabilities(network) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        return try {
+            val network = connectivityManager.activeNetwork ?: return false
+            val caps = connectivityManager.getNetworkCapabilities(network) ?: return false
+            val hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            val hasTransport =
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            hasInternet && hasTransport
+        } catch (_: Exception) {
+            true
+        }
     }
 
     private fun notifyWebNetworkState(online: Boolean) {
@@ -579,6 +609,7 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         pendingAutoKeyboard = true
         if (hasPageLoaded) {
+            notifyWebNetworkState(isDeviceOnline())
             scheduleAutoKeyboardOpen(delayMs = 180L)
         }
     }

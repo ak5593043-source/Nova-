@@ -1,6 +1,10 @@
 import fs from 'fs';
 import path from 'path';
 import type { Request } from 'express';
+import {
+  verifyFirebaseBearerToken,
+  type VerifyTokenOptions,
+} from './firebaseTokenVerifier.ts';
 
 export interface ResolvedAccount {
   accountId: string;
@@ -69,8 +73,8 @@ function decodeBase64UrlJson(segment: string): Record<string, any> | null {
 }
 
 /**
- * Extracts a validated Firebase Auth account identity from an incoming Authorization Bearer ID token.
- * Verifies JWT structure, project audience, issuer, subject UID, and expiry cleanly without requiring IAM Admin SDK.
+ * Parses JWT claims from an Authorization Bearer ID token (structural check only).
+ * For security-sensitive server routes, always use `resolveRequestAccountVerified`.
  */
 export function parseFirebaseBearerIdentity(
   authHeader: string | undefined,
@@ -108,17 +112,7 @@ export function parseFirebaseBearerIdentity(
   return { uid, email };
 }
 
-export function resolveRequestAccount(req: Request): ResolvedAccount {
-  const identity = parseFirebaseBearerIdentity(req.headers.authorization);
-  if (identity) {
-    return {
-      accountId: `user:${identity.uid}`,
-      uid: identity.uid,
-      email: identity.email,
-      isAuthenticated: true,
-    };
-  }
-
+function buildGuestAccount(req: Request): ResolvedAccount {
   const forwarded = req.headers['x-forwarded-for'];
   const rawIp =
     typeof forwarded === 'string'
@@ -132,6 +126,43 @@ export function resolveRequestAccount(req: Request): ResolvedAccount {
     email: null,
     isAuthenticated: false,
   };
+}
+
+export function resolveRequestAccount(req: Request): ResolvedAccount {
+  const identity = parseFirebaseBearerIdentity(req.headers.authorization);
+  if (identity) {
+    return {
+      accountId: `user:${identity.uid}`,
+      uid: identity.uid,
+      email: identity.email,
+      isAuthenticated: true,
+    };
+  }
+
+  return buildGuestAccount(req);
+}
+
+/**
+ * Cryptographically verifies Firebase Auth Bearer tokens (RS256 against Google public certs).
+ * Unverified or forged Bearer headers fall back to an isolated guest IP account instead of
+ * trusting client-supplied JWT claims.
+ */
+export async function resolveRequestAccountVerified(
+  req: Request,
+  options?: VerifyTokenOptions
+): Promise<ResolvedAccount> {
+  if (typeof req.headers.authorization === 'string' && req.headers.authorization.trim()) {
+    const verified = await verifyFirebaseBearerToken(req.headers.authorization, options);
+    if (verified.ok) {
+      return {
+        accountId: `user:${verified.identity.uid}`,
+        uid: verified.identity.uid,
+        email: verified.identity.email,
+        isAuthenticated: true,
+      };
+    }
+  }
+  return buildGuestAccount(req);
 }
 
 /**

@@ -8,19 +8,59 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.4'
 
       - name: Install Dependencies
         run: bun install --frozen-lockfile
 
-      - name: Build Web App and Sync Android Assets
-        run: bun run build:android
+      - name: Validate Backend URL Configuration
+        env:
+          SECRET_API_BASE_URL: ${{ secrets.NOVA_API_BASE_URL }}
+        run: |
+          DEFAULT_PUBLIC_URL="https://jarvis-premium-personal-ai-assistant-404445835558.asia-east1.run.app"
+          if [ -z "$SECRET_API_BASE_URL" ]; then
+            echo "NOVA_API_BASE_URL secret not set — using verified public Cloud Run fallback."
+          else
+            CLEAN_URL=$(printf '%s' "$SECRET_API_BASE_URL" | sed 's/[?#].*$//' | sed 's:/*$::')
+            case "$CLEAN_URL" in
+              http://*|https://*)
+                ;;
+              *)
+                echo "::error::NOVA_API_BASE_URL must start with https:// (or http:// for local testing)."
+                exit 1
+                ;;
+            esac
+            if echo "$CLEAN_URL" | grep -qiE '^https?://ais-(dev|pre)-[a-z0-9.-]+\.run\.app'; then
+              echo "::error::NOVA_API_BASE_URL points to an auth-protected AI Studio preview URL (ais-dev/ais-pre). Use your public Cloud Run service URL instead."
+              exit 1
+            fi
+            echo "Custom NOVA_API_BASE_URL secret validated (value hidden)."
+          fi
 
-      - name: Setup Java
+      - name: Build Web App and Sync Android Assets
+        env:
+          SECRET_API_BASE_URL: ${{ secrets.NOVA_API_BASE_URL }}
+        run: |
+          DEFAULT_PUBLIC_URL="https://jarvis-premium-personal-ai-assistant-404445835558.asia-east1.run.app"
+          if [ -n "$SECRET_API_BASE_URL" ]; then
+            CLEAN_URL=$(printf '%s' "$SECRET_API_BASE_URL" | sed 's/[?#].*$//' | sed 's:/*$::')
+            export VITE_API_BASE_URL="$CLEAN_URL"
+          else
+            export VITE_API_BASE_URL="$DEFAULT_PUBLIC_URL"
+          fi
+          bun run build:android
+          if [ ! -f android-app/app/src/main/assets/www/index.html ]; then
+            echo "::error::Android web assets failed to sync (missing index.html)."
+            exit 1
+          fi
+
+      - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -29,12 +69,55 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build APK
+      - name: Cache Android Debug Keystore (Stable SHA-1 for Firebase)
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: nova-android-debug-keystore-v1
+
+      - name: Build Debug APK
         working-directory: android-app
-        run: chmod +x gradlew && ./gradlew assembleDebug
+        env:
+          SECRET_API_BASE_URL: ${{ secrets.NOVA_API_BASE_URL }}
+          GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
+        run: |
+          DEFAULT_PUBLIC_URL="https://jarvis-premium-personal-ai-assistant-404445835558.asia-east1.run.app"
+          if [ -n "$SECRET_API_BASE_URL" ]; then
+            CLEAN_URL=$(printf '%s' "$SECRET_API_BASE_URL" | sed 's/[?#].*$//' | sed 's:/*$::')
+            export NOVA_API_BASE_URL="$CLEAN_URL"
+          else
+            export NOVA_API_BASE_URL="$DEFAULT_PUBLIC_URL"
+          fi
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Print Debug APK SHA-1 Fingerprint for Firebase Console
+        run: |
+          APK_PATH=$(find android-app/app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' | head -n 1)
+          if [ -z "$APK_PATH" ]; then
+            echo "::error::No debug APK found to inspect."
+            exit 1
+          fi
+          CERT_INFO=$(keytool -printcert -jarfile "$APK_PATH")
+          SHA1=$(echo "$CERT_INFO" | awk '/SHA1:/ {print $2; exit}')
+          SHA256=$(echo "$CERT_INFO" | awk '/SHA256:/ {print $2; exit}')
+          echo "=== NOVA Debug APK Signing Certificate (Public Digests) ==="
+          echo "Package: com.nova.assistant"
+          echo "SHA-1:   $SHA1"
+          echo "SHA-256: $SHA256"
+          {
+            echo "## NOVA Debug APK Build Summary"
+            echo ""
+            echo "- **Android Package:** \`com.nova.assistant\`"
+            echo "- **Firebase Project:** \`gifted-gasket-r7cdj\`"
+            echo "- **Debug SHA-1 (add in Firebase Console → Project Settings → Android app):** \`$SHA1\`"
+            echo "- **Debug SHA-256:** \`$SHA256\`"
+            echo "- **Required Firebase Authorized Domain:** \`appassets.androidplatform.net\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: NOVA-APK
           path: android-app/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error

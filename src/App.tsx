@@ -43,7 +43,8 @@ import {
 } from './utils/chatVault.ts';
 import { optimizeImageFile, isImageFile } from './utils/imageOptimizer.ts';
 import { resolveAccentColor } from './utils/accentThemes.ts';
-import { apiUrl, syncNativeSystemBars } from './utils/apiBase.ts';
+import { apiUrl, getBundledBackendConfigError, syncNativeSystemBars } from './utils/apiBase.ts';
+import { consumeSseChunk, validateChatStreamResponse } from './utils/chatStream.ts';
 import {
   extractCandidateMemoryFromMessage,
   extractLearnedLanguagePreference,
@@ -1089,6 +1090,11 @@ export default function App() {
         }
       };
 
+      const backendConfigError = getBundledBackendConfigError();
+      if (backendConfigError) {
+        throw new Error(backendConfigError);
+      }
+
       if (!isOnline) {
         throw new Error('You are currently offline. Please connect to the internet to chat with NOVA.');
       }
@@ -1120,14 +1126,11 @@ export default function App() {
         }),
       });
 
-      if (!response.ok || !response.body) {
-        const errPayload = await response.json().catch(() => ({}));
-        throw new Error(errPayload.error || `Server error (${response.status})`);
-      }
+      await validateChatStreamResponse(response);
 
       void refreshAccountUsage();
 
-      const reader = response.body.getReader();
+      const reader = response.body!.getReader();
       const decoder = new TextDecoder();
       let sseBuffer = '';
       let currentEvent = 'message';
@@ -1423,22 +1426,32 @@ export default function App() {
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
-        sseBuffer += decoder.decode(value, { stream: true });
-        const lines = sseBuffer.split('\n');
-        sseBuffer = lines.pop() ?? '';
+        const parsedChunk = consumeSseChunk(
+          sseBuffer,
+          currentEvent,
+          decoder.decode(value, { stream: true })
+        );
+        sseBuffer = parsedChunk.remainingBuffer;
+        currentEvent = parsedChunk.nextEvent;
 
-        for (const rawLine of lines) {
-          const line = rawLine.trimEnd();
-          if (line.startsWith('event:')) {
-            currentEvent = line.slice(6).trim();
-          } else if (line.startsWith('data:')) {
-            handleSseEvent(currentEvent, line.slice(5).trim());
-            currentEvent = 'message';
-          }
+        for (const evt of parsedChunk.events) {
+          handleSseEvent(evt.event, evt.data);
+        }
+      }
+
+      if (sseBuffer.trim().length > 0) {
+        const flushed = consumeSseChunk(sseBuffer, currentEvent, '\n');
+        for (const evt of flushed.events) {
+          handleSseEvent(evt.event, evt.data);
         }
       }
 
       if (!doneReceived && activeRequestSeqRef.current === requestSeq) {
+        if (!assistantContent.trim() && generatedImages.length === 0) {
+          throw new Error(
+            'NOVA backend closed the connection without sending a reply. Please verify your internet connection and backend deployment.'
+          );
+        }
         handleSseEvent('done', JSON.stringify({ content: assistantContent }));
       }
     } catch (err: any) {
