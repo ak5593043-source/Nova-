@@ -17,10 +17,10 @@ val defaultPublicBackendUrl =
     "https://jarvis-premium-personal-ai-assistant-404445835558.asia-east1.run.app"
 
 val rawNovaApiBaseUrl: String = (
-    localProps.getProperty("NOVA_API_BASE_URL")
-        ?: System.getenv("NOVA_API_BASE_URL")
+    localProps.getProperty("NOVA_API_BASE_URL")?.trim()?.trim('"')?.takeIf { it.isNotEmpty() }
+        ?: System.getenv("NOVA_API_BASE_URL")?.trim()?.trim('"')?.takeIf { it.isNotEmpty() }
         ?: ""
-).trim().substringBefore("?").substringBefore("#").trimEnd('/')
+).substringBefore("?").substringBefore("#").trimEnd('/')
 
 val isPreviewBackendUrl: Boolean = Regex(
     "^https?://ais-(dev|pre)-[a-z0-9.-]+\\.run\\.app(/.*)?$",
@@ -34,12 +34,15 @@ val novaApiBaseUrl: String =
         defaultPublicBackendUrl
     }
 
-// Public OAuth 2.0 Web Client ID (from Firebase Console -> Authentication -> Google Sign-In)
+// Public OAuth 2.0 Web Client ID (from Firebase Console -> Authentication -> Google Sign-In / firebase-applet-config.json)
+val defaultGoogleWebClientId =
+    "404445835558-69qas05cft9aiksob6bobnfai6ae724n.apps.googleusercontent.com"
+
 val googleWebClientId: String = (
-    localProps.getProperty("GOOGLE_WEB_CLIENT_ID")
-        ?: System.getenv("GOOGLE_WEB_CLIENT_ID")
-        ?: "404445835558-69qas05cft9aiksob6bobnfai6ae724n.apps.googleusercontent.com"
-).trim()
+    localProps.getProperty("GOOGLE_WEB_CLIENT_ID")?.trim()?.trim('"')?.takeIf { it.isNotEmpty() }
+        ?: System.getenv("GOOGLE_WEB_CLIENT_ID")?.trim()?.trim('"')?.takeIf { it.isNotEmpty() }
+        ?: defaultGoogleWebClientId
+)
 
 android {
     namespace = "com.nova.assistant"

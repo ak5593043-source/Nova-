@@ -302,7 +302,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val webClientId = BuildConfig.GOOGLE_WEB_CLIENT_ID
+        val webClientId = BuildConfig.GOOGLE_WEB_CLIENT_ID.trim()
         if (webClientId.isBlank()) {
             dispatchJsGoogleError("Google Web Client ID is not configured in android-app/app/build.gradle.kts.")
             return

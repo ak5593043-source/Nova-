@@ -79,7 +79,7 @@ jobs:
         working-directory: android-app
         env:
           SECRET_API_BASE_URL: ${{ secrets.NOVA_API_BASE_URL }}
-          GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
+          SECRET_GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
         run: |
           DEFAULT_PUBLIC_URL="https://jarvis-premium-personal-ai-assistant-404445835558.asia-east1.run.app"
           if [ -n "$SECRET_API_BASE_URL" ]; then
@@ -88,8 +88,29 @@ jobs:
           else
             export NOVA_API_BASE_URL="$DEFAULT_PUBLIC_URL"
           fi
+          DEFAULT_WEB_CLIENT_ID="404445835558-69qas05cft9aiksob6bobnfai6ae724n.apps.googleusercontent.com"
+          CLEAN_CLIENT_ID=$(printf '%s' "$SECRET_GOOGLE_WEB_CLIENT_ID" | tr -d '[:space:]"')
+          if [ -n "$CLEAN_CLIENT_ID" ]; then
+            export GOOGLE_WEB_CLIENT_ID="$CLEAN_CLIENT_ID"
+          else
+            export GOOGLE_WEB_CLIENT_ID="$DEFAULT_WEB_CLIENT_ID"
+          fi
           chmod +x gradlew
           ./gradlew assembleDebug
+          BUILD_CONFIG_FILE="app/build/generated/source/buildConfig/debug/com/nova/assistant/BuildConfig.java"
+          if [ ! -f "$BUILD_CONFIG_FILE" ]; then
+            echo "::error::Missing generated BuildConfig.java"
+            exit 1
+          fi
+          if grep -qE 'GOOGLE_WEB_CLIENT_ID = ""' "$BUILD_CONFIG_FILE"; then
+            echo "::error::Generated BuildConfig.GOOGLE_WEB_CLIENT_ID is empty!"
+            exit 1
+          fi
+          if grep -qE 'NOVA_API_BASE_URL = ""' "$BUILD_CONFIG_FILE"; then
+            echo "::error::Generated BuildConfig.NOVA_API_BASE_URL is empty!"
+            exit 1
+          fi
+          echo "Verified non-empty GOOGLE_WEB_CLIENT_ID and NOVA_API_BASE_URL in generated BuildConfig."
 
       - name: Print Debug APK SHA-1 Fingerprint for Firebase Console
         run: |
