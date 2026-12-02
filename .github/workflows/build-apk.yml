@@ -3,9 +3,18 @@ name: Build NOVA APK
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: nova-apk-build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  build:
+  build-android-apk:
+    name: Build NOVA Debug APK
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -14,16 +23,15 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: '1.4.4'
+          bun-version: latest
 
-      - name: Install Dependencies
+      - name: Install frontend dependencies
         run: bun install --frozen-lockfile
 
-      - name: Validate Backend URL Configuration
+      - name: Validate Backend URL configuration
         env:
           SECRET_API_BASE_URL: ${{ secrets.NOVA_API_BASE_URL }}
         run: |
-          DEFAULT_PUBLIC_URL="https://jarvis-premium-personal-ai-assistant-404445835558.asia-east1.run.app"
           if [ -z "$SECRET_API_BASE_URL" ]; then
             echo "NOVA_API_BASE_URL secret not set — using verified public Cloud Run fallback."
           else
@@ -43,7 +51,7 @@ jobs:
             echo "Custom NOVA_API_BASE_URL secret validated (value hidden)."
           fi
 
-      - name: Build Web App and Sync Android Assets
+      - name: Build web app and sync Android assets
         env:
           SECRET_API_BASE_URL: ${{ secrets.NOVA_API_BASE_URL }}
         run: |
@@ -69,7 +77,7 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Cache Android Debug Keystore (Stable SHA-1 for Firebase)
+      - name: Cache Android debug keystore (stable SHA-1)
         uses: actions/cache@v4
         with:
           path: ~/.android/debug.keystore
@@ -96,7 +104,7 @@ jobs:
             export GOOGLE_WEB_CLIENT_ID="$DEFAULT_WEB_CLIENT_ID"
           fi
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --no-daemon
           BUILD_CONFIG_FILE="app/build/generated/source/buildConfig/debug/com/nova/assistant/BuildConfig.java"
           if [ ! -f "$BUILD_CONFIG_FILE" ]; then
             echo "::error::Missing generated BuildConfig.java"
@@ -110,9 +118,9 @@ jobs:
             echo "::error::Generated BuildConfig.NOVA_API_BASE_URL is empty!"
             exit 1
           fi
-          echo "Verified non-empty GOOGLE_WEB_CLIENT_ID and NOVA_API_BASE_URL in generated BuildConfig."
+          echo "Verified non-empty GOOGLE_WEB_CLIENT_ID and NOVA_API_BASE_URL in BuildConfig."
 
-      - name: Print Debug APK SHA-1 Fingerprint for Firebase Console
+      - name: Print Debug APK SHA-1 fingerprint for Firebase Console
         run: |
           APK_PATH=$(find android-app/app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' | head -n 1)
           if [ -z "$APK_PATH" ]; then
@@ -131,14 +139,15 @@ jobs:
             echo ""
             echo "- **Android Package:** \`com.nova.assistant\`"
             echo "- **Firebase Project:** \`gifted-gasket-r7cdj\`"
-            echo "- **Debug SHA-1 (add in Firebase Console → Project Settings → Android app):** \`$SHA1\`"
+            echo "- **Debug SHA-1 (Firebase Console -> Project Settings -> Android app):** \`$SHA1\`"
             echo "- **Debug SHA-256:** \`$SHA256\`"
             echo "- **Required Firebase Authorized Domain:** \`appassets.androidplatform.net\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload APK
+      - name: Upload NOVA APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: NOVA-APK
           path: android-app/app/build/outputs/apk/debug/*.apk
+          retention-days: 14
           if-no-files-found: error
