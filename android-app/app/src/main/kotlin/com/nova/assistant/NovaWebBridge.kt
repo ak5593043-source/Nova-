@@ -14,6 +14,8 @@ class NovaWebBridge(
     private val onSavePdf: (String, String) -> Boolean,
     private val onShowKeyboard: () -> Unit,
     private val onHideKeyboard: () -> Unit,
+    private val onSpeakOffline: (String, String, Float, Float, Boolean) -> Boolean,
+    private val onStopOfflineSpeech: () -> Unit,
 ) {
     @JavascriptInterface
     fun startGoogleSignIn() {
@@ -53,6 +55,16 @@ class NovaWebBridge(
     @JavascriptInterface
     fun hideKeyboard() {
         onHideKeyboard()
+    }
+
+    @JavascriptInterface
+    fun speakOffline(text: String, langTag: String, rate: Float, pitch: Float, isFemale: Boolean): Boolean {
+        return onSpeakOffline(text, langTag, rate, pitch, isFemale)
+    }
+
+    @JavascriptInterface
+    fun stopOfflineSpeech() {
+        onStopOfflineSpeech()
     }
 
     @JavascriptInterface

@@ -115,7 +115,15 @@ export type AccentColor =
 
 export type VoiceTonePreset = 'nova-studio' | 'nova-expressive' | 'nova-calm';
 
-export type EmotionalTone = 'empathetic' | 'cheerful' | 'calm' | 'poetic';
+export type EmotionalTone =
+  | 'empathetic'
+  | 'happy'
+  | 'calm'
+  | 'curious'
+  | 'focused'
+  | 'excited'
+  | 'cheerful'
+  | 'poetic';
 
 export type ProviderId =
   | 'groq'
@@ -127,6 +135,8 @@ export type ProviderId =
   | 'sambanova';
 
 export type ReasoningMode = 'fast' | 'balanced' | 'thinking';
+
+export type AppMode = 'chat' | 'conversation';
 
 export type RoutingMode = 'auto' | 'manual';
 
@@ -148,9 +158,14 @@ export interface SmartMemoryItem {
   updatedAt: number;
 }
 
+import type { CharacterId } from './character.ts';
+
 export interface UserSettings {
   theme: ThemeMode;
   accentColor: AccentColor;
+  activeCharacter?: CharacterId;
+  maleVoiceURI?: string;
+  femaleVoiceURI?: string;
   model: string;
   routingMode: RoutingMode;
   reasoningMode: ReasoningMode;
@@ -174,9 +189,15 @@ export interface UserSettings {
   memoryEnabled: boolean;
   reducedMotion: boolean;
   showProviderSwitchNotice: boolean;
+  // Dual workspace mode: ultra-minimal Chat Mode vs full-featured Conversation Mode
+  appMode?: AppMode;
+  // Manual Offline Mode toggle (auto-activates whenever internet drops as well)
+  offlineMode?: boolean;
   // Normal Mode (false) vs Emotional Mode (true)
   emotionalMode?: boolean;
   emotionalTone?: EmotionalTone;
+  // Dynamic addressing preference: 'name' ("Jagjit") or 'sir' ("Sir")
+  addressUserAs?: 'name' | 'sir';
   // Chat Lock 4-6 digit PIN hash + mandatory Security Question recovery
   chatLockPinHash?: string;
   chatLockSecurityQuestion?: string;
@@ -185,7 +206,12 @@ export interface UserSettings {
 
 export const DEFAULT_SETTINGS: UserSettings = {
   theme: 'dark',
-  accentColor: 'teal',
+  accentColor: 'ocean',
+  appMode: 'chat',
+  offlineMode: false,
+  activeCharacter: 'jarvis-female',
+  maleVoiceURI: 'elevenlabs:EYuRJHRGEiUhUtCLc33A',
+  femaleVoiceURI: 'elevenlabs:RDWdsTU6N02BFftbIEAp',
   model: 'auto',
   routingMode: 'auto',
   reasoningMode: 'balanced',
@@ -194,8 +220,8 @@ export const DEFAULT_SETTINGS: UserSettings = {
   responseLength: 'balanced',
   responseStyle: 'balanced',
   learningPreference: 'step-by-step',
-  voiceURI: 'hi-IN-SwaraNeural',
-  selectedVoiceId: 'hi-IN-SwaraNeural',
+  voiceURI: 'elevenlabs:RDWdsTU6N02BFftbIEAp',
+  selectedVoiceId: 'elevenlabs:RDWdsTU6N02BFftbIEAp',
   voiceTone: 'nova-studio',
   voiceRate: 1.0,
   voicePitch: 1.0,
@@ -209,8 +235,9 @@ export const DEFAULT_SETTINGS: UserSettings = {
   memoryEnabled: true,
   reducedMotion: false,
   showProviderSwitchNotice: true,
-  emotionalMode: false,
+  emotionalMode: true,
   emotionalTone: 'empathetic',
+  addressUserAs: 'name',
   chatLockPinHash: '',
   chatLockSecurityQuestion: '',
   chatLockSecurityAnswerHash: '',

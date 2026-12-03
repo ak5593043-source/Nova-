@@ -17,6 +17,8 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.SystemClock
 import android.provider.MediaStore
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.util.Base64
 import android.view.MotionEvent
 import android.view.View
@@ -60,6 +62,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
@@ -78,6 +81,8 @@ class MainActivity : AppCompatActivity() {
     private var isNetworkCallbackRegistered = false
     private var hasPageLoaded = false
     private var pendingAutoKeyboard = true
+    private var nativeTts: TextToSpeech? = null
+    private var isNativeTtsReady = false
 
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -103,14 +108,33 @@ class MainActivity : AppCompatActivity() {
         callback.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
     }
 
-    private val audioPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
+    private val webMediaPermissionsLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
         val pending = pendingWebPermissionRequest
         pendingWebPermissionRequest = null
         if (pending != null) {
-            if (granted) {
-                pending.grant(pending.resources)
+            val grantedResources = mutableListOf<String>()
+            val audioGranted = results[Manifest.permission.RECORD_AUDIO] == true ||
+                ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+            val cameraGranted = results[Manifest.permission.CAMERA] == true ||
+                ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.CAMERA
+                ) == PackageManager.PERMISSION_GRANTED
+
+            if (pending.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE) && audioGranted) {
+                grantedResources.add(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+            }
+            if (pending.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE) && cameraGranted) {
+                grantedResources.add(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
+            }
+
+            if (grantedResources.isNotEmpty()) {
+                pending.grant(grantedResources.toTypedArray())
             } else {
                 pending.deny()
             }
@@ -156,6 +180,7 @@ class MainActivity : AppCompatActivity() {
         applySystemBarTheme(isDark = true)
 
         configureWebView(webView)
+        initNativeOfflineTts()
         registerNetworkMonitor()
         setupBackNavigation()
 
@@ -202,6 +227,10 @@ class MainActivity : AppCompatActivity() {
             onSavePdf = { base64Data, filename -> savePdfToDownloads(base64Data, filename) },
             onShowKeyboard = { showSoftKeyboard() },
             onHideKeyboard = { hideSoftKeyboard() },
+            onSpeakOffline = { text, langTag, rate, pitch, isFemale ->
+                speakNativeOffline(text, langTag, rate, pitch, isFemale)
+            },
+            onStopOfflineSpeech = { stopNativeOfflineSpeech() },
         )
         wv.addJavascriptInterface(bridge, "NovaAndroidBridge")
 
@@ -281,21 +310,38 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPermissionRequest(request: PermissionRequest) {
                 val needsAudio = request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
-                if (!needsAudio) {
+                val needsVideo = request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
+                if (!needsAudio && !needsVideo) {
                     request.deny()
                     return
                 }
 
-                val hasAudio = ContextCompat.checkSelfPermission(
-                    this@MainActivity,
-                    Manifest.permission.RECORD_AUDIO
-                ) == PackageManager.PERMISSION_GRANTED
+                val missingPermissions = mutableListOf<String>()
+                if (needsAudio && ContextCompat.checkSelfPermission(
+                        this@MainActivity,
+                        Manifest.permission.RECORD_AUDIO
+                    ) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    missingPermissions.add(Manifest.permission.RECORD_AUDIO)
+                }
+                if (needsVideo && ContextCompat.checkSelfPermission(
+                        this@MainActivity,
+                        Manifest.permission.CAMERA
+                    ) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    missingPermissions.add(Manifest.permission.CAMERA)
+                }
 
-                if (hasAudio) {
-                    request.grant(request.resources)
+                if (missingPermissions.isEmpty()) {
+                    val allowed = request.resources.filter {
+                        it == PermissionRequest.RESOURCE_AUDIO_CAPTURE ||
+                            it == PermissionRequest.RESOURCE_VIDEO_CAPTURE
+                    }.toTypedArray()
+                    request.grant(allowed)
                 } else {
+                    pendingWebPermissionRequest?.deny()
                     pendingWebPermissionRequest = request
-                    audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    webMediaPermissionsLauncher.launch(missingPermissions.toTypedArray())
                 }
             }
         }
@@ -676,7 +722,131 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun initNativeOfflineTts() {
+        try {
+            nativeTts = TextToSpeech(applicationContext) { status ->
+                isNativeTtsReady = status == TextToSpeech.SUCCESS
+                if (isNativeTtsReady) {
+                    nativeTts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {
+                            runOnUiThread {
+                                if (::webView.isInitialized) {
+                                    webView.evaluateJavascript(
+                                        "window.__onNovaNativeTtsStart && window.__onNovaNativeTtsStart();",
+                                        null
+                                    )
+                                }
+                            }
+                        }
+
+                        override fun onDone(utteranceId: String?) {
+                            runOnUiThread {
+                                if (::webView.isInitialized) {
+                                    webView.evaluateJavascript(
+                                        "window.__onNovaNativeTtsEnd && window.__onNovaNativeTtsEnd();",
+                                        null
+                                    )
+                                }
+                            }
+                        }
+
+                        @Deprecated("Deprecated in Android API")
+                        override fun onError(utteranceId: String?) {
+                            runOnUiThread {
+                                if (::webView.isInitialized) {
+                                    webView.evaluateJavascript(
+                                        "window.__onNovaNativeTtsError && window.__onNovaNativeTtsError();",
+                                        null
+                                    )
+                                }
+                            }
+                        }
+
+                        override fun onError(utteranceId: String?, errorCode: Int) {
+                            runOnUiThread {
+                                if (::webView.isInitialized) {
+                                    webView.evaluateJavascript(
+                                        "window.__onNovaNativeTtsError && window.__onNovaNativeTtsError();",
+                                        null
+                                    )
+                                }
+                            }
+                        }
+                    })
+                }
+            }
+        } catch (_: Exception) {
+            isNativeTtsReady = false
+        }
+    }
+
+    private fun speakNativeOffline(
+        text: String,
+        langTag: String,
+        rate: Float,
+        pitch: Float,
+        isFemale: Boolean
+    ): Boolean {
+        val tts = nativeTts
+        if (!isNativeTtsReady || tts == null || text.isBlank()) return false
+        return try {
+            val locale = if (langTag.startsWith("hi", ignoreCase = true)) {
+                Locale("hi", "IN")
+            } else {
+                Locale("en", "IN")
+            }
+            val langRes = tts.setLanguage(locale)
+            if (langRes == TextToSpeech.LANG_MISSING_DATA || langRes == TextToSpeech.LANG_NOT_SUPPORTED) {
+                tts.setLanguage(Locale.US)
+            }
+            // Prefer matching gender voice offline when installed on Android device
+            val voices = tts.voices
+            if (voices != null && voices.isNotEmpty()) {
+                val langPrefix = locale.language.lowercase()
+                val preferred = voices.firstOrNull { v ->
+                    !v.isNetworkConnectionRequired &&
+                        v.locale.language.lowercase() == langPrefix &&
+                        if (isFemale) {
+                            v.name.contains("female", ignoreCase = true) ||
+                                v.name.contains("-f-", ignoreCase = true) ||
+                                v.name.contains("hie", ignoreCase = true) ||
+                                v.name.contains("hid", ignoreCase = true)
+                        } else {
+                            v.name.contains("male", ignoreCase = true) ||
+                                v.name.contains("-m-", ignoreCase = true) ||
+                                v.name.contains("hif", ignoreCase = true)
+                        }
+                }
+                if (preferred != null) {
+                    tts.voice = preferred
+                }
+            }
+            tts.setSpeechRate(rate.coerceIn(0.6f, 1.6f))
+            val tunedPitch = if (isFemale) (pitch * 1.08f).coerceIn(0.85f, 1.35f) else (pitch * 0.88f).coerceIn(0.65f, 1.15f)
+            tts.setPitch(tunedPitch)
+            val utteranceId = "nova_offline_${System.currentTimeMillis()}"
+            tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId) == TextToSpeech.SUCCESS
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun stopNativeOfflineSpeech() {
+        try {
+            nativeTts?.stop()
+        } catch (_: Exception) {
+            // ignore
+        }
+    }
+
     override fun onDestroy() {
+        try {
+            nativeTts?.stop()
+            nativeTts?.shutdown()
+            nativeTts = null
+        } catch (_: Exception) {
+            // ignore
+        }
         if (isNetworkCallbackRegistered) {
             try {
                 connectivityManager.unregisterNetworkCallback(networkCallback)

@@ -18,6 +18,9 @@ import {
   CloudOff,
   Loader2,
   LogIn,
+  Brain,
+  WifiOff,
+  Wifi,
 } from 'lucide-react';
 import { Conversation, ThemeMode } from '../types/chat.ts';
 import {
@@ -26,6 +29,10 @@ import {
   type SidebarViewTab,
 } from '../utils/chatVault.ts';
 import type { CloudSyncState } from '../hooks/useCloudSync.ts';
+import type { CharacterId } from '../types/character.ts';
+import type { OfflineModelState } from '../utils/offlineAiEngine.ts';
+import { PWAInstallButton } from './PWAInstallButton.tsx';
+import { triggerHaptic, HAPTIC_PATTERNS } from '../utils/haptics.ts';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -41,7 +48,7 @@ interface SidebarProps {
   onToggleLockConversation: (id: string) => void;
   onToggleArchiveConversation: (id: string) => void;
   onDeleteConversation: (id: string) => void;
-  onOpenSettings: (initialTab?: 'general' | 'account') => void;
+  onOpenSettings: (initialTab?: 'general' | 'account' | 'privacy') => void;
   onClearAllConversations: () => void;
   cloudUser?: {
     displayName?: string | null;
@@ -49,8 +56,20 @@ interface SidebarProps {
     photoURL?: string | null;
   } | null;
   cloudSyncState?: CloudSyncState;
+  activeCharacter?: CharacterId;
+  onSwitchCharacter?: (next: CharacterId) => void;
+  offlineMode?: boolean;
+  isOnline?: boolean;
+  offlineModelState?: OfflineModelState;
+  onToggleOfflineMode?: () => void;
 }
 
+/**
+ * ChatGPT-Style Three-Lines (≡) Slide-Over Navigation Drawer:
+ * Houses New Chat, Companion Quick Switch, Chat History, Smart Memory shortcut,
+ * Phone PWA Install, Cloud Sync Account, Theme toggle, and Settings cleanly
+ * on both desktop and mobile without any cluttered corner website icons.
+ */
 export const Sidebar: React.FC<SidebarProps> = ({
   isOpen,
   onClose,
@@ -69,6 +88,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onClearAllConversations,
   cloudUser,
   cloudSyncState = 'signed-out',
+  activeCharacter = 'jarvis-male',
+  onSwitchCharacter,
+  offlineMode = false,
+  isOnline = true,
+  offlineModelState,
+  onToggleOfflineMode,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTab, setActiveTab] = useState<SidebarViewTab>('active');
@@ -103,33 +128,39 @@ export const Sidebar: React.FC<SidebarProps> = ({
     <>
       {isOpen && (
         <div
-          className="fixed inset-0 z-40 bg-black/45 dark:bg-black/70 backdrop-blur-xs lg:hidden"
+          className="fixed inset-0 z-40 bg-black/50 dark:bg-black/75 backdrop-blur-xs"
           onClick={onClose}
         />
       )}
 
       <aside
         data-testid="nova-sidebar"
-        className={`fixed inset-y-0 left-0 z-50 flex w-[290px] flex-col border-r border-[#E7E5E4] dark:border-[#1E222A] bg-[#F5F5F4] dark:bg-[#090B0E] transition-transform duration-200 ease-out lg:static lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-50 flex w-[296px] max-w-[86vw] flex-col border-r border-[#E7E5E4] dark:border-cyan-500/15 bg-[#F5F5F4] dark:bg-[#050A11] shadow-2xl transition-transform duration-200 ease-out ${
           isOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        {/* Top Row: Brand Wordmark */}
-        <div className="flex items-center justify-between px-4 pt-4 pb-3">
-          <span className="text-sm font-semibold tracking-[0.22em] text-[#18181B] dark:text-[#F4F4F5] select-none">
-            NOVA
-          </span>
+        {/* Top Row: Brand Wordmark + Close Button */}
+        <div className="flex items-center justify-between px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-3">
+          <div className="flex items-center gap-2">
+            <span className="h-2.5 w-2.5 rounded-full bg-cyan-400 shadow-[0_0_10px_rgba(34,211,238,0.85)]" />
+            <span className="text-sm font-bold tracking-[0.22em] text-[#18181B] dark:text-[#F4F4F5] select-none">
+              {activeCharacter === 'jarvis-male' ? 'JARVIS' : 'NOVA'}
+            </span>
+          </div>
           <button
+            type="button"
             onClick={onClose}
-            aria-label="Close sidebar"
-            className="rounded-full p-1.5 text-[#71717A] hover:bg-[#E7E5E4] dark:hover:bg-[#1F242C] hover:text-[#18181B] dark:hover:text-white lg:hidden cursor-pointer"
+            aria-label="Close menu drawer"
+            className="rounded-full p-1.5 text-[#71717A] hover:bg-[#E7E5E4] dark:hover:bg-[#131E2C] hover:text-[#18181B] dark:hover:text-white cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="px-3 pb-3">
+        {/* New Chat + Quick Companion Switch */}
+        <div className="px-3 pb-2.5 space-y-2">
           <button
+            type="button"
             onClick={() => {
               onNewChat();
               onClose();
@@ -139,6 +170,73 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <Plus className="h-4 w-4" />
             <span>New Chat</span>
           </button>
+
+          {onSwitchCharacter && (
+            <div className="grid grid-cols-2 gap-1 rounded-xl bg-[#E7E5E4]/80 dark:bg-[#0B1420] p-1 border border-transparent dark:border-cyan-500/12">
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic(HAPTIC_PATTERNS.sendOrb);
+                  onSwitchCharacter('jarvis-male');
+                }}
+                className={`rounded-lg py-1.5 text-[11.5px] font-semibold transition-all cursor-pointer ${
+                  activeCharacter === 'jarvis-male'
+                    ? 'bg-white dark:bg-[#18B6E8] text-[#0F172A] dark:text-[#020617] shadow-xs'
+                    : 'text-[#52525B] dark:text-slate-400 hover:text-[#18181B] dark:hover:text-white'
+                }`}
+              >
+                Jarvis · Male
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic(HAPTIC_PATTERNS.sendOrb);
+                  onSwitchCharacter('jarvis-female');
+                }}
+                className={`rounded-lg py-1.5 text-[11.5px] font-semibold transition-all cursor-pointer ${
+                  activeCharacter === 'jarvis-female'
+                    ? 'bg-white dark:bg-[#5CE1E6] text-[#0F172A] dark:text-[#020617] shadow-xs'
+                    : 'text-[#52525B] dark:text-slate-400 hover:text-[#18181B] dark:hover:text-white'
+                }`}
+              >
+                NOVA · Female
+              </button>
+            </div>
+          )}
+
+          {onToggleOfflineMode && (
+            <button
+              type="button"
+              data-testid="sidebar-offline-toggle"
+              onClick={() => {
+                triggerHaptic(HAPTIC_PATTERNS.sendOrb);
+                onToggleOfflineMode();
+              }}
+              className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-all cursor-pointer ${
+                offlineMode || !isOnline
+                  ? 'border-amber-500/40 bg-amber-500/12 text-amber-700 dark:text-amber-300'
+                  : 'border-[#E7E5E4] dark:border-cyan-500/15 bg-white dark:bg-[#0B1420] text-[#18181B] dark:text-[#F4F4F5] hover:border-cyan-500/40'
+              }`}
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                {offlineMode || !isOnline ? (
+                  <WifiOff className="h-3.5 w-3.5 shrink-0" />
+                ) : (
+                  <Wifi className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                )}
+                <span className="truncate">
+                  {offlineMode || !isOnline ? 'Offline AI Mode · ON' : 'Offline AI Mode'}
+                </span>
+              </span>
+              <span className="text-[10.5px] opacity-80 shrink-0">
+                {offlineModelState?.status === 'ready' || offlineModelState?.status === 'cached'
+                  ? 'Qwen 2.5 Ready'
+                  : offlineModelState?.status === 'downloading'
+                  ? `${offlineModelState.progress}%`
+                  : 'Off'}
+              </span>
+            </button>
+          )}
         </div>
 
         {/* Search Input */}
@@ -150,21 +248,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search chats..."
-              className="w-full rounded-xl border border-[#E7E5E4] dark:border-[#252A32] bg-white dark:bg-[#15191E] py-2 pl-9 pr-3 text-xs text-[#18181B] dark:text-[#F4F4F5] placeholder-[#71717A] focus:border-[var(--nova-accent)] focus:outline-none"
+              className="w-full rounded-xl border border-[#E7E5E4] dark:border-cyan-500/15 bg-white dark:bg-[#0B1420] py-2 pl-9 pr-3 text-xs text-[#18181B] dark:text-[#F4F4F5] placeholder-[#71717A] focus:border-[var(--nova-accent)] focus:outline-none"
             />
           </div>
         </div>
 
         {/* Active / Archived Segmented Switch */}
         <div className="px-3 pb-2.5">
-          <div className="grid grid-cols-2 rounded-xl bg-[#E7E5E4]/80 dark:bg-[#181C22] p-1">
+          <div className="grid grid-cols-2 rounded-xl bg-[#E7E5E4]/80 dark:bg-[#0B1420] p-1">
             <button
               type="button"
               onClick={() => setActiveTab('active')}
               data-testid="sidebar-tab-active"
               className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition-colors cursor-pointer ${
                 activeTab === 'active'
-                  ? 'bg-white dark:bg-[#222831] text-[#18181B] dark:text-white shadow-xs'
+                  ? 'bg-white dark:bg-[#132234] text-[#18181B] dark:text-white shadow-xs'
                   : 'text-[#52525B] dark:text-[#9CA3AF] hover:text-[#18181B] dark:hover:text-white'
               }`}
             >
@@ -177,7 +275,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               data-testid="sidebar-tab-archived"
               className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition-colors cursor-pointer ${
                 activeTab === 'archived'
-                  ? 'bg-white dark:bg-[#222831] text-[#18181B] dark:text-white shadow-xs'
+                  ? 'bg-white dark:bg-[#132234] text-[#18181B] dark:text-white shadow-xs'
                   : 'text-[#52525B] dark:text-[#9CA3AF] hover:text-[#18181B] dark:hover:text-white'
               }`}
             >
@@ -191,7 +289,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {/* Conversation List */}
         <div className="flex-1 overflow-y-auto px-2.5 py-1 space-y-1">
           {filteredConversations.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-12 text-center px-4">
+            <div className="flex flex-col items-center justify-center py-10 text-center px-4">
               {activeTab === 'archived' ? (
                 <Archive className="h-7 w-7 text-[#A1A1AA] dark:text-[#3F3F46] mb-2" />
               ) : (
@@ -224,8 +322,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   }}
                   className={`group flex items-center justify-between rounded-xl px-2.5 py-2 text-sm transition-colors cursor-pointer ${
                     isActive
-                      ? 'bg-white dark:bg-[#1B2027] text-[#18181B] dark:text-white shadow-xs border border-[var(--nova-accent-border)]'
-                      : 'text-[#3F3F46] dark:text-[#D4D4D8] hover:bg-white/70 dark:hover:bg-[#171B21]'
+                      ? 'bg-white dark:bg-[#112031] text-[#18181B] dark:text-white shadow-xs border border-[var(--nova-accent-border)]'
+                      : 'text-[#3F3F46] dark:text-[#D4D4D8] hover:bg-white/70 dark:hover:bg-[#0D1826]'
                   }`}
                 >
                   {isEditing ? (
@@ -242,15 +340,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           if (e.key === 'Escape') setEditingId(null);
                         }}
                         autoFocus
-                        className="w-full rounded-lg bg-[#FAFAF9] dark:bg-[#0B0D11] border border-[var(--nova-accent)] px-2 py-1 text-xs text-[#18181B] dark:text-white focus:outline-none"
+                        className="w-full rounded-lg bg-[#FAFAF9] dark:bg-[#050A11] border border-[var(--nova-accent)] px-2 py-1 text-xs text-[#18181B] dark:text-white focus:outline-none"
                       />
                       <button
+                        type="button"
                         onClick={() => saveEdit(conv.id)}
                         className="p-1 text-emerald-600 dark:text-emerald-400 cursor-pointer"
                       >
                         <Check className="h-3.5 w-3.5" />
                       </button>
                       <button
+                        type="button"
                         onClick={() => setEditingId(null)}
                         className="p-1 text-[#71717A] cursor-pointer"
                       >
@@ -278,6 +378,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
                       <div className="flex items-center gap-0.5 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shrink-0">
                         <button
+                          type="button"
                           onClick={(e) => {
                             e.stopPropagation();
                             onToggleLockConversation(conv.id);
@@ -285,12 +386,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           title={isLocked ? 'Unlock / remove lock' : 'Lock chat with PIN'}
                           aria-label={isLocked ? 'Remove chat lock' : 'Lock chat'}
                           data-testid={`lock-chat-${conv.id}`}
-                          className="rounded-lg p-1 text-[#71717A] hover:bg-[#F5F5F4] dark:hover:bg-[#252A32] hover:text-[var(--nova-accent-text)] cursor-pointer"
+                          className="rounded-lg p-1 text-[#71717A] hover:bg-[#F5F5F4] dark:hover:bg-[#19283B] hover:text-[var(--nova-accent-text)] cursor-pointer"
                         >
                           {isLocked ? <Unlock className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
                         </button>
 
                         <button
+                          type="button"
                           onClick={(e) => {
                             e.stopPropagation();
                             onToggleArchiveConversation(conv.id);
@@ -298,7 +400,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           title={conv.archived ? 'Restore from archive' : 'Archive chat'}
                           aria-label={conv.archived ? 'Unarchive chat' : 'Archive chat'}
                           data-testid={`archive-chat-${conv.id}`}
-                          className="rounded-lg p-1 text-[#71717A] hover:bg-[#F5F5F4] dark:hover:bg-[#252A32] hover:text-[#18181B] dark:hover:text-white cursor-pointer"
+                          className="rounded-lg p-1 text-[#71717A] hover:bg-[#F5F5F4] dark:hover:bg-[#19283B] hover:text-[#18181B] dark:hover:text-white cursor-pointer"
                         >
                           {conv.archived ? (
                             <ArchiveRestore className="h-3.5 w-3.5" />
@@ -308,15 +410,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         </button>
 
                         <button
+                          type="button"
                           onClick={(e) => startEditing(conv, e)}
                           title="Rename"
                           aria-label="Rename chat"
-                          className="rounded-lg p-1 text-[#71717A] hover:bg-[#F5F5F4] dark:hover:bg-[#252A32] hover:text-[#18181B] dark:hover:text-white cursor-pointer"
+                          className="rounded-lg p-1 text-[#71717A] hover:bg-[#F5F5F4] dark:hover:bg-[#19283B] hover:text-[#18181B] dark:hover:text-white cursor-pointer"
                         >
                           <Edit2 className="h-3.5 w-3.5" />
                         </button>
 
                         <button
+                          type="button"
                           onClick={(e) => {
                             e.stopPropagation();
                             onDeleteConversation(conv.id);
@@ -336,8 +440,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
         </div>
 
-        {/* Clean Footer: Cloud Account Row + Theme Toggle + Settings + Clear History */}
-        <div className="border-t border-[#E7E5E4] dark:border-[#222730] p-3 space-y-2">
+        {/* Clean Footer: Phone Install + Smart Memory + Account + Theme + Settings */}
+        <div className="border-t border-[#E7E5E4] dark:border-cyan-500/15 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] space-y-2">
+          <PWAInstallButton compact />
+
+          <button
+            type="button"
+            onClick={() => {
+              onOpenSettings('privacy');
+              onClose();
+            }}
+            className="flex w-full items-center gap-2.5 rounded-xl border border-[#E7E5E4] dark:border-cyan-500/15 bg-white dark:bg-[#0B1420] hover:border-cyan-500/40 px-2.5 py-2 text-xs font-medium text-[#18181B] dark:text-[#F4F4F5] transition-colors cursor-pointer"
+          >
+            <Brain className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" />
+            <span>Smart Memory &amp; Privacy</span>
+          </button>
+
           {/* Cloud Account Quick Row */}
           <button
             type="button"
@@ -346,7 +464,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClose();
             }}
             data-testid="sidebar-account-btn"
-            className="flex w-full items-center justify-between gap-2.5 rounded-xl border border-[#E7E5E4] dark:border-[#252A32] bg-white dark:bg-[#15191E] hover:border-[var(--nova-accent-border)] px-2.5 py-2 text-left transition-colors cursor-pointer"
+            className="flex w-full items-center justify-between gap-2.5 rounded-xl border border-[#E7E5E4] dark:border-cyan-500/15 bg-white dark:bg-[#0B1420] hover:border-[var(--nova-accent-border)] px-2.5 py-2 text-left transition-colors cursor-pointer"
           >
             <div className="flex items-center gap-2.5 min-w-0">
               {cloudUser ? (
@@ -364,7 +482,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   </span>
                 )
               ) : (
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#F5F5F4] dark:bg-[#1E232B] text-[#71717A]">
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#F5F5F4] dark:bg-[#132234] text-[#71717A]">
                   <LogIn className="h-3.5 w-3.5" />
                 </span>
               )}
@@ -407,6 +525,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <span className="font-medium text-red-700 dark:text-red-300">Clear all chats?</span>
                   <div className="flex items-center gap-1.5">
                     <button
+                      type="button"
                       onClick={() => {
                         onClearAllConversations();
                         setConfirmClearAll(false);
@@ -416,6 +535,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       Yes
                     </button>
                     <button
+                      type="button"
                       onClick={() => setConfirmClearAll(false)}
                       className="rounded-lg px-2 py-1 text-[11px] text-[#52525B] dark:text-[#A1A1AA] cursor-pointer"
                     >
@@ -425,6 +545,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </div>
               ) : (
                 <button
+                  type="button"
                   onClick={() => setConfirmClearAll(true)}
                   className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs text-[#71717A] dark:text-[#9CA3AF] hover:bg-red-50 dark:hover:bg-red-950/30 hover:text-red-600 dark:hover:text-red-400 transition-colors cursor-pointer"
                 >
@@ -437,10 +558,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
           <div className="flex items-center gap-2">
             <button
+              type="button"
               onClick={onToggleTheme}
               data-testid="sidebar-theme-toggle"
               aria-label={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} mode`}
-              className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-[#E7E5E4] dark:border-[#252A32] bg-white dark:bg-[#12161C] px-3 py-2 text-xs font-medium text-[#18181B] dark:text-[#F4F4F5] hover:border-[var(--nova-accent-border)] transition-colors cursor-pointer"
+              className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-[#E7E5E4] dark:border-cyan-500/15 bg-white dark:bg-[#0B1420] px-3 py-2 text-xs font-medium text-[#18181B] dark:text-[#F4F4F5] hover:border-[var(--nova-accent-border)] transition-colors cursor-pointer"
             >
               {theme === 'dark' ? (
                 <>
@@ -456,11 +578,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
 
             <button
+              type="button"
+              data-testid="sidebar-settings-btn"
               onClick={() => {
                 onOpenSettings('general');
                 onClose();
               }}
-              className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-[#E7E5E4] dark:border-[#252A32] bg-white dark:bg-[#15191E] px-3 py-2 text-xs font-medium text-[#18181B] dark:text-[#F4F4F5] hover:border-[var(--nova-accent-border)] transition-colors cursor-pointer"
+              className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-[#E7E5E4] dark:border-cyan-500/15 bg-white dark:bg-[#0B1420] px-3 py-2 text-xs font-medium text-[#18181B] dark:text-[#F4F4F5] hover:border-[var(--nova-accent-border)] transition-colors cursor-pointer"
             >
               <Settings className="h-3.5 w-3.5 text-[#71717A] dark:text-[#9CA3AF]" />
               <span>Settings</span>

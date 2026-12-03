@@ -75,6 +75,10 @@ service cloud.firestore {
       return val is string && val.size() <= 20 && val in ['preference', 'style', 'instruction', 'project', 'fact'];
     }
 
+    function isValidCharacter(val) {
+      return val is string && val.size() <= 24 && val in ['jarvis-male', 'jarvis-female'];
+    }
+
     function isValidVoiceTone(val) {
       return val is string && val.size() <= 32 && val in ['nova-studio', 'nova-expressive', 'nova-calm'];
     }
@@ -107,6 +111,7 @@ service cloud.firestore {
           'routingMode', 'reasoningMode', 'preferredProvider',
           'responseLength', 'responseStyle', 'learningPreference',
           'memoryEnabled', 'reducedMotion', 'showProviderSwitchNotice',
+          'activeCharacter', 'maleVoiceURI', 'femaleVoiceURI',
           'voiceTone', 'voiceRate', 'voiceVolume',
           'autoSpeak', 'webSearchDefault', 'customInstructions',
           'memories', 'emotionalMode', 'emotionalTone',
@@ -132,6 +137,9 @@ service cloud.firestore {
         && (!('memoryEnabled' in data) || data.memoryEnabled is bool)
         && (!('reducedMotion' in data) || data.reducedMotion is bool)
         && (!('showProviderSwitchNotice' in data) || data.showProviderSwitchNotice is bool)
+        && (!('activeCharacter' in data) || isValidCharacter(data.activeCharacter))
+        && (!('maleVoiceURI' in data) || (data.maleVoiceURI is string && data.maleVoiceURI.size() <= 120))
+        && (!('femaleVoiceURI' in data) || (data.femaleVoiceURI is string && data.femaleVoiceURI.size() <= 120))
         && (!('voiceTone' in data) || isValidVoiceTone(data.voiceTone))
         && (!('voiceRate' in data) || (data.voiceRate is number && data.voiceRate >= 0.5 && data.voiceRate <= 2.0))
         && (!('voiceVolume' in data) || (data.voiceVolume is number && data.voiceVolume >= 0.0 && data.voiceVolume <= 1.0))
@@ -229,6 +237,7 @@ service cloud.firestore {
             'routingMode', 'reasoningMode', 'preferredProvider',
             'responseLength', 'responseStyle', 'learningPreference',
             'memoryEnabled', 'reducedMotion', 'showProviderSwitchNotice',
+            'activeCharacter', 'maleVoiceURI', 'femaleVoiceURI',
             'voiceTone', 'voiceRate', 'voiceVolume',
             'autoSpeak', 'webSearchDefault', 'customInstructions',
             'memories', 'emotionalMode', 'emotionalTone',

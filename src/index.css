@@ -271,7 +271,7 @@ html.dark[data-accent="gold"] {
   }
 
   html.dark, html.dark body {
-    background-color: #000000;
+    background-color: #030912;
     color: #F4F4F5;
   }
 
@@ -1246,6 +1246,58 @@ html.dark .nova-trail-1 {
   color: color-mix(in srgb, var(--nova-accent-text) 6%, var(--nova-ink-base));
 }
 
+/* ============================================================================
+   Borderless, Surface-Connected Stonic Holographic HUD & Animated Circuit Traces
+   ============================================================================ */
+.stonic-hud-panel {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+
+html.dark .stonic-hud-panel {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+
+.stonic-node-card {
+  position: relative;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  transition: transform 160ms ease, background-color 180ms ease, opacity 180ms ease;
+}
+
+html.dark .stonic-node-card {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+
+.stonic-node-card:hover {
+  transform: translateY(-1px);
+  background: rgba(15, 23, 42, 0.045);
+}
+
+html.dark .stonic-node-card:hover {
+  background: rgba(255, 255, 255, 0.045);
+}
+
+@keyframes stonic-trace-flow {
+  0% {
+    stroke-dashoffset: 32;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+.stonic-circuit-dash {
+  stroke-dasharray: 4 12;
+  animation: stonic-trace-flow 2.4s linear infinite;
+}
+
 /* Reduced Motion accessibility support (user toggle + OS preference) */
 html[data-reduced-motion="true"] *,
 html[data-reduced-motion="true"] *::before,
@@ -1264,7 +1316,8 @@ html[data-reduced-motion="true"] *::after {
   .nova-glass-glow,
   .nova-glass-glow::before,
   .nova-glass-glow::after,
-  .nova-typewriter-cursor {
+  .nova-typewriter-cursor,
+  .stonic-circuit-dash {
     animation: none !important;
   }
 }

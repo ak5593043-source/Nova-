@@ -14,9 +14,9 @@ export default defineConfig(async ({ command }) => {
                 id: '/',
                 name: 'NOVA – Personal AI Assistant',
                 short_name: 'NOVA',
-                description: 'NOVA personal AI assistant with voice mode, dual light and dark themes, live search, and PDF creation.',
-                theme_color: '#0D0F12',
-                background_color: '#0D0F12',
+                description: 'Living 3D AI companion with Jarvis Male & Female characters, real-time lip-sync, voice mode, live search, and PDF creation.',
+                theme_color: '#000000',
+                background_color: '#000000',
                 display: 'standalone',
                 start_url: '/',
                 scope: '/',
@@ -59,7 +59,7 @@ export default defineConfig(async ({ command }) => {
               workbox: {
                 globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
                 globIgnores: ['**/aistudio/**'],
-                maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
+                maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
                 skipWaiting: true,
                 clientsClaim: true,
                 cleanupOutdatedCaches: true,
@@ -73,6 +73,9 @@ export default defineConfig(async ({ command }) => {
 
   return {
     plugins: [react(), tailwindcss(), ...pwaPlugins],
+    worker: {
+      format: 'es' as const,
+    },
     resolve: {
       alias: {
         '@': path.resolve(import.meta.dirname || '.', '.'),

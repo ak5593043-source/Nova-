@@ -220,7 +220,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
     const el = textareaRef.current;
     if (el) {
       el.style.height = 'auto';
-      const maxH = 148;
+      const maxH = 164;
       el.style.height = `${Math.min(el.scrollHeight, maxH)}px`;
     }
   }, [input, interimTranscript]);
@@ -293,8 +293,8 @@ export const ChatInput: React.FC<ChatInputProps> = ({
   const isThinkingActive = reasoningMode === 'thinking';
 
   return (
-    <div className="pointer-events-none absolute bottom-0 left-0 right-0 z-30 w-full px-2.5 sm:px-5 pb-[max(1.85rem,calc(env(safe-area-inset-bottom)+1.15rem))] sm:pb-8 pt-1.5">
-      <div className="mx-auto max-w-[680px]">
+    <div className="pointer-events-none absolute bottom-0 left-0 right-0 z-30 w-full px-2 sm:px-4 pb-[max(0.85rem,calc(env(safe-area-inset-bottom)+0.55rem))] sm:pb-6 pt-1.5">
+      <div className="mx-auto max-w-[760px]">
         {/* Upload error notice */}
         {uploadError && (
           <div className="pointer-events-auto mb-2 flex items-center justify-between rounded-full bg-red-50/90 dark:bg-red-950/75 backdrop-blur-xl border border-red-200 dark:border-red-900/60 px-4 py-1.5 text-xs text-red-700 dark:text-red-300 shadow-sm">
@@ -394,7 +394,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
         )}
 
         {/* Glowing Transparent Liquid-Glass Composer Pill + Separate Right Glowing Orb */}
-        <div className="pointer-events-auto relative flex items-end gap-2.5">
+        <div className="pointer-events-auto relative flex items-end gap-2">
           {/* Wider, Roomier Transparent Glowing Liquid-Glass Writing Bar: [+] Input [Mic] */}
           <div
             data-testid="chat-composer"
@@ -405,7 +405,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
                 focusComposerAndOpenKeyboard.current({ fromNative: false, trustedGesture: true });
               }
             }}
-            className="nova-composer-raised backdrop-blur-xl relative flex flex-1 min-w-0 min-h-[52px] items-end gap-1.5 rounded-[28px] px-2.5 py-[7px] transition-all duration-200"
+            className="nova-composer-raised backdrop-blur-xl relative flex flex-1 min-w-0 min-h-[56px] items-end gap-1 rounded-[28px] px-2 py-[7px] transition-all duration-200"
           >
             <input
               ref={fileInputRef}
@@ -417,7 +417,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
             />
 
             {/* Left [+] Tools Popover (Web Search, Attach File, Create Image) */}
-            <div className="flex shrink-0 items-center pb-[1px] relative" ref={popoverRef}>
+            <div className="flex shrink-0 items-center pb-[3px] relative" ref={popoverRef}>
               <button
                 type="button"
                 data-testid="composer-tools-btn"
@@ -426,17 +426,17 @@ export const ChatInput: React.FC<ChatInputProps> = ({
                 title="Tools & Attachments"
                 aria-label="Open tools and attachments"
                 aria-expanded={toolsOpen}
-                className={`flex h-9 w-9 items-center justify-center rounded-full transition-all cursor-pointer disabled:opacity-50 ${
+                className={`flex h-8 w-8 items-center justify-center rounded-full transition-all cursor-pointer disabled:opacity-50 ${
                   toolsOpen || imageGenActive || isWebSearchActive
                     ? 'nova-accent-soft backdrop-blur-md border'
                     : 'nova-composer-inner-btn text-[#3F3F46] dark:text-white/90 hover:text-[#18181B] dark:hover:text-white'
                 }`}
               >
                 {isUploadingFile ? (
-                  <Loader2 className="h-[18px] w-[18px] animate-spin nova-accent-text" />
+                  <Loader2 className="h-[17px] w-[17px] animate-spin nova-accent-text" />
                 ) : (
                   <Plus
-                    className={`h-[20px] w-[20px] transition-transform duration-200 ${
+                    className={`h-[19px] w-[19px] transition-transform duration-200 ${
                       toolsOpen ? 'rotate-45' : ''
                     }`}
                     strokeWidth={2}
@@ -544,11 +544,11 @@ export const ChatInput: React.FC<ChatInputProps> = ({
               }
               disabled={disabled}
               aria-label="Type a message"
-              className="flex-1 min-w-0 resize-none bg-transparent px-1.5 py-[7px] text-[15px] text-[#18181B] dark:text-white placeholder-[#71717A] dark:placeholder-white/55 focus:outline-none leading-[21px] max-h-[124px]"
+              className="flex-1 min-w-0 resize-none bg-transparent px-2.5 py-[10px] text-[15.5px] text-[#18181B] dark:text-white placeholder-[#71717A] dark:placeholder-white/55 focus:outline-none leading-[22px] max-h-[164px]"
             />
 
             {/* Right Inside Bar: Voice Dictation Mic */}
-            <div className="flex shrink-0 items-center pb-[1px]">
+            <div className="flex shrink-0 items-center pb-[3px]">
               <button
                 type="button"
                 onClick={() => {
@@ -557,16 +557,16 @@ export const ChatInput: React.FC<ChatInputProps> = ({
                 }}
                 title={isListening ? 'Stop dictation' : 'Voice dictation'}
                 aria-label={isListening ? 'Stop dictation' : 'Voice dictation'}
-                className={`flex h-9 w-9 items-center justify-center rounded-full transition-colors cursor-pointer ${
+                className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors cursor-pointer ${
                   isListening
                     ? 'bg-red-600 text-white hover:bg-red-500 shadow-sm'
                     : 'nova-composer-inner-btn text-[#3F3F46] dark:text-white/85 hover:text-[#18181B] dark:hover:text-white'
                 }`}
               >
                 {isListening ? (
-                  <MicOff className="h-[17px] w-[17px]" />
+                  <MicOff className="h-[16px] w-[16px]" />
                 ) : (
-                  <Mic className="h-[17px] w-[17px]" />
+                  <Mic className="h-[16px] w-[16px]" />
                 )}
               </button>
             </div>
@@ -585,7 +585,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
               }}
               title="Stop generating"
               aria-label="Stop generating"
-              className="nova-send-orb nova-send-orb-stop backdrop-blur-xl flex h-[50px] w-[50px] shrink-0 items-center justify-center cursor-pointer active:scale-95"
+              className="nova-send-orb nova-send-orb-stop backdrop-blur-xl flex h-[52px] w-[52px] shrink-0 items-center justify-center cursor-pointer active:scale-95"
             >
               <Square className="h-3.5 w-3.5 fill-current" />
             </button>
@@ -601,7 +601,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
               title="Send message"
               aria-label="Send message"
               data-testid="send-message-btn"
-              className={`nova-send-orb backdrop-blur-xl flex h-[50px] w-[50px] shrink-0 items-center justify-center ${
+              className={`nova-send-orb backdrop-blur-xl flex h-[52px] w-[52px] shrink-0 items-center justify-center ${
                 canSend
                   ? 'nova-send-orb-active cursor-pointer'
                   : 'nova-send-orb-idle cursor-not-allowed'
@@ -619,7 +619,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
               title="Open NOVA Live Voice Mode"
               aria-label="Open NOVA Live Voice Mode"
               data-testid="open-voice-mode-btn"
-              className="nova-send-orb nova-send-orb-live backdrop-blur-xl flex h-[50px] w-[50px] shrink-0 items-center justify-center cursor-pointer"
+              className="nova-send-orb nova-send-orb-live backdrop-blur-xl flex h-[52px] w-[52px] shrink-0 items-center justify-center cursor-pointer"
             >
               <AudioLines className="h-[21px] w-[21px]" strokeWidth={2.2} />
             </button>

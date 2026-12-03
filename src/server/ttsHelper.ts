@@ -15,16 +15,30 @@ export interface TtsVoicePreset {
   warmEq: boolean;
 }
 
-// Default: Sweet, Natural, Warm Female NOVA Voice (Gemini 3.8 Kore + AvaMultilingual / SwaraNeural fallback)
+// Default: Sweet, Natural, Warm Female Voice (NOVA)
 export const NOVA_VOICE_PRESET: TtsVoicePreset = {
   voiceName: 'hi-IN-SwaraNeural',
   englishVoiceName: 'en-US-AvaMultilingualNeural',
   geminiVoiceName: 'Kore',
   geminiStyle:
-    'Sweet, warm, natural young Indian woman speaking smoothly and affectionately with a gentle smile, soft clarity, and lively conversational rhythm',
-  voiceLabel: 'NOVA · Sweet & Natural',
+    'Sweet, warm, expressive young Indian woman speaking smoothly and affectionately with heartfelt empathy, gentle smile, and lively conversational rhythm',
+  voiceLabel: 'NOVA · Warm & Natural',
   pitch: '+3Hz',
   rate: '-2%',
+  volume: '+0%',
+  warmEq: true,
+};
+
+// Default: Confident, Deep, Natural Male Voice (Jarvis)
+export const JARVIS_MALE_VOICE_PRESET: TtsVoicePreset = {
+  voiceName: 'hi-IN-MadhurNeural',
+  englishVoiceName: 'en-IN-PrabhatNeural',
+  geminiVoiceName: 'Zephyr',
+  geminiStyle:
+    'Confident, deep, warm young Indian male voice speaking smoothly with authentic masculine resonance, emotional warmth, and crisp clarity',
+  voiceLabel: 'Jarvis · Deep & Clear',
+  pitch: '-4Hz',
+  rate: '-1%',
   volume: '+0%',
   warmEq: true,
 };
@@ -32,6 +46,151 @@ export const NOVA_VOICE_PRESET: TtsVoicePreset = {
 // Backwards-compatible aliases
 export const ULTRON_POWER_VOICE_PRESET = NOVA_VOICE_PRESET;
 export const EDITH_WARM_VOICE_PRESET = NOVA_VOICE_PRESET;
+
+const MALE_EDGE_NEURAL_VOICES = new Set([
+  'hi-IN-MadhurNeural',
+  'en-IN-PrabhatNeural',
+  'en-US-GuyNeural',
+  'en-US-AndrewMultilingualNeural',
+]);
+
+const FEMALE_EDGE_NEURAL_VOICES = new Set([
+  'hi-IN-SwaraNeural',
+  'en-IN-NeerjaNeural',
+  'en-US-AvaMultilingualNeural',
+  'en-US-JennyNeural',
+]);
+
+export const ELEVENLABS_GUDDU_VOICE_ID = 'EYuRJHRGEiUhUtCLc33A';
+export const ELEVENLABS_GUDDU_ALT_VOICE_ID = 'kgahiNi1ApYO9Smx8aJY';
+export const ELEVENLABS_LIAM_VOICE_ID = 'TX3LPaxmHKxFdv7VOQHJ';
+export const ELEVENLABS_BRIAN_VOICE_ID = 'nPczCjzI2devNBz1zQrb';
+export const ELEVENLABS_GUDDU_VOICE_URI = `elevenlabs:${ELEVENLABS_GUDDU_VOICE_ID}`;
+
+export const ELEVENLABS_TARA_VOICE_ID = 'RDWdsTU6N02BFftbIEAp';
+export const ELEVENLABS_TARA_ALT_VOICE_IDS = [
+  'tA6LGZpsqStKtSaGiXND',
+  'NYlwgKQbTM74xpk4naVh',
+  'cgSgspJ2msm6clMCkdW9',
+] as const;
+export const ELEVENLABS_TARA_VOICE_URI = `elevenlabs:${ELEVENLABS_TARA_VOICE_ID}`;
+
+// Legacy alias kept for backwards compatibility with existing imports/tests
+export const ELEVENLABS_JESSICA_VOICE_ID = 'cgSgspJ2msm6clMCkdW9';
+export const ELEVENLABS_JESSICA_VOICE_URI = `elevenlabs:${ELEVENLABS_JESSICA_VOICE_ID}`;
+
+const ALLOWED_ELEVENLABS_MALE_VOICES: Record<string, { voiceId: string; voiceLabel: string }> = {
+  [ELEVENLABS_GUDDU_VOICE_ID]: {
+    voiceId: ELEVENLABS_GUDDU_VOICE_ID,
+    voiceLabel: 'Jarvis · Guddu (ElevenLabs)',
+  },
+  [ELEVENLABS_GUDDU_ALT_VOICE_ID]: {
+    voiceId: ELEVENLABS_GUDDU_ALT_VOICE_ID,
+    voiceLabel: 'Jarvis · Guddu (ElevenLabs)',
+  },
+  [ELEVENLABS_LIAM_VOICE_ID]: {
+    voiceId: ELEVENLABS_LIAM_VOICE_ID,
+    voiceLabel: 'Jarvis · Liam (ElevenLabs)',
+  },
+  [ELEVENLABS_BRIAN_VOICE_ID]: {
+    voiceId: ELEVENLABS_BRIAN_VOICE_ID,
+    voiceLabel: 'Jarvis · Brian (ElevenLabs)',
+  },
+};
+
+const ALLOWED_ELEVENLABS_FEMALE_VOICES: Record<string, { voiceId: string; voiceLabel: string }> = {
+  [ELEVENLABS_TARA_VOICE_ID]: {
+    voiceId: ELEVENLABS_TARA_VOICE_ID,
+    voiceLabel: 'NOVA · Tara (ElevenLabs)',
+  },
+  tA6LGZpsqStKtSaGiXND: {
+    voiceId: 'tA6LGZpsqStKtSaGiXND',
+    voiceLabel: 'NOVA · Tara (ElevenLabs)',
+  },
+  NYlwgKQbTM74xpk4naVh: {
+    voiceId: 'NYlwgKQbTM74xpk4naVh',
+    voiceLabel: 'NOVA · Tara (ElevenLabs)',
+  },
+  [ELEVENLABS_JESSICA_VOICE_ID]: {
+    voiceId: ELEVENLABS_JESSICA_VOICE_ID,
+    voiceLabel: 'NOVA · Jessica (ElevenLabs)',
+  },
+};
+
+/**
+ * Returns alternate allowlisted ElevenLabs voice IDs of the SAME gender
+ * if the primary library voice is unavailable on the caller's plan.
+ */
+export function getElevenLabsAlternateVoiceIds(
+  characterId?: string,
+  primaryVoiceId?: string
+): string[] {
+  const isMale = characterId === 'jarvis-male';
+  const candidates = isMale
+    ? [
+        ELEVENLABS_GUDDU_VOICE_ID,
+        ELEVENLABS_GUDDU_ALT_VOICE_ID,
+        ELEVENLABS_LIAM_VOICE_ID,
+        ELEVENLABS_BRIAN_VOICE_ID,
+      ]
+    : [ELEVENLABS_TARA_VOICE_ID, ...ELEVENLABS_TARA_ALT_VOICE_IDS];
+  return candidates.filter((id) => id !== primaryVoiceId);
+}
+
+/**
+ * Resolves an allowlisted ElevenLabs voice strictly per character gender:
+ * - Jarvis Male  -> Guddu (EYuRJHRGEiUhUtCLc33A)
+ * - NOVA Female  -> Tara  (RDWdsTU6N02BFftbIEAp)
+ * Strictly rejects untrusted/arbitrary voice IDs and prevents cross-gender leakage.
+ */
+export function resolveElevenLabsVoice(
+  characterId?: string,
+  customVoiceName?: string
+): { voiceId: string; voiceLabel: string } | null {
+  const isMale = characterId === 'jarvis-male';
+  const raw = typeof customVoiceName === 'string' ? customVoiceName.trim() : '';
+
+  if (isMale) {
+    if (!raw || MALE_EDGE_NEURAL_VOICES.has(raw)) {
+      return ALLOWED_ELEVENLABS_MALE_VOICES[ELEVENLABS_GUDDU_VOICE_ID];
+    }
+    // Never allow female voices to play in Jarvis Male mode
+    if (FEMALE_EDGE_NEURAL_VOICES.has(raw)) {
+      return null;
+    }
+    const normalizedId = raw.replace(/^elevenlabs:/i, '').trim();
+    if (normalizedId.toLowerCase() === 'guddu') {
+      return ALLOWED_ELEVENLABS_MALE_VOICES[ELEVENLABS_GUDDU_VOICE_ID];
+    }
+    if (ALLOWED_ELEVENLABS_FEMALE_VOICES[normalizedId]) {
+      return null;
+    }
+    return ALLOWED_ELEVENLABS_MALE_VOICES[normalizedId] ?? null;
+  }
+
+  // Female NOVA mode -> Tara default
+  if (!raw || FEMALE_EDGE_NEURAL_VOICES.has(raw)) {
+    return ALLOWED_ELEVENLABS_FEMALE_VOICES[ELEVENLABS_TARA_VOICE_ID];
+  }
+
+  // Never allow male voices to trigger female NOVA
+  if (MALE_EDGE_NEURAL_VOICES.has(raw)) {
+    return null;
+  }
+
+  const normalizedId = raw.replace(/^elevenlabs:/i, '').trim();
+  if (normalizedId.toLowerCase() === 'tara') {
+    return ALLOWED_ELEVENLABS_FEMALE_VOICES[ELEVENLABS_TARA_VOICE_ID];
+  }
+  if (normalizedId.toLowerCase() === 'jessica') {
+    return ALLOWED_ELEVENLABS_FEMALE_VOICES[ELEVENLABS_JESSICA_VOICE_ID];
+  }
+  if (ALLOWED_ELEVENLABS_MALE_VOICES[normalizedId]) {
+    return null;
+  }
+
+  return ALLOWED_ELEVENLABS_FEMALE_VOICES[normalizedId] ?? null;
+}
 
 export function resolveVoiceTonePreset(tone?: string): TtsVoicePreset {
   switch (tone) {
@@ -65,6 +224,69 @@ export function resolveVoiceTonePreset(tone?: string): TtsVoicePreset {
     default:
       return NOVA_VOICE_PRESET;
   }
+}
+
+/**
+ * Resolves the appropriate free Edge Neural TTS preset for Jarvis (Male) vs NOVA (Female),
+ * strictly preventing cross-gender voice leakage so Male always uses male voices and
+ * Female always uses female voices.
+ */
+export function resolveCharacterVoicePreset(
+  characterId?: string,
+  tone?: string,
+  customVoiceName?: string
+): TtsVoicePreset {
+  const isExplicitMaleVoice =
+    typeof customVoiceName === 'string' &&
+    /(Madhur|Prabhat|Guy|Andrew|Guddu|EYuRJHRGEiUhUtCLc33A|kgahiNi1ApYO9Smx8aJY|Male)/i.test(customVoiceName);
+  const isExplicitFemaleVoice =
+    typeof customVoiceName === 'string' &&
+    /(Swara|Neerja|Ava|Jenny|Jessica|Tara|RDWdsTU6N02BFftbIEAp|tA6LGZpsqStKtSaGiXND|NYlwgKQbTM74xpk4naVh|cgSgspJ2msm6clMCkdW9|Female)/i.test(customVoiceName);
+
+  const isMale =
+    characterId === 'jarvis-male' || (!characterId && isExplicitMaleVoice && !isExplicitFemaleVoice);
+
+  if (isMale) {
+    const maleBase: TtsVoicePreset =
+      tone === 'nova-expressive'
+        ? {
+            ...JARVIS_MALE_VOICE_PRESET,
+            englishVoiceName: 'en-US-AndrewMultilingualNeural',
+            voiceLabel: 'Jarvis · Dynamic & Sharp',
+            pitch: '-2Hz',
+            rate: '+1%',
+          }
+        : tone === 'nova-calm'
+        ? {
+            ...JARVIS_MALE_VOICE_PRESET,
+            englishVoiceName: 'en-IN-PrabhatNeural',
+            voiceLabel: 'Jarvis · Calm & Deep',
+            pitch: '-6Hz',
+            rate: '-4%',
+          }
+        : { ...JARVIS_MALE_VOICE_PRESET };
+
+    // Strict gender guard: only allow MALE neural voices when Jarvis Male is active
+    if (customVoiceName && MALE_EDGE_NEURAL_VOICES.has(customVoiceName)) {
+      if (customVoiceName.startsWith('hi-')) {
+        maleBase.voiceName = customVoiceName;
+      } else {
+        maleBase.englishVoiceName = customVoiceName;
+      }
+    }
+    return maleBase;
+  }
+
+  const femaleBase = { ...resolveVoiceTonePreset(tone) };
+  // Strict gender guard: only allow FEMALE neural voices when NOVA Female is active
+  if (customVoiceName && FEMALE_EDGE_NEURAL_VOICES.has(customVoiceName)) {
+    if (customVoiceName.startsWith('hi-')) {
+      femaleBase.voiceName = customVoiceName;
+    } else {
+      femaleBase.englishVoiceName = customVoiceName;
+    }
+  }
+  return femaleBase;
 }
 
 function speakableLatex(expr: string): string {
@@ -221,23 +443,35 @@ export function selectEdgeVoiceForLanguage(
 const FFMPEG_BIN = '/usr/bin/ffmpeg';
 
 /**
- * Applies silky, sweet vocal mastering (clean low-cut, gentle vocal warmth, airy clarity,
- * de-essing smoothing, and soft compression) tailored for NOVA's female voice.
+ * Applies studio vocal mastering tailored to Male (rich baritone warmth) vs
+ * Female (silky sweet airy clarity) voices.
  */
-export async function applyStudioVocalWarmth(inputMp3: Buffer): Promise<Buffer> {
+export async function applyStudioVocalWarmth(
+  inputMp3: Buffer,
+  isMale = false
+): Promise<Buffer> {
   if (!inputMp3 || inputMp3.length === 0) return inputMp3;
   if (!fs.existsSync(FFMPEG_BIN)) return inputMp3;
 
   return new Promise<Buffer>((resolve) => {
-    const filterChain = [
-      'highpass=f=85',
-      'equalizer=f=230:width_type=h:width=140:g=1.6',
-      'equalizer=f=3200:width_type=h:width=1500:g=1.4',
-      'equalizer=f=6800:width_type=h:width=1800:g=-1.4',
-      'treble=g=1.2:f=10000',
-      'acompressor=threshold=-19dB:ratio=1.9:attack=14:release=140:makeup=1.5',
-      'alimiter=limit=0.95',
-    ].join(',');
+    const filterChain = isMale
+      ? [
+          'highpass=f=65',
+          'equalizer=f=135:width_type=h:width=110:g=2.4',
+          'equalizer=f=2400:width_type=h:width=1100:g=1.2',
+          'equalizer=f=6500:width_type=h:width=1800:g=-1.2',
+          'acompressor=threshold=-18dB:ratio=2.0:attack=12:release=140:makeup=1.5',
+          'alimiter=limit=0.95',
+        ].join(',')
+      : [
+          'highpass=f=85',
+          'equalizer=f=230:width_type=h:width=140:g=1.6',
+          'equalizer=f=3200:width_type=h:width=1500:g=1.4',
+          'equalizer=f=6800:width_type=h:width=1800:g=-1.4',
+          'treble=g=1.2:f=10000',
+          'acompressor=threshold=-19dB:ratio=1.9:attack=14:release=140:makeup=1.5',
+          'alimiter=limit=0.95',
+        ].join(',');
 
     const proc = spawn(
       FFMPEG_BIN,

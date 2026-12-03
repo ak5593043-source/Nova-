@@ -37,7 +37,7 @@ const NON_VISUAL_TASK_RE =
   /\b(translate|grammar|proofread|paraphrase|write\s+(?:a|an)\s+(?:email|letter|application|essay|poem|story|shayari|joke|bio|caption|speech|resume|cover\s*letter)|ek\s+(?:joke|shayari|kahani|kavita|letter|email)|voter\s*(?:list|roll|id)|matdata\s*suchi|my\s*name|mera\s*naam|remember\s*that|yaad\s*rakhna)\b/i;
 
 const EXPLICIT_IMAGE_OR_DIAGRAM_REQUEST_RE =
-  /\b(diagram|diagrams|labeled\s*diagram|schematic|flowchart|structure\s+of|anatomy\s+of|model\s+of|circuit\s+diagram|ray\s+diagram|block\s+diagram|with\s+(?:image|images|photo|photos|picture|pictures|diagram|diagrams|visuals?)|image\s*(?:dikhao|batao|ke\s*sath|saath|bhi|use\s*karo)|photo\s*(?:dikhao|bhi)|picture\s*(?:dikhao|bhi)|visual\s*explanation|chitra|चित्र|डायग्राम)\b/i;
+  /\b(diagram|diagrams|labeled\s*diagram|schematic|flowchart|circuit\s+diagram|ray\s+diagram|block\s+diagram|show\s+(?:me\s+)?(?:a\s+|an\s+|the\s+)?(?:image|images|photo|photos|picture|pictures|diagram|diagrams|map|chart|visuals?)|with\s+(?:image|images|photo|photos|picture|pictures|diagram|diagrams|visuals?)|(?:image|images|photo|photos|picture|pictures|pic|pics|map|chart|diagram|visuals?)\s*(?:dikhao|dikha\s*do|bhejo|batao|ke\s*sath|saath|bhi|use\s*karo|chahiye|de\s*do)|visual\s*(?:explanation|reference|dikhao)|tasveer|chitra|चित्र|तस्वीर|फोटो\s*दिखाओ|डायग्राम)\b/i;
 
 const VISUAL_CONCEPT_TOPIC_RE =
   /\b(explain|samjhao|samjha\s*do|batao|bataiye|what\s+is|what\s+are|how\s+does|how\s+do|kaise\s+kaam\s+karta|kya\s+hota\s+hai|kya\s+hai|working\s+of|mechanism\s+of|principle\s+of|parts\s+of|types\s+of|difference\s+between|structure|chapter|physics|chemistry|biology|science|atom|atoms|bohr|rutherford|nucleus|nuclei|electron|proton|neutron|spectrum|orbit|orbital|optics|lens|mirror|prism|refraction|reflection|diffraction|interference|wave|electromagnetic|induction|transformer|generator|motor|capacitor|resistor|diode|transistor|semiconductor|p-n\s*junction|circuit|gravitation|satellite|pendulum|thermodynamics|carnot|engine|heart|brain|kidney|lungs|liver|eye|ear|neuron|cell|mitosis|meiosis|dna|rna|photosynthesis|respiration|digestion|digestive|nervous\s*system|circulatory|skeleton|flower|pollination|chloroplast|mitochondria|ecosystem|food\s*chain|water\s*cycle|carbon\s*cycle|nitrogen\s*cycle|volcano|earthquake|tectonic|solar\s*system|planet|galaxy|black\s*hole|eclipse|moon\s*phases|atmosphere|monsoon|himalaya|river|monument|taj\s*mahal|pyramid|fort|temple|architecture|bridge|rocket|isro|chandrayaan|aircraft|jet\s*engine|battery|solar\s*panel|cpu|gpu|osi\s*model|tcp|neural\s*network|binary\s*tree|periodic\s*table|hybridization|benzene|covalent|ionic\s*bond|electrolysis|galvanic\s*cell)\b|समझाओ|कैसे\s*काम\s*करता|क्या\s*होता\s*है|संरचना|परमाणु|प्रकाश\s*संश्लेषण|हृदय|सौर\s*मंडल/i;
@@ -90,25 +90,11 @@ export function shouldFetchVisualImages(
   if (!q || q.length < 4) return false;
   if (options.isVoiceMode || options.isShopping || options.isImageGen) return false;
   if (CASUAL_OR_NON_VISUAL_RE.test(q)) return false;
-  if (NON_VISUAL_TASK_RE.test(q) && !EXPLICIT_IMAGE_OR_DIAGRAM_REQUEST_RE.test(q)) return false;
-  if (understanding.voter.isVoterList) return false;
-
-  // Always fetch if user explicitly asks for diagrams/images/visuals
-  if (EXPLICIT_IMAGE_OR_DIAGRAM_REQUEST_RE.test(q)) return true;
-
-  // Pure coding bug-fix doesn't need web diagrams unless explicitly conceptual/diagram
-  if (options.isCoding && !/\b(architecture|osi\s*model|tcp|binary\s*tree|graph|neural\s*network|flowchart|diagram|life\s*cycle|dom\s*tree|event\s*loop)\b/i.test(q)) {
-    return false;
+  // Strictly attach web visual photos/diagrams ONLY when the user explicitly requests visuals
+  // (never clutter normal everyday conversations with unsolicited web photos!)
+  if (EXPLICIT_IMAGE_OR_DIAGRAM_REQUEST_RE.test(q)) {
+    return true;
   }
-
-  // Pure arithmetic / symbolic equation solve ("solve 2x+5=15", "differentiate x^3") doesn't need photos
-  if (options.isPureMathEquation && !SCIENCE_DIAGRAM_TOPIC_RE.test(q) && !understanding.academic.verifiedChapterTitle) {
-    return false;
-  }
-
-  if (understanding.academic.verifiedChapterTitle) return true;
-  if (understanding.intent === 'educational' || understanding.isScientificResearch) return true;
-  if (VISUAL_CONCEPT_TOPIC_RE.test(q)) return true;
 
   return false;
 }

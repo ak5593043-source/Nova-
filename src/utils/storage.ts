@@ -125,15 +125,45 @@ export function loadSettings(accountId?: string | null): UserSettings {
     merged.smartMemories = normalizeSmartMemories(merged.smartMemories, merged.memories);
     merged.memories = merged.smartMemories.map((m) => m.content).slice(0, 200);
 
-    // Migrate legacy voice presets cleanly to NOVA Sweet Female Voice
+    // Normalize active living character and separate Male (Guddu) / Female (Tara) ElevenLabs voices
+    if (merged.activeCharacter !== 'jarvis-male' && merged.activeCharacter !== 'jarvis-female') {
+      merged.activeCharacter = DEFAULT_SETTINGS.activeCharacter;
+    }
+    const voiceMigKey = scopedKey('nova_guddu_tara_voice_v3', accountId);
+    if (!localStorage.getItem(voiceMigKey)) {
+      merged.maleVoiceURI = 'elevenlabs:EYuRJHRGEiUhUtCLc33A';
+      merged.femaleVoiceURI = 'elevenlabs:RDWdsTU6N02BFftbIEAp';
+      merged.voiceURI =
+        merged.activeCharacter === 'jarvis-male'
+          ? merged.maleVoiceURI
+          : merged.femaleVoiceURI;
+      merged.selectedVoiceId = merged.voiceURI;
+      try {
+        localStorage.setItem(voiceMigKey, '1');
+      } catch {}
+    }
+    if (!merged.maleVoiceURI) {
+      merged.maleVoiceURI = DEFAULT_SETTINGS.maleVoiceURI;
+    }
+    if (!merged.femaleVoiceURI) {
+      merged.femaleVoiceURI = DEFAULT_SETTINGS.femaleVoiceURI;
+    }
+    if (merged.addressUserAs !== 'sir' && merged.addressUserAs !== 'name') {
+      merged.addressUserAs = 'name';
+    }
+
+    // Migrate legacy voice presets cleanly
     if (!merged.voiceTone || !VALID_NOVA_VOICE_TONES.includes(merged.voiceTone)) {
       merged.voiceTone = 'nova-studio';
       merged.voicePitch = 1.0;
     }
 
-    if (!merged.voiceURI || merged.voiceURI === 'hi-IN-MadhurNeural') {
-      merged.voiceURI = DEFAULT_SETTINGS.voiceURI;
-      merged.selectedVoiceId = DEFAULT_SETTINGS.selectedVoiceId;
+    if (!merged.voiceURI) {
+      merged.voiceURI =
+        merged.activeCharacter === 'jarvis-male'
+          ? merged.maleVoiceURI || DEFAULT_SETTINGS.maleVoiceURI!
+          : merged.femaleVoiceURI || DEFAULT_SETTINGS.femaleVoiceURI!;
+      merged.selectedVoiceId = merged.voiceURI;
     }
 
     return merged;

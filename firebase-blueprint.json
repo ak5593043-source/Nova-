@@ -112,10 +112,26 @@
           "type": "boolean",
           "description": "Whether to show subtle notice when AI failover switches providers."
         },
+        "activeCharacter": {
+          "type": "string",
+          "enum": ["jarvis-male", "jarvis-female"],
+          "description": "Active 3D AI companion character (Jarvis Male or Jarvis Female).",
+          "maxLength": 24
+        },
+        "maleVoiceURI": {
+          "type": "string",
+          "description": "Selected voice URI for Jarvis Male.",
+          "maxLength": 120
+        },
+        "femaleVoiceURI": {
+          "type": "string",
+          "description": "Selected voice URI for Jarvis Female.",
+          "maxLength": 120
+        },
         "voiceTone": {
           "type": "string",
           "enum": ["nova-studio", "nova-expressive", "nova-calm"],
-          "description": "Selected NOVA female voice preset.",
+          "description": "Selected character voice style preset.",
           "maxLength": 32
         },
         "voiceRate": {

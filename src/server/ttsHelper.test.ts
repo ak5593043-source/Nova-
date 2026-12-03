@@ -6,8 +6,15 @@ import {
   detectSpeechLanguage,
   selectEdgeVoiceForLanguage,
   resolveVoiceTonePreset,
+  resolveElevenLabsVoice,
   splitSpeechIntoChunks,
   NOVA_VOICE_PRESET,
+  ELEVENLABS_GUDDU_VOICE_ID,
+  ELEVENLABS_GUDDU_VOICE_URI,
+  ELEVENLABS_TARA_VOICE_ID,
+  ELEVENLABS_TARA_VOICE_URI,
+  ELEVENLABS_JESSICA_VOICE_ID,
+  ELEVENLABS_JESSICA_VOICE_URI,
 } from './ttsHelper';
 
 test('cleanTextForSpeech strips markdown, code blocks, ACTION tags, and PDF tags cleanly', () => {
@@ -68,4 +75,40 @@ test('cleanTextForSpeech converts LaTeX formulas into natural spoken phrases', (
   assert.ok(cleaned.includes('1 divided by 2'));
   assert.ok(cleaned.includes('square root of 9'));
   assert.equal(cleaned.includes('\\frac'), false);
+});
+
+test('resolveElevenLabsVoice resolves Tara for NOVA Female, Guddu for Jarvis Male, and blocks cross-gender or untrusted IDs', () => {
+  // Female NOVA defaults to Tara
+  const femaleTara = resolveElevenLabsVoice('jarvis-female', ELEVENLABS_TARA_VOICE_URI);
+  assert.equal(femaleTara?.voiceId, ELEVENLABS_TARA_VOICE_ID);
+  assert.equal(femaleTara?.voiceLabel, 'NOVA · Tara (ElevenLabs)');
+
+  const femaleDefault = resolveElevenLabsVoice('jarvis-female', '');
+  assert.equal(femaleDefault?.voiceId, ELEVENLABS_TARA_VOICE_ID);
+
+  // Jessica remains allowlisted for Female NOVA
+  const femaleJessica = resolveElevenLabsVoice('jarvis-female', ELEVENLABS_JESSICA_VOICE_URI);
+  assert.equal(femaleJessica?.voiceId, ELEVENLABS_JESSICA_VOICE_ID);
+
+  // Male Jarvis defaults to Guddu
+  const maleGuddu = resolveElevenLabsVoice('jarvis-male', ELEVENLABS_GUDDU_VOICE_URI);
+  assert.equal(maleGuddu?.voiceId, ELEVENLABS_GUDDU_VOICE_ID);
+  assert.equal(maleGuddu?.voiceLabel, 'Jarvis · Guddu (ElevenLabs)');
+
+  const maleDefault = resolveElevenLabsVoice('jarvis-male', '');
+  assert.equal(maleDefault?.voiceId, ELEVENLABS_GUDDU_VOICE_ID);
+
+  // Strict cross-gender blocking
+  assert.equal(resolveElevenLabsVoice('jarvis-male', ELEVENLABS_TARA_VOICE_URI), null);
+  assert.equal(resolveElevenLabsVoice('jarvis-male', ELEVENLABS_JESSICA_VOICE_URI), null);
+  assert.equal(resolveElevenLabsVoice('jarvis-female', ELEVENLABS_GUDDU_VOICE_URI), null);
+  assert.equal(resolveElevenLabsVoice('jarvis-female', 'hi-IN-MadhurNeural'), null);
+
+  // Legacy Edge selections upgrade cleanly to Tara (Female) / Guddu (Male)
+  assert.equal(resolveElevenLabsVoice('jarvis-female', 'hi-IN-SwaraNeural')?.voiceId, ELEVENLABS_TARA_VOICE_ID);
+  assert.equal(resolveElevenLabsVoice('jarvis-male', 'hi-IN-MadhurNeural')?.voiceId, ELEVENLABS_GUDDU_VOICE_ID);
+
+  // Arbitrary/path-traversal voice IDs are strictly rejected
+  assert.equal(resolveElevenLabsVoice('jarvis-female', '../../admin'), null);
+  assert.equal(resolveElevenLabsVoice('jarvis-male', 'elevenlabs:unknownVoice123'), null);
 });

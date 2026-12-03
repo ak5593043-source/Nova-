@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { classifySpeechError, combineSpeechTranscript } from '../utils/inputHelpers.ts';
 import { getAuthHeaders } from '../firebase.ts';
 import { apiUrl } from '../utils/apiBase.ts';
+import { CharacterId, LipSyncFrame, SILENT_LIP_SYNC } from '../types/character.ts';
 
 export type PlaybackState = 'idle' | 'loading' | 'playing' | 'paused';
 
@@ -11,7 +12,7 @@ export interface VerifiedVoice {
   lang: string;
   isFemale: boolean;
   isNeural: boolean;
-  provider: 'gemini' | 'browser' | 'edge';
+  provider: 'gemini' | 'browser' | 'edge' | 'elevenlabs';
   voiceURI?: string;
 }
 
@@ -57,6 +58,7 @@ function blobToBase64(blob: Blob): Promise<string> {
 
 export function useSpeech(options?: {
   language?: string;
+  characterId?: CharacterId;
   voiceURI?: string;
   voiceTone?: string;
   rate?: number;
@@ -64,6 +66,7 @@ export function useSpeech(options?: {
   volume?: number;
   preferNeuralVoice?: boolean;
   isOnline?: boolean;
+  offlineMode?: boolean;
   onTranscriptComplete?: (transcript: string) => void;
 }) {
   const [isListening, setIsListening] = useState(false);
@@ -76,7 +79,9 @@ export function useSpeech(options?: {
 
   const [verifiedVoices, setVerifiedVoices] = useState<VerifiedVoice[]>([]);
   const [activeVoiceName, setActiveVoiceName] = useState<string>(
-    'NOVA · Sweet & Natural'
+    options?.characterId === 'jarvis-male'
+      ? 'Jarvis · Guddu (ElevenLabs)'
+      : 'NOVA · Tara (ElevenLabs)'
   );
 
   // Audio playback & real-time DotSphere analyzer refs
@@ -100,9 +105,12 @@ export function useSpeech(options?: {
   const maxCaptureTimerRef = useRef<any>(null);
   const captureCancelledRef = useRef<boolean>(false);
   const speechDetectedRef = useRef<boolean>(false);
+  const speechFramesRef = useRef<number>(0);
   const lastSpeechAtRef = useRef<number>(0);
   const captureStartedAtRef = useRef<number>(0);
   const listenSeqRef = useRef<number>(0);
+  const noiseFloorRef = useRef<number>(0.004);
+  const audioUnlockedRef = useRef<boolean>(false);
 
   const onCompleteRef = useRef(options?.onTranscriptComplete);
   onCompleteRef.current = options?.onTranscriptComplete;
@@ -110,6 +118,8 @@ export function useSpeech(options?: {
   languageRef.current = options?.language;
   const isOnlineOptionRef = useRef<boolean | undefined>(options?.isOnline);
   isOnlineOptionRef.current = options?.isOnline;
+  const offlineModeRef = useRef<boolean>(Boolean(options?.offlineMode));
+  offlineModeRef.current = Boolean(options?.offlineMode);
   const currentEndCallbackRef = useRef<(() => void) | null>(null);
 
   // Streaming sentence-by-sentence TTS queue refs (parallel lookahead pre-fetching for near-instant voice replies!)
@@ -145,6 +155,16 @@ export function useSpeech(options?: {
   voiceURIRef.current = options?.voiceURI;
   const voiceToneRef = useRef(options?.voiceTone);
   voiceToneRef.current = options?.voiceTone;
+  const characterIdRef = useRef<CharacterId>(options?.characterId || 'jarvis-female');
+  characterIdRef.current = options?.characterId || 'jarvis-female';
+
+  // Browser TTS boundary lip-sync state (tracks live syllable pulse when using native speechSynthesis)
+  const browserBoundaryPulseRef = useRef<{
+    timestamp: number;
+    openness: number;
+    roundness: number;
+    wideness: number;
+  }>({ timestamp: 0, openness: 0, roundness: 0, wideness: 0 });
 
   const teardownSilentCapture = useCallback(() => {
     if (vadTimerRef.current) {
@@ -190,13 +210,31 @@ export function useSpeech(options?: {
     const updateVerifiedVoices = () => {
       const voiceList: VerifiedVoice[] = [
         {
-          id: 'hi-IN-SwaraNeural',
-          name: 'NOVA · Sweet & Natural (Female)',
-          lang: 'Hindi / Hinglish / English',
+          id: 'elevenlabs:EYuRJHRGEiUhUtCLc33A',
+          name: 'Jarvis (Male) · Guddu (ElevenLabs)',
+          lang: 'multilingual',
+          isFemale: false,
+          isNeural: true,
+          provider: 'elevenlabs',
+          voiceURI: 'elevenlabs:EYuRJHRGEiUhUtCLc33A',
+        },
+        {
+          id: 'elevenlabs:RDWdsTU6N02BFftbIEAp',
+          name: 'NOVA (Female) · Tara (ElevenLabs)',
+          lang: 'multilingual',
           isFemale: true,
           isNeural: true,
-          provider: 'edge',
-          voiceURI: 'hi-IN-SwaraNeural',
+          provider: 'elevenlabs',
+          voiceURI: 'elevenlabs:RDWdsTU6N02BFftbIEAp',
+        },
+        {
+          id: 'elevenlabs:cgSgspJ2msm6clMCkdW9',
+          name: 'NOVA (Female) · Jessica (ElevenLabs)',
+          lang: 'multilingual',
+          isFemale: true,
+          isNeural: true,
+          provider: 'elevenlabs',
+          voiceURI: 'elevenlabs:cgSgspJ2msm6clMCkdW9',
         },
       ];
 
@@ -204,22 +242,30 @@ export function useSpeech(options?: {
         const browserVoices = window.speechSynthesis.getVoices();
         for (const v of browserVoices) {
           const lowerName = v.name.toLowerCase();
+          const isExplicitMale =
+            /\b(male|man|madhur|prabhat|ravi|hemant|david|mark|george|daniel|alex|arthur|guy|andrew|ryan|james|matthew|chris|brian)\b/i.test(
+              lowerName
+            );
           const isFemale =
-            lowerName.includes('female') ||
-            lowerName.includes('samantha') ||
-            lowerName.includes('victoria') ||
-            lowerName.includes('zira') ||
-            lowerName.includes('karen') ||
-            lowerName.includes('moira') ||
-            lowerName.includes('tessa') ||
-            lowerName.includes('veena') ||
-            lowerName.includes('swara') ||
-            lowerName.includes('heera') ||
-            lowerName.includes('leena') ||
-            lowerName.includes('neerja') ||
-            lowerName.includes('jenny') ||
-            lowerName.includes('hindi') ||
-            v.lang.startsWith('hi');
+            !isExplicitMale &&
+            (lowerName.includes('female') ||
+              lowerName.includes('samantha') ||
+              lowerName.includes('victoria') ||
+              lowerName.includes('zira') ||
+              lowerName.includes('karen') ||
+              lowerName.includes('moira') ||
+              lowerName.includes('tessa') ||
+              lowerName.includes('veena') ||
+              lowerName.includes('swara') ||
+              lowerName.includes('heera') ||
+              lowerName.includes('leena') ||
+              lowerName.includes('neerja') ||
+              lowerName.includes('jenny') ||
+              lowerName.includes('aria') ||
+              lowerName.includes('ava') ||
+              lowerName.includes('kalpana') ||
+              lowerName.includes('susan') ||
+              lowerName.includes('hazel'));
 
           const isNeural =
             lowerName.includes('natural') ||
@@ -317,8 +363,8 @@ export function useSpeech(options?: {
       if (!sourceNodeRef.current) {
         const source = audioCtxRef.current.createMediaElementSource(audio);
         const analyser = audioCtxRef.current.createAnalyser();
-        analyser.fftSize = 64;
-        analyser.smoothingTimeConstant = 0.65;
+        analyser.fftSize = 128;
+        analyser.smoothingTimeConstant = 0.58;
         source.connect(analyser);
         analyser.connect(audioCtxRef.current.destination);
         sourceNodeRef.current = source;
@@ -330,7 +376,43 @@ export function useSpeech(options?: {
     }
   }, []);
 
-  // Returns normalized 0..1 live voice amplitude (both while ULTRON speaks AND while user speaks into Mic!)
+  // Unlock HTMLAudioElement & Web Audio synchronously during user tap so mobile browsers NEVER block TTS playback
+  const unlockAudioPlayback = useCallback(() => {
+    try {
+      if (typeof window === 'undefined') return;
+      if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
+        audioCtxRef.current.resume().catch(() => {});
+      }
+      if (!audioUnlockedRef.current && audioRef.current) {
+        audioUnlockedRef.current = true;
+        // 1-sample silent WAV unlocks iOS Safari & Android Chrome media autoplay policy cleanly
+        const silentWav =
+          'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+        const prevSrc = audioRef.current.src;
+        audioRef.current.muted = true;
+        audioRef.current.src = silentWav;
+        const p = audioRef.current.play();
+        if (p && typeof p.then === 'function') {
+          p.then(() => {
+            if (audioRef.current) {
+              audioRef.current.pause();
+              audioRef.current.muted = false;
+              if (prevSrc) audioRef.current.src = prevSrc;
+            }
+          }).catch(() => {
+            if (audioRef.current) audioRef.current.muted = false;
+            audioUnlockedRef.current = false;
+          });
+        } else {
+          audioRef.current.muted = false;
+        }
+      }
+    } catch {
+      // Safe no-op
+    }
+  }, []);
+
+  // Returns normalized 0..1 live voice amplitude (both while AI speaks AND while user speaks into Mic)
   const getAudioLevel = useCallback((): number => {
     if (isListeningRef.current) {
       return micLevelRef.current;
@@ -343,12 +425,12 @@ export function useSpeech(options?: {
     if (analyserRef.current && freqBufferRef.current && audioRef.current && !audioRef.current.paused) {
       analyserRef.current.getByteFrequencyData(freqBufferRef.current);
       let sum = 0;
-      const bins = Math.min(16, freqBufferRef.current.length);
+      const bins = Math.min(24, freqBufferRef.current.length);
       for (let i = 1; i < bins; i++) {
         sum += freqBufferRef.current[i];
       }
       const avg = sum / Math.max(1, bins - 1);
-      const normalized = Math.min(1, avg / 115);
+      const normalized = Math.min(1, avg / 110);
       if (normalized > 0.02) {
         return normalized;
       }
@@ -360,85 +442,260 @@ export function useSpeech(options?: {
     return Math.max(0.08, Math.min(0.92, cadence));
   }, []);
 
+  /**
+   * Real-time audio-synchronized Lip-Sync viseme extractor:
+   * - Uses Web Audio FFT multi-band formant energy when playing Edge Neural TTS audio.
+   * - Uses SpeechSynthesis onboundary syllable bursts + natural cadence during browser TTS fallback.
+   */
+  const getLipSyncFrame = useCallback((): LipSyncFrame => {
+    if (playbackStateRef.current !== 'playing') {
+      return SILENT_LIP_SYNC;
+    }
+
+    // 1. Live Web Audio FFT analysis on active <audio> playback
+    if (analyserRef.current && freqBufferRef.current && audioRef.current && !audioRef.current.paused) {
+      analyserRef.current.getByteFrequencyData(freqBufferRef.current);
+      const buf = freqBufferRef.current;
+      const len = buf.length;
+      if (len >= 16) {
+        // Low vocal fundamental / jaw energy (bins 1..5)
+        let lowSum = 0;
+        for (let i = 1; i <= 5; i++) lowSum += buf[i];
+        // Mid vocal formant / vowel openness (bins 6..15)
+        let midSum = 0;
+        for (let i = 6; i <= 15; i++) midSum += buf[i];
+        // High consonant / sibilant articulation (bins 16..32)
+        const hiEnd = Math.min(len - 1, 32);
+        let highSum = 0;
+        for (let i = 16; i <= hiEnd; i++) highSum += buf[i];
+
+        const low = Math.min(1, lowSum / (5 * 140));
+        const mid = Math.min(1, midSum / (10 * 125));
+        const high = Math.min(1, highSum / (Math.max(1, hiEnd - 15) * 95));
+        const level = Math.min(1, low * 0.45 + mid * 0.42 + high * 0.13);
+
+        if (level > 0.025) {
+          const jawOpen = Math.min(1, Math.pow(low * 0.62 + mid * 0.48, 0.88) * 1.18);
+          const mouthWide = Math.min(1, Math.max(0, mid * 0.65 + high * 0.45 - low * 0.15));
+          const mouthRound = Math.min(1, Math.max(0, low * 0.85 - high * 0.45));
+          return {
+            level,
+            jawOpen,
+            mouthWide,
+            mouthRound,
+            energyHigh: high,
+            active: true,
+          };
+        }
+      }
+    }
+
+    // 2. Browser speechSynthesis fallback: syllable-synchronized boundary decay
+    const nowMs = performance.now();
+    const pulse = browserBoundaryPulseRef.current;
+    const elapsedSinceWord = (nowMs - pulse.timestamp) / 1000;
+    const nowSec = nowMs / 1000;
+
+    if (elapsedSinceWord < 0.45 && pulse.openness > 0.05) {
+      const env = Math.max(0, 1 - elapsedSinceWord / 0.45);
+      const syllableWave = 0.65 + 0.35 * Math.sin(nowSec * 16.5);
+      const jawOpen = Math.min(1, pulse.openness * env * syllableWave);
+      return {
+        level: Math.min(1, jawOpen * 0.92),
+        jawOpen,
+        mouthWide: pulse.wideness * env,
+        mouthRound: pulse.roundness * env,
+        energyHigh: Math.min(1, Math.abs(Math.cos(nowSec * 21)) * env * 0.7),
+        active: true,
+      };
+    }
+
+    // Smooth conversational cadence when audio element hasn't reported FFT bins yet
+    const syllable = Math.max(0, Math.sin(nowSec * 12.2) * 0.55 + Math.sin(nowSec * 6.8) * 0.3 + 0.38);
+    return {
+      level: Math.min(0.88, syllable),
+      jawOpen: Math.min(0.85, syllable * 0.92),
+      mouthWide: 0.25 + 0.25 * Math.sin(nowSec * 7.4),
+      mouthRound: Math.max(0, 0.3 * Math.cos(nowSec * 5.2)),
+      energyHigh: 0.3 + 0.25 * Math.abs(Math.sin(nowSec * 15)),
+      active: true,
+    };
+  }, []);
+
   const speakWithBrowserNative = useCallback(
-    (text: string, targetLang: 'hi' | 'hinglish' | 'en', onEnd?: () => void) => {
+    (
+      text: string,
+      targetLang: 'hi' | 'hinglish' | 'en',
+      onEnd?: () => void,
+      overrideCharacterId?: CharacterId,
+      overrideVoiceURI?: string
+    ) => {
+      const activeChar = overrideCharacterId || characterIdRef.current;
+      const isMale = activeChar === 'jarvis-male';
+
+      // Priority A (Android APK): Use native Android offline TextToSpeech engine directly (works 100% offline even when WebView speechSynthesis is silent!)
+      if (typeof window !== 'undefined') {
+        const bridge = (window as any).NovaAndroidBridge;
+        if (bridge && typeof bridge.speakOffline === 'function') {
+          try {
+            const langTag = targetLang === 'en' ? 'en-IN' : 'hi-IN';
+            (window as any).__onNovaNativeTtsStart = () => {
+              setPlaybackState('playing');
+            };
+            (window as any).__onNovaNativeTtsEnd = () => {
+              setPlaybackState('idle');
+              setActiveMessageId(null);
+              if (onEnd) onEnd();
+            };
+            (window as any).__onNovaNativeTtsError = () => {
+              setPlaybackState('idle');
+              setActiveMessageId(null);
+              if (onEnd) onEnd();
+            };
+            setActiveVoiceName(isMale ? 'Jarvis · Offline Voice' : 'NOVA · Offline Voice');
+            const started = bridge.speakOffline(text, langTag, rate, pitch, !isMale);
+            if (started) {
+              setPlaybackState('playing');
+              return;
+            }
+          } catch {
+            // Fall through to Web SpeechSynthesis
+          }
+        }
+      }
+
       if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
         setSpeechError('Text-to-speech is not supported on this browser.');
         setPlaybackState('idle');
+        if (onEnd) onEnd();
         return;
       }
 
       window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.rate = rate;
-      utterance.pitch = pitch;
-      utterance.volume = volume;
-
       const allVoices = window.speechSynthesis.getVoices();
-      let chosenVoice: SpeechSynthesisVoice | undefined;
+      const maleMatcher = (v: SpeechSynthesisVoice) =>
+        /\b(male|man|madhur|prabhat|ravi|hemant|david|mark|george|daniel|alex|guy|andrew|ryan|james|matthew|chris|brian)\b/i.test(
+          v.name
+        );
+      const femaleMatcher = (v: SpeechSynthesisVoice) =>
+        !maleMatcher(v) &&
+        /\b(female|woman|swara|neerja|heera|kalpana|veena|jenny|aria|ava|samantha|zira|victoria|karen|moira|tessa|susan|hazel|leena)\b/i.test(
+          v.name
+        );
 
-      if (options?.voiceURI) {
-        chosenVoice = allVoices.find((v) => v.voiceURI === options.voiceURI);
+      let chosenVoice: SpeechSynthesisVoice | undefined;
+      const requestedURI = overrideVoiceURI || options?.voiceURI;
+
+      if (requestedURI) {
+        const candidate = allVoices.find((v) => v.voiceURI === requestedURI);
+        if (candidate) {
+          const wrongGender =
+            (isMale && femaleMatcher(candidate)) || (!isMale && maleMatcher(candidate));
+          if (!wrongGender) {
+            chosenVoice = candidate;
+          }
+        }
       }
 
       if (!chosenVoice) {
         if (targetLang === 'hi' || targetLang === 'hinglish') {
           chosenVoice =
-            allVoices.find(
-              (v) =>
-                v.lang.startsWith('hi') &&
-                (v.name.toLowerCase().includes('swara') ||
-                  v.name.toLowerCase().includes('female') ||
-                  v.name.toLowerCase().includes('heera') ||
-                  v.name.toLowerCase().includes('google'))
-            ) ||
+            allVoices.find((v) => v.lang.startsWith('hi') && (isMale ? maleMatcher(v) : femaleMatcher(v))) ||
+            allVoices.find((v) => v.lang.startsWith('en-IN') && (isMale ? maleMatcher(v) : femaleMatcher(v))) ||
             allVoices.find((v) => v.lang.startsWith('hi')) ||
             allVoices.find((v) => v.name.toLowerCase().includes('hindi'));
         }
 
         if (!chosenVoice) {
           chosenVoice =
-            allVoices.find(
-              (v) =>
-                (v.name.includes('Jenny') ||
-                  v.name.includes('Aria') ||
-                  v.name.includes('Neerja') ||
-                  v.name.includes('Samantha') ||
-                  v.name.includes('Veena') ||
-                  v.name.includes('Zira') ||
-                  v.name.includes('Victoria') ||
-                  v.name.toLowerCase().includes('female')) &&
-                v.lang.startsWith('en')
-            ) ||
+            allVoices.find((v) => v.lang.startsWith('en') && (isMale ? maleMatcher(v) : femaleMatcher(v))) ||
             allVoices.find((v) => v.lang.startsWith('en'));
         }
       }
 
-      if (chosenVoice) {
-        utterance.voice = chosenVoice;
-        setActiveVoiceName(chosenVoice.name);
-      }
+      const matchedExplicitGender = chosenVoice
+        ? isMale
+          ? maleMatcher(chosenVoice)
+          : femaleMatcher(chosenVoice)
+        : false;
 
-      utterance.onstart = () => {
-        setPlaybackState('playing');
-      };
+      const resolvedPitch = isMale
+        ? matchedExplicitGender
+          ? Math.max(0.78, pitch * 0.92)
+          : Math.max(0.7, pitch * 0.78)
+        : matchedExplicitGender
+        ? Math.min(1.16, pitch * 1.04)
+        : Math.min(1.24, pitch * 1.12);
 
-      utterance.onend = () => {
-        setPlaybackState('idle');
-        setActiveMessageId(null);
-        if (onEnd) onEnd();
-      };
+      setActiveVoiceName(
+        chosenVoice
+          ? `${chosenVoice.name} (Offline)`
+          : isMale
+          ? 'Jarvis · Offline Voice'
+          : 'NOVA · Offline Voice'
+      );
 
-      utterance.onerror = (e) => {
-        console.warn('Browser TTS error:', e);
-        setPlaybackState('idle');
-        setActiveMessageId(null);
-        if (e.error !== 'interrupted' && e.error !== 'canceled' && onEnd) {
-          onEnd();
+      // Split long text into clean sentence chunks so Chrome/Android speechSynthesis never cuts off mid-paragraph
+      const sentences =
+        text.length > 180
+          ? (text.match(/[^.!?।\n]+[.!?।\n]*/g) || [text]).map((s) => s.trim()).filter(Boolean)
+          : [text];
+
+      let idx = 0;
+      const genAtStart = speechGenRef.current;
+
+      const speakNext = () => {
+        if (genAtStart !== speechGenRef.current) return;
+        if (idx >= sentences.length) {
+          setPlaybackState('idle');
+          setActiveMessageId(null);
+          if (onEnd) onEnd();
+          return;
         }
+
+        const chunk = sentences[idx++];
+        const utterance = new SpeechSynthesisUtterance(chunk);
+        utterance.lang = targetLang === 'en' ? 'en-IN' : 'hi-IN';
+        utterance.rate = rate;
+        utterance.volume = volume;
+        utterance.pitch = resolvedPitch;
+        if (chosenVoice) utterance.voice = chosenVoice;
+
+        utterance.onstart = () => {
+          setPlaybackState('playing');
+        };
+
+        utterance.onboundary = (event) => {
+          const word = chunk.slice(event.charIndex, event.charIndex + (event.charLength || 5)).toLowerCase();
+          const hasRoundVowel = /[ou]|उ|ऊ|ओ|औ/.test(word);
+          const hasWideVowel = /[ei]|इ|ई|ए|ऐ/.test(word);
+          const hasOpenVowel = /[a]|अ|आ/.test(word);
+          browserBoundaryPulseRef.current = {
+            timestamp: performance.now(),
+            openness: hasOpenVowel ? 0.85 : hasRoundVowel ? 0.68 : hasWideVowel ? 0.52 : 0.42,
+            roundness: hasRoundVowel ? 0.8 : 0.15,
+            wideness: hasWideVowel ? 0.78 : 0.3,
+          };
+        };
+
+        utterance.onend = () => {
+          speakNext();
+        };
+
+        utterance.onerror = (e) => {
+          console.warn('Browser TTS error:', e);
+          if (e.error === 'interrupted' || e.error === 'canceled') {
+            setPlaybackState('idle');
+            setActiveMessageId(null);
+            return;
+          }
+          speakNext();
+        };
+
+        window.speechSynthesis.speak(utterance);
       };
 
-      window.speechSynthesis.speak(utterance);
+      speakNext();
     },
     [options?.voiceURI, rate, pitch, volume]
   );
@@ -481,6 +738,7 @@ export function useSpeech(options?: {
 
       const detectedLang = detectLanguage(cleanText);
       const online =
+        !offlineModeRef.current &&
         (isOnlineOptionRef.current ?? true) &&
         (typeof navigator === 'undefined' || navigator.onLine);
       if (!preferNeuralRef.current || !online) {
@@ -490,13 +748,20 @@ export function useSpeech(options?: {
       const ctrl = new AbortController();
       activeTtsControllersRef.current.add(ctrl);
       try {
+        const activeChar = characterIdRef.current;
+        const isMale = activeChar === 'jarvis-male';
+        const safeVoiceName = isMale
+          ? 'elevenlabs:EYuRJHRGEiUhUtCLc33A'
+          : 'elevenlabs:RDWdsTU6N02BFftbIEAp';
+
         const res = await fetch(apiUrl('/api/tts'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           signal: ctrl.signal,
           body: JSON.stringify({
             text: cleanText,
-            voiceName: voiceURIRef.current || 'hi-IN-SwaraNeural',
+            characterId: activeChar,
+            voiceName: safeVoiceName,
             voiceTone: voiceToneRef.current || 'nova-studio',
             fast,
           }),
@@ -516,7 +781,11 @@ export function useSpeech(options?: {
             return {
               kind: 'audio',
               src: `data:${format};base64,${data.audioBase64}`,
-              voice: data.voice || 'NOVA · Sweet & Natural',
+              voice:
+                data.voice ||
+                (activeChar === 'jarvis-male'
+                  ? 'Jarvis · Deep & Clear'
+                  : 'NOVA · Warm & Natural'),
             };
           }
         }
@@ -558,6 +827,7 @@ export function useSpeech(options?: {
                 resolve();
               };
               ensureAudioAnalyser();
+              audioRef.current.muted = false;
               audioRef.current.src = prepared.src;
               audioRef.current.playbackRate = rateRef.current;
               audioRef.current.volume = volumeRef.current;
@@ -570,8 +840,13 @@ export function useSpeech(options?: {
                   }
                 })
                 .catch(() => {
+                  // Mobile autoplay blocked or codec rejected -> immediately speak via native browser voice so voice mode NEVER stays silent!
                   currentEndCallbackRef.current = null;
-                  resolve();
+                  if (gen === speechGenRef.current) {
+                    speakWithBrowserNative(nextItem.text, detectLanguage(nextItem.text), () => resolve());
+                  } else {
+                    resolve();
+                  }
                 });
             });
           } else if (prepared.kind === 'browser') {
@@ -671,7 +946,8 @@ export function useSpeech(options?: {
       onEnd?: () => void,
       customVoiceURI?: string,
       customVoiceTone?: string,
-      fast = false
+      fast = false,
+      customCharacterId?: CharacterId
     ) => {
       const cleanText = sanitizeForVoiceChunk(text);
       if (!cleanText) {
@@ -680,6 +956,11 @@ export function useSpeech(options?: {
       }
 
       const detectedLang = detectLanguage(cleanText);
+      const effectiveChar = customCharacterId || characterIdRef.current;
+      const defaultEdgeVoice =
+        effectiveChar === 'jarvis-male'
+          ? 'elevenlabs:EYuRJHRGEiUhUtCLc33A'
+          : 'elevenlabs:RDWdsTU6N02BFftbIEAp';
 
       abortAllPendingTts();
       const gen = speechGenRef.current;
@@ -702,10 +983,18 @@ export function useSpeech(options?: {
       };
 
       const online =
+        !offlineModeRef.current &&
         (isOnlineOptionRef.current ?? true) &&
         (typeof navigator === 'undefined' || navigator.onLine);
 
-      if (preferNeural && online) {
+      const isMaleChar = effectiveChar === 'jarvis-male';
+      const resolvedVoiceURI = isMaleChar
+        ? 'elevenlabs:EYuRJHRGEiUhUtCLc33A'
+        : 'elevenlabs:RDWdsTU6N02BFftbIEAp';
+      const isServerNeuralVoice = true;
+      const isBrowserExplicit = false;
+
+      if (preferNeural && online && !isBrowserExplicit) {
         const ctrl = new AbortController();
         activeTtsControllersRef.current.add(ctrl);
         try {
@@ -715,7 +1004,8 @@ export function useSpeech(options?: {
             signal: ctrl.signal,
             body: JSON.stringify({
               text: cleanText,
-              voiceName: customVoiceURI || options?.voiceURI || 'hi-IN-SwaraNeural',
+              characterId: effectiveChar,
+              voiceName: resolvedVoiceURI,
               voiceTone: customVoiceTone || options?.voiceTone || 'nova-studio',
               fast,
             }),
@@ -731,19 +1021,27 @@ export function useSpeech(options?: {
               const audioSrc = `data:${format};base64,${data.audioBase64}`;
               if (audioRef.current) {
                 ensureAudioAnalyser();
+                audioRef.current.muted = false;
                 audioRef.current.src = audioSrc;
                 audioRef.current.playbackRate = rate;
                 audioRef.current.volume = volume;
-                setActiveVoiceName(data.voice || 'NOVA · Sweet & Natural');
+                setActiveVoiceName(
+                  data.voice ||
+                    (effectiveChar === 'jarvis-male'
+                      ? 'Jarvis · Deep & Clear'
+                      : 'NOVA · Warm & Natural')
+                );
                 await audioRef.current.play();
-                if (gen === speechGenRef.current) {
-                  setPlaybackState('playing');
+                if (gen !== speechGenRef.current) {
+                  audioRef.current.pause();
+                  return;
                 }
+                setPlaybackState('playing');
                 return;
               }
             } else if (data.fallbackToBrowser) {
               currentEndCallbackRef.current = null;
-              speakWithBrowserNative(cleanText, detectedLang, onEnd);
+              speakWithBrowserNative(cleanText, detectedLang, onEnd, effectiveChar, resolvedVoiceURI);
               return;
             }
           }
@@ -757,7 +1055,7 @@ export function useSpeech(options?: {
 
       if (gen !== speechGenRef.current) return;
       currentEndCallbackRef.current = null;
-      speakWithBrowserNative(cleanText, detectedLang, onEnd);
+      speakWithBrowserNative(cleanText, detectedLang, onEnd, effectiveChar, resolvedVoiceURI);
     },
     [
       sanitizeForVoiceChunk,
@@ -808,8 +1106,13 @@ export function useSpeech(options?: {
       audioRef.current.pause();
       audioRef.current.currentTime = 0;
     }
-    if (typeof window !== 'undefined' && window.speechSynthesis) {
-      window.speechSynthesis.cancel();
+    if (typeof window !== 'undefined') {
+      try {
+        (window as any).NovaAndroidBridge?.stopOfflineSpeech?.();
+      } catch {}
+      if (window.speechSynthesis) {
+        window.speechSynthesis.cancel();
+      }
     }
     setPlaybackState('idle');
     setActiveMessageId(null);
@@ -937,20 +1240,26 @@ export function useSpeech(options?: {
       return;
     }
 
+    // Unlock mobile HTMLAudio playback synchronously inside user gesture so TTS plays instantly
+    unlockAudioPlayback();
+
     // Stop any playing TTS and previous capture cleanly without clobbering our new seq
     stop();
     captureCancelledRef.current = true;
     teardownSilentCapture();
     captureCancelledRef.current = false;
     speechDetectedRef.current = false;
+    speechFramesRef.current = 0;
+    noiseFloorRef.current = 0.004;
     recordedChunksRef.current = [];
     captureStartedAtRef.current = Date.now();
     lastSpeechAtRef.current = Date.now();
 
     try {
-      // Pure silent MediaDevices capture — completely eliminates YouTube/Google SpeechRecognizer 'tilic' sound!
+      // Crystal-clear mobile voice capture (32 kbps mono + echo/noise cancellation + AGC)
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
+          channelCount: 1,
           echoCancellation: true,
           noiseSuppression: true,
           autoGainControl: true,
@@ -968,8 +1277,8 @@ export function useSpeech(options?: {
       let recorder: MediaRecorder;
       try {
         recorder = mimeType
-          ? new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 24000 })
-          : new MediaRecorder(stream, { audioBitsPerSecond: 24000 });
+          ? new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 32000 })
+          : new MediaRecorder(stream, { audioBitsPerSecond: 32000 });
       } catch {
         recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
       }
@@ -1007,11 +1316,11 @@ export function useSpeech(options?: {
       };
 
       recorderRef.current = recorder;
-      recorder.start(100);
+      recorder.start(80);
       setIsListening(true);
       isListeningRef.current = true;
 
-      // Live Web Audio analyser for DotSphere reactivity + snappy end-of-speech silence stop
+      // Full-sentence adaptive mobile VAD: listens cleanly until user finishes speaking completely (~1.05s silence), then fires instantly!
       try {
         const AudioCtx =
           window.AudioContext ||
@@ -1041,32 +1350,50 @@ export function useSpeech(options?: {
               sumSq += timeData[i] * timeData[i];
             }
             const rms = Math.sqrt(sumSq / timeData.length);
-            const normalizedLevel = Math.min(1, rms * 5.8);
+            const normalizedLevel = Math.min(1, rms * 6.8);
             micLevelRef.current = normalizedLevel;
 
             const now = Date.now();
-            if (rms > 0.0105) {
-              speechDetectedRef.current = true;
-              lastSpeechAtRef.current = now;
-            } else if (speechDetectedRef.current && now - lastSpeechAtRef.current >= 850) {
-              // Fast natural pause after speaking -> auto-stop silently & transcribe immediately
-              stopListening();
-            } else if (!speechDetectedRef.current && now - captureStartedAtRef.current >= 12000) {
-              // Auto-close idle mic after 12s of complete silence
-              cancelListening();
+            const elapsedMs = now - captureStartedAtRef.current;
+
+            // Calibrate room noise floor over first 220ms so quiet mobile mics work accurately
+            if (elapsedMs < 220) {
+              noiseFloorRef.current = Math.min(
+                0.018,
+                noiseFloorRef.current * 0.72 + rms * 0.28
+              );
+              return;
             }
-          }, 50);
+
+            const speechThreshold = Math.max(0.0046, Math.min(0.02, noiseFloorRef.current * 1.95));
+            if (rms > speechThreshold) {
+              speechFramesRef.current += 1;
+              if (speechFramesRef.current >= 3) {
+                speechDetectedRef.current = true;
+              }
+              lastSpeechAtRef.current = now;
+            } else if (!speechDetectedRef.current) {
+              speechFramesRef.current = Math.max(0, speechFramesRef.current - 1);
+              noiseFloorRef.current = noiseFloorRef.current * 0.94 + rms * 0.06;
+              if (elapsedMs >= 16000) {
+                cancelListening();
+              }
+            } else if (now - lastSpeechAtRef.current >= 1050) {
+              // Wait 1.05s of clear silence so user finishes their complete thought, then transcribe immediately!
+              stopListening();
+            }
+          }, 40);
         }
       } catch {
         // Still works seamlessly if AudioContext is restricted — user taps Mic again to send
       }
 
-      // Hard safety ceiling (75s long command limit)
+      // Hard safety ceiling (60s long command limit)
       maxCaptureTimerRef.current = setTimeout(() => {
         if (isListeningRef.current) {
           stopListening();
         }
-      }, 75000);
+      }, 60000);
     } catch (err: any) {
       console.warn('Silent mic start error:', err);
       teardownSilentCapture();
@@ -1084,7 +1411,7 @@ export function useSpeech(options?: {
         resolved.userMessage || 'Could not access microphone. Allow mic permission or type below.'
       );
     }
-  }, [stop, teardownSilentCapture, finalizeAndTranscribe, stopListening, cancelListening]);
+  }, [unlockAudioPlayback, stop, teardownSilentCapture, finalizeAndTranscribe, stopListening, cancelListening]);
 
   return {
     isListening,
@@ -1097,6 +1424,7 @@ export function useSpeech(options?: {
     activeMessageId,
     activeVoiceName,
     getAudioLevel,
+    getLipSyncFrame,
     play,
     beginSpeechStream,
     enqueueSpeechChunk,

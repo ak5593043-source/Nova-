@@ -6,6 +6,7 @@ import {
   DEFAULT_SETTINGS,
 } from '../types/chat.ts';
 import { resolveAccentColor } from './accentThemes.ts';
+import { resolveCharacterId } from '../types/character.ts';
 
 const VALID_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 
@@ -271,6 +272,9 @@ export function buildCloudUserProfileFields(
     memoryEnabled: settings.memoryEnabled !== false,
     reducedMotion: Boolean(settings.reducedMotion),
     showProviderSwitchNotice: settings.showProviderSwitchNotice !== false,
+    activeCharacter: resolveCharacterId(settings.activeCharacter),
+    maleVoiceURI: String(settings.maleVoiceURI || DEFAULT_SETTINGS.maleVoiceURI || 'elevenlabs:EYuRJHRGEiUhUtCLc33A').slice(0, 120),
+    femaleVoiceURI: String(settings.femaleVoiceURI || DEFAULT_SETTINGS.femaleVoiceURI || 'elevenlabs:RDWdsTU6N02BFftbIEAp').slice(0, 120),
     voiceTone: validVoice,
     voiceRate: Math.max(0.5, Math.min(2.0, Number(settings.voiceRate) || 1.0)),
     voiceVolume: Math.max(0.0, Math.min(1.0, Number(settings.voiceVolume ?? 1.0))),
@@ -280,6 +284,7 @@ export function buildCloudUserProfileFields(
     memories: cleanMemories,
     emotionalMode: Boolean(settings.emotionalMode),
     emotionalTone: validEmotional,
+    addressUserAs: settings.addressUserAs === 'sir' ? 'sir' : 'name',
     chatLockPinHash: String(settings.chatLockPinHash || '').slice(0, 64),
     chatLockSecurityQuestion: String(settings.chatLockSecurityQuestion || '').slice(0, 200),
     chatLockSecurityAnswerHash: String(settings.chatLockSecurityAnswerHash || '').slice(0, 64),

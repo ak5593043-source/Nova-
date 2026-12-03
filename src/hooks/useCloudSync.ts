@@ -228,6 +228,23 @@ export function useCloudSync({
                 ...(typeof data.showProviderSwitchNotice === 'boolean'
                   ? { showProviderSwitchNotice: data.showProviderSwitchNotice }
                   : {}),
+                ...(data.activeCharacter === 'jarvis-male' || data.activeCharacter === 'jarvis-female'
+                  ? { activeCharacter: data.activeCharacter }
+                  : {}),
+                ...(typeof data.maleVoiceURI === 'string' && data.maleVoiceURI
+                  ? {
+                      maleVoiceURI: /^elevenlabs:(EYuRJHRGEiUhUtCLc33A|kgahiNi1ApYO9Smx8aJY)$/i.test(data.maleVoiceURI)
+                        ? data.maleVoiceURI
+                        : 'elevenlabs:EYuRJHRGEiUhUtCLc33A',
+                    }
+                  : {}),
+                ...(typeof data.femaleVoiceURI === 'string' && data.femaleVoiceURI
+                  ? {
+                      femaleVoiceURI: /^elevenlabs:(RDWdsTU6N02BFftbIEAp|tA6LGZpsqStKtSaGiXND|NYlwgKQbTM74xpk4naVh)$/i.test(data.femaleVoiceURI)
+                        ? data.femaleVoiceURI
+                        : 'elevenlabs:RDWdsTU6N02BFftbIEAp',
+                    }
+                  : {}),
                 ...(data.voiceTone ? { voiceTone: data.voiceTone } : {}),
                 ...(typeof data.voiceRate === 'number' ? { voiceRate: data.voiceRate } : {}),
                 ...(typeof data.voiceVolume === 'number' ? { voiceVolume: data.voiceVolume } : {}),
@@ -243,6 +260,9 @@ export function useCloudSync({
                   ? { emotionalMode: data.emotionalMode }
                   : {}),
                 ...(data.emotionalTone ? { emotionalTone: data.emotionalTone } : {}),
+                ...(data.addressUserAs === 'sir' || data.addressUserAs === 'name'
+                  ? { addressUserAs: data.addressUserAs }
+                  : {}),
                 ...(typeof data.chatLockPinHash === 'string' && data.chatLockPinHash
                   ? { chatLockPinHash: data.chatLockPinHash }
                   : {}),
@@ -498,6 +518,23 @@ export function useCloudSync({
             ...(typeof data.showProviderSwitchNotice === 'boolean'
               ? { showProviderSwitchNotice: data.showProviderSwitchNotice }
               : {}),
+            ...(data.activeCharacter === 'jarvis-male' || data.activeCharacter === 'jarvis-female'
+              ? { activeCharacter: data.activeCharacter }
+              : {}),
+            ...(typeof data.maleVoiceURI === 'string' && data.maleVoiceURI
+              ? {
+                  maleVoiceURI: /^elevenlabs:(EYuRJHRGEiUhUtCLc33A|kgahiNi1ApYO9Smx8aJY)$/i.test(data.maleVoiceURI)
+                    ? data.maleVoiceURI
+                    : 'elevenlabs:EYuRJHRGEiUhUtCLc33A',
+                }
+              : {}),
+            ...(typeof data.femaleVoiceURI === 'string' && data.femaleVoiceURI
+              ? {
+                  femaleVoiceURI: /^elevenlabs:(RDWdsTU6N02BFftbIEAp|tA6LGZpsqStKtSaGiXND|NYlwgKQbTM74xpk4naVh)$/i.test(data.femaleVoiceURI)
+                    ? data.femaleVoiceURI
+                    : 'elevenlabs:RDWdsTU6N02BFftbIEAp',
+                }
+              : {}),
             ...(data.voiceTone ? { voiceTone: data.voiceTone } : {}),
             ...(typeof data.voiceRate === 'number' ? { voiceRate: data.voiceRate } : {}),
             ...(typeof data.voiceVolume === 'number' ? { voiceVolume: data.voiceVolume } : {}),
@@ -513,6 +550,9 @@ export function useCloudSync({
               ? { emotionalMode: data.emotionalMode }
               : {}),
             ...(data.emotionalTone ? { emotionalTone: data.emotionalTone } : {}),
+            ...(data.addressUserAs === 'sir' || data.addressUserAs === 'name'
+              ? { addressUserAs: data.addressUserAs }
+              : {}),
             ...(typeof data.chatLockPinHash === 'string' && data.chatLockPinHash
               ? { chatLockPinHash: data.chatLockPinHash }
               : {}),

@@ -35,6 +35,8 @@ import {
   KeyRound,
   HelpCircle,
   Sliders,
+  WifiOff,
+  Download,
 } from 'lucide-react';
 import {
   UserSettings,
@@ -69,6 +71,15 @@ import { ACCENT_THEMES } from '../utils/accentThemes.ts';
 import { apiUrl } from '../utils/apiBase.ts';
 import { upsertSmartMemory, normalizeSmartMemories } from '../utils/smartMemory.ts';
 import type { CloudSyncState, AccountUsageInfo } from '../hooks/useCloudSync.ts';
+import type { CharacterId } from '../types/character.ts';
+import { CHARACTER_PROFILES, resolveCharacterId } from '../types/character.ts';
+import { PWAInstallButton } from './PWAInstallButton.tsx';
+import {
+  offlineAiController,
+  OFFLINE_MODEL_DISPLAY_NAME,
+  OFFLINE_MODEL_SIZE_LABEL,
+  type OfflineModelState,
+} from '../utils/offlineAiEngine.ts';
 
 export type SettingsTabId = 'general' | 'account' | 'voice' | 'privacy' | 'about';
 
@@ -108,7 +119,12 @@ interface SettingsModalProps {
   onSaveSettings: (newSettings: UserSettings) => void;
   onPreviewAppearance?: (theme: ThemeMode, accent: AccentColor) => void;
   verifiedVoices: VerifiedVoice[];
-  onTestVoice: (text: string, voiceURI?: string, voiceTone?: VoiceTonePreset) => void;
+  onTestVoice: (
+    text: string,
+    voiceURI?: string,
+    voiceTone?: VoiceTonePreset,
+    characterId?: CharacterId
+  ) => void;
   onResetChatLockPin?: () => void;
   onUpsertCloudMemory?: (mem: SmartMemoryItem) => void;
   onDeleteCloudMemory?: (memId: string) => void;
@@ -206,18 +222,18 @@ const DEFAULT_MODELS: ModelOption[] = [
 const VOICE_PRESETS: Array<{ id: VoiceTonePreset; name: string; desc: string }> = [
   {
     id: 'nova-studio',
-    name: 'Sweet & Natural',
-    desc: 'Warm, gentle, crystal-clear female NOVA voice',
+    name: 'Natural Studio',
+    desc: 'Warm, clear, well-balanced everyday cadence',
   },
   {
     id: 'nova-expressive',
-    name: 'Bright & Cheerful',
-    desc: 'Lively, expressive, and friendly female cadence',
+    name: 'Bright & Lively',
+    desc: 'Energetic, friendly, and conversational cadence',
   },
   {
     id: 'nova-calm',
-    name: 'Soft & Soothing',
-    desc: 'Silky, calm, relaxed Indian-English female tone',
+    name: 'Soft & Calm',
+    desc: 'Relaxed, smooth, and gentle speaking cadence',
   },
 ];
 
@@ -827,24 +843,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const userInitial = (cloudUser?.displayName || cloudUser?.email || 'N')[0]?.toUpperCase() || 'N';
   const smartMemories = localSettings.smartMemories || [];
+  const resolvedModalTheme: 'light' | 'dark' =
+    localSettings.theme === 'dark'
+      ? 'dark'
+      : localSettings.theme === 'light'
+        ? 'light'
+        : typeof window !== 'undefined' &&
+            window.matchMedia?.('(prefers-color-scheme: dark)').matches
+          ? 'dark'
+          : 'light';
 
   return (
     <div
       data-testid="settings-modal"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 dark:bg-black/80 p-3 sm:p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 dark:bg-black/80 p-0 sm:p-4 backdrop-blur-sm"
     >
-      <div className="flex max-h-[92vh] w-full max-w-2xl flex-col rounded-3xl border border-[#E7E5E4] dark:border-[#222730] bg-white dark:bg-[#0D1015] shadow-2xl overflow-hidden text-[#18181B] dark:text-[#F4F4F5]">
+      <div className="flex h-full sm:h-auto sm:max-h-[92vh] w-full max-w-2xl flex-col sm:rounded-3xl bg-[#FAFAF9] dark:bg-[#030912] shadow-2xl overflow-hidden text-[#18181B] dark:text-[#F4F4F5]">
         {/* Vibrant Top Accent Hairline */}
-        <div className="h-1 w-full shrink-0 bg-gradient-to-r from-sky-500 via-violet-500 to-rose-500" />
+        <div className="h-0.5 w-full shrink-0 bg-gradient-to-r from-sky-500 via-violet-500 to-rose-500" />
 
         {/* Header */}
-        <div className="shrink-0 flex items-center justify-between border-b border-[#E7E5E4] dark:border-[#1E232C] px-5 sm:px-6 py-3.5 bg-gradient-to-r from-sky-50/40 via-white to-violet-50/40 dark:from-[#0E131D] dark:via-[#0D1015] dark:to-[#13101D]">
+        <div className="shrink-0 flex items-center justify-between border-b border-black/[0.07] dark:border-white/[0.08] px-5 sm:px-6 py-3.5 bg-[#FAFAF9] dark:bg-[#030912]">
           <div className="flex items-center gap-2.5">
             <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-gradient-to-br from-sky-500 via-indigo-500 to-violet-600 text-white shadow-xs">
               <Sliders className="h-3.5 w-3.5" />
             </span>
             <span className="text-base font-bold tracking-[0.2em] bg-gradient-to-r from-sky-600 via-indigo-600 to-violet-600 dark:from-sky-400 dark:via-indigo-400 dark:to-violet-400 bg-clip-text text-transparent select-none">
-              NOVA
+              {resolveCharacterId(localSettings.activeCharacter) === 'jarvis-male'
+                ? 'JARVIS'
+                : 'NOVA'}
             </span>
             <span className="text-sm font-medium text-[#71717A] dark:text-[#9CA3AF]">Settings</span>
           </div>
@@ -859,7 +886,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Colorful Horizontal Tabs */}
-        <div className="shrink-0 flex items-center gap-1 border-b border-[#E7E5E4] dark:border-[#1E232C] px-3 sm:px-5 overflow-x-auto nova-no-scrollbar bg-[#FAFAF9] dark:bg-[#090B0F]">
+        <div className="shrink-0 flex items-center gap-1 border-b border-black/[0.07] dark:border-white/[0.08] px-3 sm:px-5 overflow-x-auto nova-no-scrollbar bg-[#FAFAF9] dark:bg-[#030912]">
           {tabs.map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
@@ -909,14 +936,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         ? `Auto (${localSettings.preferredProvider})`
                         : 'Auto (Groq → Gemini → Mistral → Pollinations)'
                   }
+                  activeCharacter={resolveCharacterId(localSettings.activeCharacter)}
+                  theme={resolvedModalTheme}
                   reducedMotion={localSettings.reducedMotion}
                   onTestProvider={(id) => void handleTestProvider(id)}
                   onTestAllProviders={() => void handleTestAllProviders()}
                   onRefresh={() => void fetchProviderStatus()}
                 />
 
-                {/* Routing & Speed Controls */}
-                <div className="rounded-2xl border border-sky-200/70 dark:border-sky-900/40 bg-gradient-to-br from-sky-50/50 via-[#FAFAF9] to-indigo-50/40 dark:from-[#0F1521] dark:via-[#101319] dark:to-[#131120] p-4 space-y-4">
+                {/* Offline AI & On-Device Model Manager (Qwen 2.5 0.5B + Offline TTS) */}
+                <OfflineAiSettingsSection
+                  offlineMode={Boolean(localSettings.offlineMode)}
+                  onToggleOfflineMode={(next) =>
+                    setLocalSettings((prev) => ({ ...prev, offlineMode: next }))
+                  }
+                  activeCharacter={resolveCharacterId(localSettings.activeCharacter)}
+                  addressUserAs={localSettings.addressUserAs || 'name'}
+                />
+
+                {/* Routing & Speed Controls (Borderless open surface section) */}
+                <div className="border-t border-black/[0.07] dark:border-white/[0.08] pt-5 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-sky-500/15 text-sky-600 dark:text-sky-300">
@@ -1200,7 +1239,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {localSettings.emotionalMode && (
                   <div
                     data-testid="emotional-tone-picker"
-                    className="mt-3 rounded-2xl border border-[var(--nova-accent-border)] bg-[var(--nova-accent-soft)] p-3.5 space-y-2.5"
+                    className="mt-3 border-t border-black/[0.07] dark:border-white/[0.08] pt-3.5 space-y-2.5"
                   >
                     <p className="text-xs font-semibold nova-accent-text">
                       Choose Emotional Personality
@@ -1236,7 +1275,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 )}
               </div>
 
-              {/* 3. Appearance: Light / Dark (AMOLED) / System + Reduced Motion */}
+              {/* 3. Appearance: Light / Dark (AMOLED) / System */}
               <div className="space-y-3">
                 <label className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-amber-600 dark:text-amber-400">
                   <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-300">
@@ -1295,26 +1334,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <div className="text-[10px] text-[#71717A] dark:text-[#9CA3AF]">Follow device</div>
                     </div>
                   </button>
-                </div>
-
-                {/* Reduced Motion Toggle */}
-                <div className="flex items-center justify-between rounded-2xl border border-[#E7E5E4] dark:border-[#252A32] bg-[#FAFAF9] dark:bg-[#101318] px-4 py-3">
-                  <div>
-                    <div className="text-xs font-semibold">Reduced Motion</div>
-                    <div className="text-[11px] text-[#71717A] dark:text-[#9CA3AF]">
-                      Minimize subtle animations and shimmer transitions
-                    </div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    data-testid="reduced-motion-toggle"
-                    checked={Boolean(localSettings.reducedMotion)}
-                    onChange={(e) =>
-                      setLocalSettings((prev) => ({ ...prev, reducedMotion: e.target.checked }))
-                    }
-                    className="h-4 w-4 cursor-pointer"
-                    style={{ accentColor: 'var(--nova-accent)' }}
-                  />
                 </div>
               </div>
 
@@ -1465,7 +1484,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between rounded-2xl border border-[#E7E5E4] dark:border-[#252A32] bg-[#FAFAF9] dark:bg-[#101318] px-4 py-3">
+                <div className="flex items-center justify-between border-t border-black/[0.07] dark:border-white/[0.08] pt-4">
                   <div>
                     <div className="text-xs font-semibold">Web Search Default</div>
                     <div className="text-[11px] text-[#71717A] dark:text-[#9CA3AF]">
@@ -1497,7 +1516,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {isMemoryVaultLocked && (localSettings.customInstructions || '').trim().length > 0 ? (
                     <div
                       data-testid="custom-instructions-locked-card"
-                      className="rounded-2xl border border-emerald-200/80 dark:border-emerald-900/50 bg-gradient-to-br from-emerald-50/50 via-[#FAFAF9] to-teal-50/40 dark:from-[#0C1714] dark:via-[#101318] dark:to-[#0E151B] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      className="border-t border-black/[0.07] dark:border-white/[0.08] pt-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                     >
                       <div className="flex items-center gap-2.5">
                         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-300">
@@ -1547,7 +1566,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {activeTab === 'account' && (
             <div data-testid="account-sync-panel" className="space-y-5">
               {cloudUser ? (
-                <div className="rounded-2xl border border-[var(--nova-accent-border)] bg-[var(--nova-accent-soft)] p-5 space-y-4">
+                <div className="space-y-4">
                   <div className="flex items-center justify-between gap-4 flex-wrap">
                     <div className="flex items-center gap-3.5 min-w-0">
                       {cloudUser.photoURL && !avatarFailed ? (
@@ -1604,7 +1623,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
                   </div>
 
-                  <div className="rounded-2xl bg-white/85 dark:bg-[#12161C]/90 border border-[#E7E5E4] dark:border-[#232832] p-4 flex items-center justify-between gap-3 flex-wrap">
+                  <div className="border-t border-black/[0.07] dark:border-white/[0.08] pt-4 flex items-center justify-between gap-3 flex-wrap">
                     <div className="space-y-0.5">
                       <div className="flex items-center gap-2 text-sm font-semibold text-[#18181B] dark:text-[#F4F4F5]">
                         <Cpu className="h-4 w-4 nova-accent-text" />
@@ -1617,12 +1636,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           : 'Auto-routed via Multi-AI Provider Engine'}
                       </p>
                     </div>
-                    <span className="nova-accent-soft rounded-full border px-3 py-1 text-[11px] font-semibold">
+                    <span className="nova-accent-soft rounded-full px-3 py-1 text-[11px] font-semibold">
                       Multi-AI Auto
                     </span>
                   </div>
 
-                  <div className="rounded-2xl bg-white/85 dark:bg-[#12161C]/90 border border-[#E7E5E4] dark:border-[#232832] p-4 flex items-center justify-between gap-3 flex-wrap">
+                  <div className="border-t border-black/[0.07] dark:border-white/[0.08] pt-4 flex items-center justify-between gap-3 flex-wrap">
                     <div className="space-y-0.5">
                       <div className="flex items-center gap-2 text-sm font-semibold text-[#18181B] dark:text-[#F4F4F5]">
                         {cloudSyncState === 'syncing' ? (
@@ -1669,7 +1688,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
               ) : (
-                <div className="rounded-2xl border border-[#E7E5E4] dark:border-[#252A32] bg-[#FAFAF9] dark:bg-[#101318] p-6 text-center space-y-4">
+                <div className="py-6 text-center space-y-4">
                   <div className="nova-accent-soft mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border">
                     <Cloud className="h-6 w-6" />
                   </div>
@@ -1707,12 +1726,162 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           )}
 
-          {/* VOICE TAB */}
+          {/* VOICE & LIVING AI COMPANION TAB */}
           {activeTab === 'voice' && (
             <div className="space-y-5">
+              {/* Active Living 3D AI Companion Selector */}
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-sky-600 dark:text-sky-400 mb-2.5">
+                  Active 3D AI Companion
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {(['jarvis-male', 'jarvis-female'] as const).map((cid) => {
+                    const profile = CHARACTER_PROFILES[cid];
+                    const selected = resolveCharacterId(localSettings.activeCharacter) === cid;
+                    return (
+                      <button
+                        key={cid}
+                        type="button"
+                        data-testid={`settings-character-${cid}`}
+                        onClick={() => {
+                          const nextVoice =
+                            cid === 'jarvis-female'
+                              ? localSettings.femaleVoiceURI || 'elevenlabs:RDWdsTU6N02BFftbIEAp'
+                              : localSettings.maleVoiceURI || 'elevenlabs:EYuRJHRGEiUhUtCLc33A';
+                          setLocalSettings((prev) => ({
+                            ...prev,
+                            activeCharacter: cid,
+                            voiceURI: nextVoice,
+                          }));
+                        }}
+                        className={`flex flex-col items-start rounded-2xl border p-3.5 text-left transition-all cursor-pointer ${
+                          selected
+                            ? 'border-sky-400 dark:border-sky-500/70 bg-sky-500/10 dark:bg-sky-500/15'
+                            : 'border-[#E7E5E4] dark:border-[#252A32] bg-[#FAFAF9] dark:bg-[#101318]'
+                        }`}
+                      >
+                        <div className="flex w-full items-center justify-between">
+                          <span className="text-sm font-semibold text-[#18181B] dark:text-white">
+                            {profile.name}
+                          </span>
+                          {selected && <Check className="h-4 w-4 text-sky-500" />}
+                        </div>
+                        <span className="mt-1 text-xs text-[#71717A] dark:text-[#9CA3AF] leading-relaxed">
+                          {profile.personality}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="mt-2 text-[11px] text-[#71717A] dark:text-[#9CA3AF]">
+                  You can also switch anytime by voice or chat — e.g. &ldquo;Female assistant se baat karni hai&rdquo; or &ldquo;Switch to Male&rdquo;. Both share your Smart Memory and active conversation.
+                </p>
+              </div>
+
+              {/* Separate Male & Female Neural Voice Selectors + Live Preview (Borderless open sections) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 border-t border-black/[0.07] dark:border-white/[0.08] pt-5">
+                {/* Jarvis Male Voice */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[#18181B] dark:text-white">
+                      Jarvis (Male) Voice
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="preview-male-voice-btn"
+                      onClick={() =>
+                        onTestVoice(
+                          localSettings.addressUserAs === 'sir'
+                            ? 'Hey Sir! Main Jarvis hoon, aapka apna dost aur AI companion. Bataiye aaj kya scene hai?'
+                            : 'Hey Jagjit! Main Jarvis hoon, tera dost aur AI companion. Bata aaj kya scene hai?',
+                          localSettings.maleVoiceURI || 'elevenlabs:EYuRJHRGEiUhUtCLc33A',
+                          localSettings.voiceTone || 'nova-studio',
+                          'jarvis-male'
+                        )
+                      }
+                      className="nova-accent-bg inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-semibold cursor-pointer"
+                    >
+                      <Play className="h-3 w-3 fill-current" />
+                      <span>Preview</span>
+                    </button>
+                  </div>
+                  <select
+                    data-testid="male-voice-select"
+                    value={localSettings.maleVoiceURI || 'elevenlabs:EYuRJHRGEiUhUtCLc33A'}
+                    onChange={(e) =>
+                      setLocalSettings((prev) => ({
+                        ...prev,
+                        maleVoiceURI: e.target.value,
+                        ...(resolveCharacterId(prev.activeCharacter) === 'jarvis-male'
+                          ? { voiceURI: e.target.value }
+                          : {}),
+                      }))
+                    }
+                    className="w-full rounded-xl border border-black/[0.1] dark:border-white/[0.12] bg-black/[0.03] dark:bg-white/[0.05] px-3 py-2 text-xs focus:border-[var(--nova-accent)] focus:outline-none"
+                  >
+                    {verifiedVoices
+                      .filter((v) => !v.isFemale)
+                      .map((v) => (
+                        <option key={v.id} value={v.voiceURI || v.id}>
+                          {v.name}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+
+                {/* NOVA Female Voice */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[#18181B] dark:text-white">
+                      NOVA (Female) Voice
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="preview-female-voice-btn"
+                      onClick={() =>
+                        onTestVoice(
+                          localSettings.addressUserAs === 'sir'
+                            ? 'Hey Sir! Main NOVA hoon, aapki apni dost. Bataiye aaj aap kaise hain?'
+                            : 'Hey Jagjit! Main NOVA hoon, tumhari apni dost. Bolo aaj tum kaise ho?',
+                          localSettings.femaleVoiceURI || 'elevenlabs:RDWdsTU6N02BFftbIEAp',
+                          localSettings.voiceTone || 'nova-studio',
+                          'jarvis-female'
+                        )
+                      }
+                      className="nova-accent-bg inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-semibold cursor-pointer"
+                    >
+                      <Play className="h-3 w-3 fill-current" />
+                      <span>Preview</span>
+                    </button>
+                  </div>
+                  <select
+                    data-testid="female-voice-select"
+                    value={localSettings.femaleVoiceURI || 'elevenlabs:RDWdsTU6N02BFftbIEAp'}
+                    onChange={(e) =>
+                      setLocalSettings((prev) => ({
+                        ...prev,
+                        femaleVoiceURI: e.target.value,
+                        ...(resolveCharacterId(prev.activeCharacter) === 'jarvis-female'
+                          ? { voiceURI: e.target.value }
+                          : {}),
+                      }))
+                    }
+                    className="w-full rounded-xl border border-[#E7E5E4] dark:border-[#252A32] bg-white dark:bg-[#141820] px-3 py-2 text-xs focus:border-[var(--nova-accent)] focus:outline-none"
+                  >
+                    {verifiedVoices
+                      .filter((v) => v.isFemale)
+                      .map((v) => (
+                        <option key={v.id} value={v.voiceURI || v.id}>
+                          {v.name}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              </div>
+
               <div>
                 <label className="block text-xs font-semibold uppercase tracking-wider text-[#71717A] dark:text-[#9CA3AF] mb-2.5">
-                  NOVA Female Voice Style
+                  Voice Cadence &amp; Expressiveness
                 </label>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   {VOICE_PRESETS.map((preset) => {
@@ -1740,31 +1909,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </div>
 
-              <div className="flex items-center justify-between rounded-2xl border border-[#E7E5E4] dark:border-[#252A32] bg-[#FAFAF9] dark:bg-[#101318] p-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 border-t border-black/[0.07] dark:border-white/[0.08] pt-5">
                 <div>
-                  <div className="text-sm font-medium">Preview NOVA Voice</div>
-                  <div className="text-xs text-[#71717A] dark:text-[#9CA3AF]">
-                    Hear NOVA&apos;s sweet Hindi &amp; English voice sample
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onTestVoice(
-                      'Namaste! Main NOVA hoon, aapki personal AI assistant. Bataiye aaj main aapki kya madad kar sakti hoon?',
-                      localSettings.voiceURI,
-                      localSettings.voiceTone || 'nova-studio'
-                    )
-                  }
-                  className="nova-accent-bg flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition-colors cursor-pointer"
-                >
-                  <Play className="h-3.5 w-3.5 fill-current" />
-                  <span>Play Sample</span>
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="rounded-2xl border border-[#E7E5E4] dark:border-[#252A32] bg-[#FAFAF9] dark:bg-[#101318] p-4">
                   <div className="flex justify-between text-xs font-medium mb-2">
                     <span>Speaking Speed</span>
                     <span className="nova-accent-text">{localSettings.voiceRate.toFixed(2)}x</span>
@@ -1783,7 +1929,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   />
                 </div>
 
-                <div className="rounded-2xl border border-[#E7E5E4] dark:border-[#252A32] bg-[#FAFAF9] dark:bg-[#101318] p-4">
+                <div>
                   <div className="flex justify-between text-xs font-medium mb-2">
                     <span>Volume</span>
                     <span className="nova-accent-text">
@@ -1805,11 +1951,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </div>
 
-              <div className="flex items-center justify-between rounded-2xl border border-[#E7E5E4] dark:border-[#252A32] bg-[#FAFAF9] dark:bg-[#101318] px-4 py-3.5">
+              <div className="flex items-center justify-between border-t border-black/[0.07] dark:border-white/[0.08] pt-4">
                 <div>
                   <div className="text-sm font-medium">Auto-Speak Replies</div>
                   <div className="text-xs text-[#71717A] dark:text-[#9CA3AF]">
-                    Automatically read NOVA responses aloud in normal text chat
+                    Automatically read replies aloud with live lip-sync in text chat
                   </div>
                 </div>
                 <input
@@ -1822,25 +1968,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   style={{ accentColor: 'var(--nova-accent)' }}
                 />
               </div>
-
-              {verifiedVoices.length > 1 && (
-                <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#71717A] dark:text-[#9CA3AF] mb-2">
-                    Fallback Browser Voice
-                  </label>
-                  <select
-                    value={localSettings.voiceURI}
-                    onChange={(e) => setLocalSettings({ ...localSettings, voiceURI: e.target.value })}
-                    className="w-full rounded-xl border border-[#E7E5E4] dark:border-[#252A32] bg-[#FAFAF9] dark:bg-[#101318] px-3 py-2.5 text-xs focus:border-[var(--nova-accent)] focus:outline-none"
-                  >
-                    {verifiedVoices.map((v) => (
-                      <option key={v.id} value={v.voiceURI || v.id}>
-                        {v.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
             </div>
           )}
 
@@ -1851,7 +1978,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div
                 ref={vaultCardRef}
                 data-testid="chat-lock-security-card"
-                className="rounded-2xl border border-emerald-200/80 dark:border-emerald-900/45 bg-gradient-to-br from-emerald-50/55 via-[#FAFAF9] to-teal-50/40 dark:from-[#0C1714] dark:via-[#101318] dark:to-[#0E151B] p-4 space-y-4"
+                className="space-y-4"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-start gap-2.5">
@@ -2234,7 +2361,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {isMemoryVaultLocked ? (
                   <div
                     data-testid="memory-vault-lock-gate"
-                    className="rounded-2xl border border-violet-200/80 dark:border-violet-900/50 bg-gradient-to-br from-violet-50/60 via-[#FAFAF9] to-indigo-50/50 dark:from-[#141021] dark:via-[#101318] dark:to-[#0E1520] p-4 sm:p-5 space-y-4"
+                    className="border-t border-black/[0.07] dark:border-white/[0.08] pt-4 space-y-4"
                   >
                     <div className="flex items-start gap-3">
                       <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-violet-500/15 text-violet-600 dark:text-violet-300 border border-violet-400/30">
@@ -2578,27 +2705,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {/* ABOUT TAB */}
           {activeTab === 'about' && (
-            <div className="space-y-4">
-              <div className="rounded-2xl border border-amber-200/80 dark:border-amber-900/45 bg-gradient-to-br from-amber-50/55 via-[#FAFAF9] to-rose-50/40 dark:from-[#18140C] dark:via-[#101318] dark:to-[#171019] p-5">
+            <div className="space-y-5">
+              <div className="py-1">
                 <p className="text-xs font-bold uppercase tracking-[0.24em] bg-gradient-to-r from-sky-600 via-violet-600 to-rose-500 dark:from-sky-400 dark:via-violet-400 dark:to-rose-400 bg-clip-text text-transparent">
-                  NOVA
+                  NOVA · JARVIS PREMIUM
                 </p>
-                <h3 className="mt-1 text-lg font-semibold">Personal AI Assistant</h3>
+                <h3 className="mt-1 text-lg font-semibold">Living 3D AI Companion</h3>
                 <p className="mt-2 text-sm text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
                   Created and developed by <strong className="text-[#18181B] dark:text-white">Jagjit (जगजीत)</strong>.
-                  NOVA combines a 100% free Multi-AI Council &amp; Neural Control Center (Groq Primary Master + Vision,
-                  Google Gemini, Mistral AI, and Pollinations AI Free), Automatic Intelligence Routing,
-                  Self-Learning Language &amp; Style Memory, Security-Question Chat Lock, multi-source live web
-                  search, natural female voice mode, free AI image generation, KaTeX math &amp; PDF creation,
-                  offline-first caching, and private multi-device Firebase Cloud Sync.
+                  Featuring two original living 3D AI characters (Jarvis Male &amp; NOVA Female) with automatic
+                  expressive animations, real-time lip-sync, natural Hindi/Hinglish/English voice switching,
+                  shared Smart Memory 2.0, 100% free Multi-AI Council (Groq, Google Gemini, Mistral AI, Pollinations AI),
+                  Vault Lock, live web search, KaTeX math, PDF creation, and private Firebase Cloud Sync.
                 </p>
+              </div>
+
+              <div className="border-t border-black/[0.07] dark:border-white/[0.08] pt-4">
+                <PWAInstallButton />
               </div>
             </div>
           )}
         </div>
 
         {/* Footer */}
-        <div className="shrink-0 flex items-center justify-end gap-2.5 border-t border-[#E7E5E4] dark:border-[#1E232C] bg-[#FAFAF9] dark:bg-[#090B0F] px-6 py-4">
+        <div className="shrink-0 flex items-center justify-end gap-2.5 border-t border-black/[0.07] dark:border-white/[0.08] bg-[#FAFAF9] dark:bg-[#030912] px-6 py-4">
           <button
             type="button"
             onClick={handleCancel}
@@ -2614,6 +2744,248 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           >
             Save Changes
           </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+interface OfflineAiSettingsSectionProps {
+  offlineMode: boolean;
+  onToggleOfflineMode: (next: boolean) => void;
+  activeCharacter: CharacterId;
+  addressUserAs: 'name' | 'sir';
+}
+
+const OfflineAiSettingsSection: React.FC<OfflineAiSettingsSectionProps> = ({
+  offlineMode,
+  onToggleOfflineMode,
+  activeCharacter,
+  addressUserAs,
+}) => {
+  const [modelState, setModelState] = useState<OfflineModelState>(() =>
+    offlineAiController.getState()
+  );
+  const [testingOfflineTts, setTestingOfflineTts] = useState(false);
+
+  useEffect(() => {
+    const unsubscribe = offlineAiController.subscribe(setModelState);
+    void offlineAiController.syncCachedStatusFromBrowserCache();
+    return unsubscribe;
+  }, []);
+
+  const isBusy = modelState.status === 'downloading' || modelState.status === 'loading';
+  const isReady = modelState.status === 'ready';
+  const isCached = modelState.status === 'cached';
+
+  const statusText = isReady
+    ? `Loaded · ${modelState.device === 'webgpu' ? 'WebGPU' : 'CPU WASM'}`
+    : isBusy
+      ? `${modelState.file ? `Downloading ${modelState.file}` : 'Preparing model'} (${modelState.progress}%)`
+      : isCached
+        ? 'Downloaded on device · Tap Load to warm up'
+        : `Not downloaded yet · ${OFFLINE_MODEL_SIZE_LABEL} one-time download`;
+
+  const handleTestOfflineTts = () => {
+    const isFemale = activeCharacter === 'jarvis-female';
+    const callName = addressUserAs === 'sir' ? 'Sir' : 'Jagjit';
+    const sample = isFemale
+      ? `Hey ${callName}! Main NOVA hoon, aur offline mode mein bhi meri awaaz bilkul clear chal rahi hai.`
+      : `Hey ${callName}! Main Jarvis hoon, aur offline mode mein bhi meri awaaz ekdum mast chal rahi hai.`;
+
+    setTestingOfflineTts(true);
+
+    // 1. Prefer native Android TextToSpeech when running inside the APK
+    const androidBridge =
+      typeof window !== 'undefined'
+        ? (window as Window & {
+            NovaAndroidBridge?: {
+              speakOffline?: (
+                text: string,
+                langTag: string,
+                rate: number,
+                pitch: number,
+                isFemale: boolean
+              ) => boolean;
+              stopOfflineSpeech?: () => void;
+            };
+          }).NovaAndroidBridge
+        : undefined;
+
+    if (androidBridge?.speakOffline) {
+      try {
+        const started = androidBridge.speakOffline(
+          sample,
+          'hi-IN',
+          1.0,
+          isFemale ? 1.06 : 0.9,
+          isFemale
+        );
+        if (started) {
+          window.setTimeout(() => setTestingOfflineTts(false), 4500);
+          return;
+        }
+      } catch {
+        // Fall through to Web Speech API
+      }
+    }
+
+    // 2. Web Speech API offline synthesis fallback
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(sample);
+        utter.lang = 'hi-IN';
+        utter.rate = 1.0;
+        utter.pitch = isFemale ? 1.08 : 0.88;
+        const voices = window.speechSynthesis.getVoices();
+        const preferred =
+          voices.find(
+            (v) =>
+              v.lang.toLowerCase().startsWith('hi') &&
+              (isFemale ? /female|swara|heera|kalpana|google हिन्दी/i.test(v.name) : /male|madhur|hemant/i.test(v.name))
+          ) ||
+          voices.find((v) => v.lang.toLowerCase().startsWith('hi')) ||
+          voices.find((v) => v.lang.toLowerCase().startsWith('en-in')) ||
+          voices[0];
+        if (preferred) utter.voice = preferred;
+        utter.onend = () => setTestingOfflineTts(false);
+        utter.onerror = () => setTestingOfflineTts(false);
+        window.speechSynthesis.speak(utter);
+        return;
+      } catch {
+        // ignore
+      }
+    }
+
+    setTestingOfflineTts(false);
+  };
+
+  return (
+    <div
+      data-testid="offline-ai-settings"
+      className="rounded-2xl border border-black/[0.08] dark:border-white/[0.08] bg-white/80 dark:bg-[#0B1220]/70 p-4 space-y-3.5"
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <WifiOff className="h-4 w-4 text-amber-500 shrink-0" />
+            <h4 className="text-sm font-semibold text-[#18181B] dark:text-white">
+              Offline AI &amp; On-Device Voice
+            </h4>
+          </div>
+          <p className="mt-1 text-xs text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
+            Chat and listen with offline Text-to-Speech even with zero internet. Activates
+            automatically when you go offline, or toggle it manually anytime.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          role="switch"
+          aria-checked={offlineMode}
+          onClick={() => {
+            triggerHaptic(HAPTIC_PATTERNS.sendOrb);
+            onToggleOfflineMode(!offlineMode);
+          }}
+          className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+            offlineMode
+              ? 'bg-amber-500'
+              : 'bg-black/15 dark:bg-white/15'
+          }`}
+          title={offlineMode ? 'Turn off Offline Mode' : 'Turn on Offline Mode'}
+        >
+          <span
+            className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${
+              offlineMode ? 'translate-x-6' : 'translate-x-1'
+            }`}
+          />
+        </button>
+      </div>
+
+      {/* On-Device Qwen 2.5 Model Card */}
+      <div className="rounded-xl border border-black/[0.06] dark:border-white/[0.07] bg-black/[0.025] dark:bg-white/[0.03] p-3 space-y-2.5">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div>
+            <p className="text-xs font-semibold text-[#18181B] dark:text-white">
+              {OFFLINE_MODEL_DISPLAY_NAME}
+            </p>
+            <p className="text-[11px] text-[#52525B] dark:text-[#A1A1AA] mt-0.5">
+              {statusText}
+            </p>
+          </div>
+          <span className="text-[11px] font-medium text-[#52525B] dark:text-[#A1A1AA] whitespace-nowrap">
+            Hindi · Hinglish · English
+          </span>
+        </div>
+
+        {isBusy && (
+          <div className="w-full h-1.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-amber-500 to-sky-500 transition-all duration-300"
+              style={{ width: `${Math.max(5, Math.min(100, modelState.progress))}%` }}
+            />
+          </div>
+        )}
+
+        {modelState.error && (
+          <p className="text-[11px] text-rose-600 dark:text-rose-400">
+            {modelState.error}
+          </p>
+        )}
+
+        <div className="flex items-center gap-2 flex-wrap pt-0.5">
+          <button
+            type="button"
+            disabled={isBusy || isReady}
+            onClick={() => {
+              triggerHaptic(HAPTIC_PATTERNS.sendOrb);
+              void offlineAiController.downloadOrLoadModel();
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60 disabled:cursor-default bg-[#18181B] text-white dark:bg-white dark:text-[#09090B] hover:opacity-90"
+          >
+            {isBusy ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : isReady ? (
+              <Check className="h-3.5 w-3.5" />
+            ) : (
+              <Download className="h-3.5 w-3.5" />
+            )}
+            <span>
+              {isReady
+                ? 'Model Ready'
+                : isBusy
+                  ? `${modelState.progress}%`
+                  : isCached
+                    ? 'Load Offline Model'
+                    : `Download Model (${OFFLINE_MODEL_SIZE_LABEL})`}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleTestOfflineTts}
+            disabled={testingOfflineTts}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-black/[0.1] dark:border-white/[0.12] px-3 py-2 text-xs font-medium text-[#18181B] dark:text-[#F4F4F5] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60"
+          >
+            <Volume2 className="h-3.5 w-3.5" />
+            <span>{testingOfflineTts ? 'Speaking Offline…' : 'Test Offline Voice'}</span>
+          </button>
+
+          {(isCached || isReady) && !isBusy && (
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic(HAPTIC_PATTERNS.sendOrb);
+                void offlineAiController.clearCachedModel();
+              }}
+              className="inline-flex items-center gap-1 rounded-xl px-2.5 py-2 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors whitespace-nowrap cursor-pointer"
+              title="Remove downloaded offline model cache"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>Clear</span>
+            </button>
+          )}
         </div>
       </div>
     </div>

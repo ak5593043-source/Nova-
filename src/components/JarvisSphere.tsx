@@ -2,7 +2,15 @@ import React from 'react';
 import { Mic, MicOff, X, Pause, Play, VolumeX } from 'lucide-react';
 import { PlaybackState } from '../hooks/useSpeech.ts';
 import { AccentColor } from '../types/chat.ts';
-import { NovaOrb } from './NovaOrb.tsx';
+import type {
+  CharacterAnimationState,
+  CharacterEmotion,
+  CharacterId,
+  LipSyncFrame,
+} from '../types/character.ts';
+import { CHARACTER_PROFILES, getCharacterEmotionConfig } from '../types/character.ts';
+import { ANIMATION_STATE_LABELS } from '../utils/characterAnimationStateMachine.ts';
+import { LivingCharacterCanvas } from './character/LivingCharacterCanvas.tsx';
 import { triggerHaptic, HAPTIC_PATTERNS } from '../utils/haptics.ts';
 
 interface JarvisSphereProps {
@@ -16,6 +24,11 @@ interface JarvisSphereProps {
   lastAssistantText: string;
   activeVoiceName: string;
   getAudioLevel: () => number;
+  getLipSyncFrame?: () => LipSyncFrame;
+  characterId?: CharacterId;
+  animationState?: CharacterAnimationState;
+  emotion?: CharacterEmotion;
+  onSwitchCharacter?: (next: CharacterId) => void;
   theme?: 'light' | 'dark';
   accentColor?: AccentColor;
   onStartListening: () => void;
@@ -23,13 +36,13 @@ interface JarvisSphereProps {
   onPauseSpeaking: () => void;
   onResumeSpeaking: () => void;
   onStopSpeaking: () => void;
+  speechError?: string | null;
 }
 
 /**
- * NOVA 2.0 Full-Screen Live Voice Mode Overlay.
- * Deep luminous glass backdrop, glowing soundwave ring sphere, live cyan transcript,
- * crisp large status label ("Listening..." / "Thinking..." / "Speaking..."),
- * and glowing circular translucent Mic ring control.
+ * Full-Screen Stonic-Inspired Ethereal Live Voice Channel.
+ * Renders Jarvis Female or Jarvis Male as a volumetric bioluminescent mist presence
+ * reacting in real time to emotion, audio loudness, lip-sync, and voice character switching.
  */
 export const JarvisSphere: React.FC<JarvisSphereProps> = ({
   isOpen,
@@ -42,39 +55,53 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
   lastAssistantText,
   activeVoiceName,
   getAudioLevel,
+  getLipSyncFrame,
+  characterId = 'jarvis-male',
+  animationState,
+  emotion = 'calm',
+  onSwitchCharacter,
   theme = 'dark',
-  accentColor = 'teal',
   onStartListening,
   onStopListening,
   onPauseSpeaking,
   onResumeSpeaking,
   onStopSpeaking,
+  speechError,
 }) => {
   if (!isOpen) return null;
 
   const isDark = theme === 'dark';
   const isSpeaking = playbackState === 'playing' || playbackState === 'loading';
   const isPaused = playbackState === 'paused';
+  const profile = CHARACTER_PROFILES[characterId];
+  const emoCfg = getCharacterEmotionConfig(characterId, emotion);
 
-  const orbState = isSpeaking
-    ? 'speaking'
-    : isStreaming
-    ? 'thinking'
-    : isListening
-    ? 'listening'
-    : 'idle';
+  const effectiveAnimationState: CharacterAnimationState =
+    animationState ??
+    (isSpeaking
+      ? 'SPEAKING'
+      : isStreaming
+      ? 'THINKING'
+      : isListening
+      ? 'LISTENING'
+      : 'IDLE');
 
-  const statusLabel = isListening
-    ? 'Listening...'
-    : isStreaming
-    ? 'Thinking...'
-    : playbackState === 'loading'
-    ? 'Preparing...'
-    : isSpeaking
-    ? 'Speaking...'
-    : isPaused
-    ? 'Paused'
-    : 'Tap to speak';
+  const statusLabel =
+    effectiveAnimationState === 'CHARACTER_SWITCH'
+      ? `Switching to ${profile.name}...`
+      : isListening
+      ? 'Listening...'
+      : isStreaming
+      ? 'Thinking...'
+      : playbackState === 'loading'
+      ? 'Preparing voice...'
+      : isSpeaking
+      ? 'Speaking...'
+      : isPaused
+      ? 'Paused'
+      : effectiveAnimationState === 'HAPPY'
+      ? ANIMATION_STATE_LABELS.HAPPY.label
+      : 'Tap to speak';
 
   const cleanAssistantPreview = lastAssistantText
     .replace(/\[PDF:\s*\{[\s\S]*$/gi, '')
@@ -88,7 +115,7 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
       ? `${transcript || interimTranscript}${isListening ? ' ...' : ''}`
       : cleanAssistantPreview;
 
-  const handleOrbClick = () => {
+  const handleCharacterTap = () => {
     if (isListening) {
       triggerHaptic(HAPTIC_PATTERNS.micStop);
       onStopListening();
@@ -105,73 +132,160 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
   return (
     <div
       data-testid="voice-mode-overlay"
-      className="nova-ambient-backdrop fixed inset-0 z-50 flex flex-col items-center justify-between bg-[#F4F7FB] dark:bg-[#050816] text-[#0F172A] dark:text-white px-6 pt-10 pb-[max(2.25rem,calc(env(safe-area-inset-bottom)+1.5rem))] sm:py-10 select-none transition-colors"
+      className="fixed inset-0 z-50 flex h-[100dvh] flex-col items-center justify-between bg-[#F4F7FB] dark:bg-[#02050A] text-[#0F172A] dark:text-white px-5 pt-[max(1.75rem,calc(env(safe-area-inset-top)+0.75rem))] pb-[max(1.75rem,calc(env(safe-area-inset-bottom)+1rem))] select-none transition-colors overflow-hidden"
     >
-      {/* Top Header: NOVA 2.0 + Translucent Glass Close Button */}
-      <div className="w-full max-w-2xl flex items-center justify-between">
-        <div className="flex items-baseline gap-2">
-          <span className="text-[20px] font-bold tracking-tight nova-accent-text">
-            NOVA
-          </span>
-          <span className="text-[19px] font-medium tracking-tight text-[#0F172A] dark:text-white/95">
-            2.0 Pro
-          </span>
+      {/* Emotion-Synced Cosmic Nebula Spotlight */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 transition-all duration-700"
+        style={{
+          background: isDark
+            ? `radial-gradient(circle at 50% 42%, ${emoCfg.primaryHex}26 0%, ${emoCfg.secondaryHex}10 38%, rgba(2,5,10,1) 74%)`
+            : `radial-gradient(circle at 50% 42%, ${emoCfg.primaryHex}1c 0%, rgba(244,247,251,1) 72%)`,
+        }}
+      />
+
+      {/* Top HUD Bar: Companion + Live Emotion Pill + Male/Female Switch + Close */}
+      <div className="relative z-10 w-full max-w-2xl flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span
+            className="h-2.5 w-2.5 shrink-0 rounded-full animate-pulse"
+            style={{
+              backgroundColor: emoCfg.primaryHex,
+              boxShadow: `0 0 12px ${emoCfg.primaryHex}`,
+            }}
+          />
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="text-[15px] font-bold tracking-tight text-[#0F172A] dark:text-white truncate">
+                {profile.name}
+              </span>
+              <span
+                className="rounded-full border px-2 py-0.5 text-[10px] font-semibold tracking-wide"
+                style={{
+                  borderColor: `${emoCfg.primaryHex}55`,
+                  backgroundColor: `${emoCfg.primaryHex}18`,
+                  color: isDark ? emoCfg.sparkHex : '#0F172A',
+                }}
+              >
+                {emoCfg.label}
+              </span>
+            </div>
+            <div className="text-[11px] text-[#64748B] dark:text-slate-400 truncate">
+              {profile.tagline}
+            </div>
+          </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            triggerHaptic(HAPTIC_PATTERNS.voiceModeOff);
-            onStopSpeaking();
-            onStopListening();
-            onClose();
-          }}
-          aria-label="Exit Live Voice Mode"
-          className="nova-header-glass flex h-11 w-11 items-center justify-center rounded-full text-[#334155] dark:text-white/90 hover:scale-105 active:scale-95 transition-all cursor-pointer"
-        >
-          <X className="h-5 w-5" />
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          {onSwitchCharacter && (
+            <div className="inline-flex items-center rounded-full border border-black/10 dark:border-cyan-400/20 bg-white/80 dark:bg-[#07121E]/85 p-0.5 backdrop-blur-xl">
+              <button
+                type="button"
+                data-testid="voice-switch-male"
+                onClick={() => {
+                  triggerHaptic(HAPTIC_PATTERNS.sendOrb);
+                  onSwitchCharacter('jarvis-male');
+                }}
+                className={`min-h-[34px] rounded-full px-3 text-[11px] font-semibold transition-all cursor-pointer ${
+                  characterId === 'jarvis-male'
+                    ? 'bg-[#18B6E8] text-[#020617]'
+                    : 'text-[#475569] dark:text-white/70 hover:text-[#0F172A] dark:hover:text-white'
+                }`}
+              >
+                Jarvis
+              </button>
+              <button
+                type="button"
+                data-testid="voice-switch-female"
+                onClick={() => {
+                  triggerHaptic(HAPTIC_PATTERNS.sendOrb);
+                  onSwitchCharacter('jarvis-female');
+                }}
+                className={`min-h-[34px] rounded-full px-3 text-[11px] font-semibold transition-all cursor-pointer ${
+                  characterId === 'jarvis-female'
+                    ? 'bg-[#5CE1E6] text-[#020617]'
+                    : 'text-[#475569] dark:text-white/70 hover:text-[#0F172A] dark:hover:text-white'
+                }`}
+              >
+                NOVA
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              triggerHaptic(HAPTIC_PATTERNS.voiceModeOff);
+              onStopSpeaking();
+              onStopListening();
+              onClose();
+            }}
+            aria-label="Exit Live Voice Mode"
+            className="nova-header-glass flex h-11 w-11 items-center justify-center rounded-full text-[#334155] dark:text-white/90 hover:scale-105 active:scale-95 transition-all cursor-pointer"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
       </div>
 
-      {/* Centerpiece: Glowing Soundwave Ring Sphere + Live Transcript + Large Status */}
-      <div className="flex flex-col items-center justify-center flex-1 w-full max-w-xl -mt-2">
-        <button
-          type="button"
-          onClick={handleOrbClick}
+      {/* Centerpiece: Full-Presence Ethereal 3D Character + Live Captions */}
+      <div className="relative z-10 flex flex-col items-center justify-center flex-1 w-full max-w-xl min-h-0">
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={handleCharacterTap}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              handleCharacterTap();
+            }
+          }}
           aria-label={isListening ? 'Stop listening' : 'Start listening'}
-          className="relative flex items-center justify-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nova-accent)] cursor-pointer active:scale-[0.985] transition-transform"
+          className="relative flex items-center justify-center w-full max-w-[420px] h-[54vh] max-h-[410px] min-h-[250px] cursor-pointer focus:outline-none"
         >
-          <NovaOrb
-            state={orbState}
-            getAudioLevel={getAudioLevel}
+          <LivingCharacterCanvas
+            characterId={characterId}
+            animationState={effectiveAnimationState}
+            emotion={emotion}
             theme={theme}
-            accentColor={accentColor}
-            size={316}
+            getAudioLevel={getAudioLevel}
+            getLipSyncFrame={getLipSyncFrame}
+            className="h-full w-full"
           />
-        </button>
+        </div>
 
-        {/* Live Glowing Cyan/Accent Caption + Crisp Large Status Headline */}
-        <div className="mt-3 text-center max-w-md px-3 flex flex-col items-center justify-start">
-          <div className="min-h-[44px] flex items-center justify-center">
+        {/* Live Glowing Caption + Crisp Status Headline */}
+        <div className="mt-1 text-center max-w-md px-3 flex flex-col items-center justify-start">
+          {speechError ? (
+            <div className="mb-1.5 rounded-full bg-rose-500/15 px-3.5 py-1.5 text-xs font-medium text-rose-500 dark:text-rose-300">
+              {speechError}
+            </div>
+          ) : null}
+
+          <div className="min-h-[40px] flex items-center justify-center">
             {liveCaption ? (
-              <p className="text-[15px] sm:text-base font-medium nova-accent-text leading-relaxed line-clamp-2">
+              <p
+                className="text-[14.5px] sm:text-[15.5px] font-medium leading-relaxed line-clamp-2"
+                style={{ color: isDark ? emoCfg.sparkHex : '#0E7490' }}
+              >
                 {liveCaption}
               </p>
             ) : (
-              <p className="text-[13.5px] text-[#64748B] dark:text-white/45">
-                Ask anything naturally in Hindi, Hinglish, or English
+              <p className="text-[13px] text-[#64748B] dark:text-slate-400">
+                Ji Sir! Boliye &ldquo;NOVA ko bulao&rdquo; ya &ldquo;Jarvis ko bulao&rdquo; — ya kuch bhi poochiye
               </p>
             )}
           </div>
 
-          <h2 className="mt-2.5 text-[30px] sm:text-[34px] font-light tracking-tight text-[#0F172A] dark:text-white/95">
+          <h2 className="mt-1 text-[25px] sm:text-[30px] font-light tracking-tight text-[#0F172A] dark:text-white/95">
             {statusLabel}
           </h2>
         </div>
       </div>
 
-      {/* Bottom Controls: Centered Glowing Circular Translucent Mic Ring */}
-      <div className="w-full max-w-md flex flex-col items-center gap-3.5">
+      {/* Bottom Controls: Centered Glowing Circular Mic Ring + Pause/Stop */}
+      <div className="relative z-10 w-full max-w-md flex flex-col items-center gap-3">
         <div className="flex items-center gap-5">
           {(isSpeaking || isPaused) && (
             <button
@@ -186,17 +300,22 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
 
           <button
             type="button"
-            onClick={handleOrbClick}
+            onClick={handleCharacterTap}
             aria-label={isListening ? 'Stop microphone' : 'Activate microphone'}
-            className={`flex h-[60px] w-[60px] items-center justify-center rounded-full transition-all hover:scale-105 active:scale-95 cursor-pointer ${
+            className={`flex h-[64px] w-[64px] items-center justify-center rounded-full transition-all hover:scale-105 active:scale-95 cursor-pointer ${
               isListening
                 ? isDark
-                  ? 'nova-voice-mic-ring text-white'
+                  ? 'nova-voice-mic-ring text-white ring-2 ring-cyan-400/70'
                   : 'nova-voice-mic-ring-light nova-accent-text'
                 : isDark
-                ? 'nova-voice-mic-ring text-white/90 opacity-90'
+                ? 'nova-voice-mic-ring text-white/90 opacity-95'
                 : 'nova-voice-mic-ring-light nova-accent-text'
             }`}
+            style={
+              isListening && isDark
+                ? { boxShadow: `0 0 32px ${emoCfg.primaryHex}80` }
+                : undefined
+            }
           >
             {isListening ? (
               <Mic className="h-6 w-6" />
@@ -217,8 +336,8 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
           )}
         </div>
 
-        <p className="text-[11px] text-[#64748B] dark:text-white/45 tracking-wide">
-          {activeVoiceName} · Live Voice
+        <p className="text-[11px] text-[#64748B] dark:text-slate-400 tracking-wide">
+          {activeVoiceName} · Live Voice Channel
         </p>
       </div>
     </div>
