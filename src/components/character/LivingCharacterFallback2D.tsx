@@ -188,16 +188,20 @@ export const LivingCharacterFallback2D: React.FC<LivingCharacterFallback2DProps>
       data-testid="living-character-fallback-2d"
       data-emotion={emotion}
       className={`h-full w-full block ${className}`}
-      style={
-        theme === 'light'
+      style={{
+        ...(theme === 'light'
           ? {
               filter: 'invert(1) hue-rotate(185deg) saturate(1.35) contrast(1.06)',
-              mixBlendMode: 'multiply',
+              mixBlendMode: 'multiply' as const,
             }
           : {
-              mixBlendMode: 'screen',
-            }
-      }
+              mixBlendMode: 'screen' as const,
+            }),
+        WebkitMaskImage:
+          'radial-gradient(ellipse 50% 50% at 50% 49%, rgba(0,0,0,1) 54%, rgba(0,0,0,0.68) 74%, rgba(0,0,0,0) 97%)',
+        maskImage:
+          'radial-gradient(ellipse 50% 50% at 50% 49%, rgba(0,0,0,1) 54%, rgba(0,0,0,0.68) 74%, rgba(0,0,0,0) 97%)',
+      }}
       aria-label={`${characterId === 'jarvis-male' ? 'Jarvis' : 'NOVA'} ethereal animated companion`}
     />
   );

@@ -285,6 +285,8 @@ export function buildCloudUserProfileFields(
     emotionalMode: Boolean(settings.emotionalMode),
     emotionalTone: validEmotional,
     addressUserAs: settings.addressUserAs === 'sir' ? 'sir' : 'name',
+    appMode: settings.appMode === 'conversation' ? 'conversation' : 'chat',
+    offlineMode: Boolean(settings.offlineMode),
     chatLockPinHash: String(settings.chatLockPinHash || '').slice(0, 64),
     chatLockSecurityQuestion: String(settings.chatLockSecurityQuestion || '').slice(0, 200),
     chatLockSecurityAnswerHash: String(settings.chatLockSecurityAnswerHash || '').slice(0, 64),

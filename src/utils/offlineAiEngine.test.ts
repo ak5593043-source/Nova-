@@ -1,6 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { tryEvaluateOfflineMath, generateSmartOfflineFallback } from './offlineAiEngine.ts';
+import {
+  tryEvaluateOfflineMath,
+  generateSmartOfflineFallback,
+  OFFLINE_ENGINE_CATALOG,
+  DEFAULT_OFFLINE_MODEL_ID,
+  getOfflineEngineSpec,
+} from './offlineAiEngine.ts';
+
+test('OFFLINE_ENGINE_CATALOG provides 3 verified free downloadable offline engines with Qwen 2.5 1.5B Pro as default', () => {
+  assert.equal(OFFLINE_ENGINE_CATALOG.length, 3);
+  assert.equal(DEFAULT_OFFLINE_MODEL_ID, 'onnx-community/Qwen2.5-1.5B-Instruct');
+  const ids = OFFLINE_ENGINE_CATALOG.map((e) => e.id);
+  assert.ok(ids.includes('onnx-community/Qwen2.5-1.5B-Instruct'));
+  assert.ok(ids.includes('HuggingFaceTB/SmolLM2-1.7B-Instruct'));
+  assert.ok(ids.includes('onnx-community/Qwen2.5-0.5B-Instruct'));
+  assert.equal(getOfflineEngineSpec('unknown-id').id, DEFAULT_OFFLINE_MODEL_ID);
+});
 
 test('tryEvaluateOfflineMath evaluates arithmetic, percentages, roots, and unit conversions safely', () => {
   assert.equal(tryEvaluateOfflineMath('25 * 48 + 10'), '**25 * 48 + 10 = 1210**');

@@ -68,6 +68,7 @@ export function useSpeech(options?: {
   isOnline?: boolean;
   offlineMode?: boolean;
   onTranscriptComplete?: (transcript: string) => void;
+  onEmptyTranscript?: () => void;
 }) {
   const [isListening, setIsListening] = useState(false);
   const [transcript, setTranscript] = useState('');
@@ -114,6 +115,8 @@ export function useSpeech(options?: {
 
   const onCompleteRef = useRef(options?.onTranscriptComplete);
   onCompleteRef.current = options?.onTranscriptComplete;
+  const onEmptyTranscriptRef = useRef(options?.onEmptyTranscript);
+  onEmptyTranscriptRef.current = options?.onEmptyTranscript;
   const languageRef = useRef(options?.language);
   languageRef.current = options?.language;
   const isOnlineOptionRef = useRef<boolean | undefined>(options?.isOnline);
@@ -345,8 +348,8 @@ export function useSpeech(options?: {
     };
   }, [teardownSilentCapture]);
 
-  // Wire Web Audio AnalyserNode once per audio element for real-time voice reactivity
-  const ensureAudioAnalyser = useCallback(() => {
+  // Wire Web Audio AnalyserNode ONLY when AudioContext is actively running so a suspended context NEVER silences <audio>!
+  const ensureAudioAnalyser = useCallback(async () => {
     try {
       const audio = audioRef.current;
       if (!audio || typeof window === 'undefined') return;
@@ -358,7 +361,14 @@ export function useSpeech(options?: {
         audioCtxRef.current = new AudioContextCtor();
       }
       if (audioCtxRef.current.state === 'suspended') {
-        audioCtxRef.current.resume().catch(() => {});
+        try {
+          await audioCtxRef.current.resume();
+        } catch {
+          // If still suspended (autoplay policy), do NOT hijack <audio> into AudioContext
+        }
+      }
+      if (audioCtxRef.current.state !== 'running') {
+        return;
       }
       if (!sourceNodeRef.current) {
         const source = audioCtxRef.current.createMediaElementSource(audio);
@@ -372,45 +382,61 @@ export function useSpeech(options?: {
         freqBufferRef.current = new Uint8Array(analyser.frequencyBinCount) as Uint8Array<ArrayBuffer>;
       }
     } catch {
-      // Fallback safely to smooth voice cadence if AudioContext is restricted
+      // Fallback safely to direct <audio> speaker output + cadence lip-sync
     }
   }, []);
 
-  // Unlock HTMLAudioElement & Web Audio synchronously during user tap so mobile browsers NEVER block TTS playback
+  // Unlock HTMLAudioElement & Web Audio synchronously during user gesture WITHOUT touching active audioRef.current
   const unlockAudioPlayback = useCallback(() => {
     try {
       if (typeof window === 'undefined') return;
-      if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
-        audioCtxRef.current.resume().catch(() => {});
+      const AudioContextCtor =
+        window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (AudioContextCtor) {
+        if (!audioCtxRef.current) {
+          audioCtxRef.current = new AudioContextCtor();
+        }
+        if (audioCtxRef.current.state === 'suspended') {
+          audioCtxRef.current.resume().catch(() => {});
+        }
       }
-      if (!audioUnlockedRef.current && audioRef.current) {
+      if (!audioUnlockedRef.current) {
         audioUnlockedRef.current = true;
-        // 1-sample silent WAV unlocks iOS Safari & Android Chrome media autoplay policy cleanly
+        // Ephemeral 1-sample silent WAV unlocks mobile Chrome/WebView media autoplay without disturbing audioRef.current
         const silentWav =
           'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
-        const prevSrc = audioRef.current.src;
-        audioRef.current.muted = true;
-        audioRef.current.src = silentWav;
-        const p = audioRef.current.play();
+        const probe = new Audio(silentWav);
+        probe.muted = true;
+        const p = probe.play();
         if (p && typeof p.then === 'function') {
           p.then(() => {
-            if (audioRef.current) {
-              audioRef.current.pause();
-              audioRef.current.muted = false;
-              if (prevSrc) audioRef.current.src = prevSrc;
-            }
+            probe.pause();
+            probe.src = '';
           }).catch(() => {
-            if (audioRef.current) audioRef.current.muted = false;
             audioUnlockedRef.current = false;
           });
-        } else {
-          audioRef.current.muted = false;
         }
       }
     } catch {
       // Safe no-op
     }
   }, []);
+
+  // Automatically unlock audio on the user's very first tap/click/key anywhere in the app
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleFirstGesture = () => {
+      unlockAudioPlayback();
+    };
+    window.addEventListener('pointerdown', handleFirstGesture, { passive: true });
+    window.addEventListener('touchstart', handleFirstGesture, { passive: true });
+    window.addEventListener('keydown', handleFirstGesture, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', handleFirstGesture);
+      window.removeEventListener('touchstart', handleFirstGesture);
+      window.removeEventListener('keydown', handleFirstGesture);
+    };
+  }, [unlockAudioPlayback]);
 
   // Returns normalized 0..1 live voice amplitude (both while AI speaks AND while user speaks into Mic)
   const getAudioLevel = useCallback((): number => {
@@ -818,6 +844,8 @@ export function useSpeech(options?: {
           if (prepared.kind === 'skip') continue;
 
           if (prepared.kind === 'audio' && audioRef.current) {
+            await ensureAudioAnalyser();
+            if (gen !== speechGenRef.current) return;
             await new Promise<void>((resolve) => {
               if (gen !== speechGenRef.current || !audioRef.current) {
                 resolve();
@@ -826,7 +854,6 @@ export function useSpeech(options?: {
               currentEndCallbackRef.current = () => {
                 resolve();
               };
-              ensureAudioAnalyser();
               audioRef.current.muted = false;
               audioRef.current.src = prepared.src;
               audioRef.current.playbackRate = rateRef.current;
@@ -1020,7 +1047,8 @@ export function useSpeech(options?: {
               const format = data.format || 'audio/mpeg';
               const audioSrc = `data:${format};base64,${data.audioBase64}`;
               if (audioRef.current) {
-                ensureAudioAnalyser();
+                await ensureAudioAnalyser();
+                if (gen !== speechGenRef.current || !audioRef.current) return;
                 audioRef.current.muted = false;
                 audioRef.current.src = audioSrc;
                 audioRef.current.playbackRate = rate;
@@ -1123,14 +1151,15 @@ export function useSpeech(options?: {
     async (chunks: BlobPart[], mimeType: string) => {
       if (captureCancelledRef.current) return;
       const blob = new Blob(chunks, { type: mimeType || 'audio/webm' });
-      if (blob.size < 450) {
+      if (blob.size < 900 || (!speechDetectedRef.current && blob.size < 4500)) {
         setTranscript('');
         setInterimTranscript('');
+        onEmptyTranscriptRef.current?.();
         return;
       }
 
       try {
-        setInterimTranscript('Processing voice...');
+        setInterimTranscript('Samajh raha hoon...');
         const base64 = await blobToBase64(blob);
         if (captureCancelledRef.current) {
           setInterimTranscript('');
@@ -1164,11 +1193,14 @@ export function useSpeech(options?: {
         if (spoken && onCompleteRef.current && !captureCancelledRef.current) {
           setTranscript('');
           onCompleteRef.current(spoken);
+        } else if (!captureCancelledRef.current) {
+          setTranscript('');
+          onEmptyTranscriptRef.current?.();
         }
       } catch (err: any) {
         console.warn('Silent STT error:', err);
         setInterimTranscript('');
-        setSpeechError('Could not process voice. Please speak clearly or type below.');
+        setSpeechError('Could not process voice. Please speak clearly or tap mic again.');
       }
     },
     []
@@ -1276,9 +1308,10 @@ export function useSpeech(options?: {
       const mimeType = selectSupportedRecorderMime();
       let recorder: MediaRecorder;
       try {
+        // High-clarity 96kbps voice capture so Whisper Large v3 catches Hindi/Hinglish consonants accurately
         recorder = mimeType
-          ? new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 32000 })
-          : new MediaRecorder(stream, { audioBitsPerSecond: 32000 });
+          ? new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 96000 })
+          : new MediaRecorder(stream, { audioBitsPerSecond: 96000 });
       } catch {
         recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
       }
@@ -1356,30 +1389,31 @@ export function useSpeech(options?: {
             const now = Date.now();
             const elapsedMs = now - captureStartedAtRef.current;
 
-            // Calibrate room noise floor over first 220ms so quiet mobile mics work accurately
-            if (elapsedMs < 220) {
+            // Calibrate room noise floor over first 280ms so noisy rooms & quiet mics both work cleanly
+            if (elapsedMs < 280) {
               noiseFloorRef.current = Math.min(
-                0.018,
+                0.022,
                 noiseFloorRef.current * 0.72 + rms * 0.28
               );
               return;
             }
 
-            const speechThreshold = Math.max(0.0046, Math.min(0.02, noiseFloorRef.current * 1.95));
+            const speechThreshold = Math.max(0.0065, Math.min(0.026, noiseFloorRef.current * 2.2));
             if (rms > speechThreshold) {
               speechFramesRef.current += 1;
-              if (speechFramesRef.current >= 3) {
+              if (speechFramesRef.current >= 4) {
                 speechDetectedRef.current = true;
               }
               lastSpeechAtRef.current = now;
             } else if (!speechDetectedRef.current) {
               speechFramesRef.current = Math.max(0, speechFramesRef.current - 1);
               noiseFloorRef.current = noiseFloorRef.current * 0.94 + rms * 0.06;
-              if (elapsedMs >= 16000) {
-                cancelListening();
+              if (elapsedMs >= 20000) {
+                // Keep listening cleanly without dropping hands-free conversation
+                captureStartedAtRef.current = now;
               }
-            } else if (now - lastSpeechAtRef.current >= 1050) {
-              // Wait 1.05s of clear silence so user finishes their complete thought, then transcribe immediately!
+            } else if (now - lastSpeechAtRef.current >= 1150) {
+              // Wait 1.15s of clear silence after user finishes speaking, then automatically transcribe & reply!
               stopListening();
             }
           }, 40);
@@ -1432,6 +1466,7 @@ export function useSpeech(options?: {
     pause,
     resume,
     stop,
+    unlockAudioPlayback,
     verifiedVoices,
     speechSupported,
     speechError,

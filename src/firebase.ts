@@ -12,35 +12,28 @@ import {
   getFirestore,
   initializeFirestore,
   persistentLocalCache,
-  persistentMultipleTabManager,
   persistentSingleTabManager,
+  enableNetwork,
+  disableNetwork,
   doc,
   getDocFromServer,
   Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
-import { isNativeAndroidApp } from './utils/apiBase.ts';
 
 const app = initializeApp(firebaseConfig);
 
 function createOfflineCapableFirestore(): Firestore {
-  const inAndroidWebView = isNativeAndroidApp();
   try {
     return initializeFirestore(
       app,
-      inAndroidWebView
-        ? {
-            localCache: persistentLocalCache({
-              tabManager: persistentSingleTabManager({ forceOwnership: true }),
-            }),
-            experimentalForceLongPolling: true,
-          }
-        : {
-            localCache: persistentLocalCache({
-              tabManager: persistentMultipleTabManager(),
-            }),
-            experimentalAutoDetectLongPolling: true,
-          },
+      {
+        localCache: persistentLocalCache({
+          // Single-tab ownership avoids IndexedDB watch Target ID collisions on iframe reload / long-polling
+          tabManager: persistentSingleTabManager({ forceOwnership: true }),
+        }),
+        experimentalForceLongPolling: true,
+      },
       firebaseConfig.firestoreDatabaseId
     );
   } catch {
@@ -50,6 +43,23 @@ function createOfflineCapableFirestore(): Firestore {
 }
 
 export const db: Firestore = createOfflineCapableFirestore();
+
+// Firestore starts with network enabled by default; never call enableNetwork() redundantly on boot
+let lastNetworkEnabled = true;
+export async function setFirestoreNetworkEnabled(enabled: boolean): Promise<void> {
+  if (lastNetworkEnabled === enabled) return;
+  lastNetworkEnabled = enabled;
+  try {
+    if (enabled) {
+      await enableNetwork(db);
+    } else {
+      await disableNetwork(db);
+    }
+  } catch {
+    // Non-fatal if network state already matches or client is tearing down
+  }
+}
+
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -81,6 +91,11 @@ export function isFirestoreOfflineError(error: unknown): boolean {
       msg
     )
   );
+}
+
+export function isTransientWatchError(error: unknown): boolean {
+  const msg = String((error as { message?: string })?.message || error || '');
+  return /target id already exists/i.test(msg);
 }
 
 /**

@@ -87,6 +87,14 @@ service cloud.firestore {
       return val is string && val.size() <= 20 && val in ['empathetic', 'cheerful', 'calm', 'poetic'];
     }
 
+    function isValidAddressUserAs(val) {
+      return val is string && val.size() <= 8 && val in ['name', 'sir'];
+    }
+
+    function isValidAppMode(val) {
+      return val is string && val.size() <= 16 && val in ['chat', 'conversation'];
+    }
+
     function isValidMemoriesList(listVal) {
       return listVal is list
         && listVal.size() <= 200
@@ -115,6 +123,7 @@ service cloud.firestore {
           'voiceTone', 'voiceRate', 'voiceVolume',
           'autoSpeak', 'webSearchDefault', 'customInstructions',
           'memories', 'emotionalMode', 'emotionalTone',
+          'addressUserAs', 'appMode', 'offlineMode',
           'chatLockPinHash', 'chatLockSecurityQuestion', 'chatLockSecurityAnswerHash',
           'createdAt', 'updatedAt'
         ])
@@ -149,6 +158,9 @@ service cloud.firestore {
         && (!('memories' in data) || isValidMemoriesList(data.memories))
         && data.emotionalMode is bool
         && (!('emotionalTone' in data) || isValidEmotionalTone(data.emotionalTone))
+        && (!('addressUserAs' in data) || isValidAddressUserAs(data.addressUserAs))
+        && (!('appMode' in data) || isValidAppMode(data.appMode))
+        && (!('offlineMode' in data) || data.offlineMode is bool)
         && (!('chatLockPinHash' in data) || (data.chatLockPinHash is string && data.chatLockPinHash.size() <= 64))
         && (!('chatLockSecurityQuestion' in data) || (data.chatLockSecurityQuestion is string && data.chatLockSecurityQuestion.size() <= 200))
         && (!('chatLockSecurityAnswerHash' in data) || (data.chatLockSecurityAnswerHash is string && data.chatLockSecurityAnswerHash.size() <= 64))
@@ -241,6 +253,7 @@ service cloud.firestore {
             'voiceTone', 'voiceRate', 'voiceVolume',
             'autoSpeak', 'webSearchDefault', 'customInstructions',
             'memories', 'emotionalMode', 'emotionalTone',
+            'addressUserAs', 'appMode', 'offlineMode',
             'chatLockPinHash', 'chatLockSecurityQuestion', 'chatLockSecurityAnswerHash',
             'updatedAt'
           ])

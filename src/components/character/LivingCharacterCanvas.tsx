@@ -365,6 +365,12 @@ export const LivingCharacterCanvas: React.FC<LivingCharacterCanvasProps> = ({
       data-animation-state={animationState}
       data-emotion={emotion}
       className={`relative h-full w-full touch-pan-y select-none ${className}`}
+      style={{
+        WebkitMaskImage:
+          'radial-gradient(ellipse 50% 50% at 50% 49%, rgba(0,0,0,1) 54%, rgba(0,0,0,0.68) 74%, rgba(0,0,0,0) 97%)',
+        maskImage:
+          'radial-gradient(ellipse 50% 50% at 50% 49%, rgba(0,0,0,1) 54%, rgba(0,0,0,0.68) 74%, rgba(0,0,0,0) 97%)',
+      }}
       aria-label={`${characterId === 'jarvis-male' ? 'Jarvis Male' : 'Jarvis Female'} ethereal AI companion`}
     />
   );

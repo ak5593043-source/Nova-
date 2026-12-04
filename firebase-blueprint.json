@@ -169,6 +169,22 @@
           "description": "Emotional Mode tone style.",
           "maxLength": 20
         },
+        "addressUserAs": {
+          "type": "string",
+          "enum": ["name", "sir"],
+          "description": "Preferred form of address for the user (name or sir).",
+          "maxLength": 8
+        },
+        "appMode": {
+          "type": "string",
+          "enum": ["chat", "conversation"],
+          "description": "Preferred primary workspace mode (minimal chat or full conversation).",
+          "maxLength": 16
+        },
+        "offlineMode": {
+          "type": "boolean",
+          "description": "Whether manual Offline AI & TTS mode is enabled."
+        },
         "chatLockPinHash": {
           "type": "string",
           "description": "Salted hash of user chat lock PIN for multi-device consistency.",

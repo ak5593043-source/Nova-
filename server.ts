@@ -83,6 +83,7 @@ import { buildMathSolutionMandate } from './src/server/mathHelper.ts';
 import {
   sanitizeWhisperTranscript,
   extensionForAudioMime,
+  hasOnlySilentWhisperSegments,
 } from './src/server/transcribeHelper.ts';
 import { providerManager } from './src/server/providers/providerManager.ts';
 import { routeChatRequest } from './src/server/aiRouter.ts';
@@ -544,22 +545,27 @@ app.post('/api/transcribe', async (req: Request, res: Response) => {
     const groq = getGroqClient(account.accountId);
 
     if (groq) {
-      const whisperModels = ['whisper-large-v3-turbo', 'whisper-large-v3'];
-      const sttPrompt =
-        'Jagjit, Sir, Jarvis, NOVA, Tara, Guddu. Natural Indian Hindi, Hinglish, and English conversation: haan, nahi, kya hua, batao, kaise ho, theek hai, samajh gaya, mera, mujhe, aaj, udas, khush, madad, suno, bolo, bhai, yaar.';
+      // Prioritize full whisper-large-v3 first for maximum Hindi, Hinglish & Indian English accuracy
+      // (Avoid long Hindi word-list prompts which cause Whisper to hallucinate/echo prompt words!)
+      const whisperModels = ['whisper-large-v3', 'whisper-large-v3-turbo'];
+      const sttPrompt = 'NOVA, Jarvis, Jagjit.';
       for (const whisperModel of whisperModels) {
         try {
           const audioFile = await toFile(buffer, `speech.${ext}`, { type: cleanMime });
-          const transcription = await groq.audio.transcriptions.create({
+          const transcription: any = await groq.audio.transcriptions.create({
             file: audioFile,
             model: whisperModel,
+            response_format: 'verbose_json',
             ...(language === 'hi' ? { language: 'hi' } : {}),
+            ...(language === 'en' ? { language: 'en' } : {}),
             prompt: sttPrompt,
             temperature: 0,
           });
+          if (hasOnlySilentWhisperSegments(transcription?.segments)) {
+            return res.json({ success: true, text: '', provider: whisperModel });
+          }
           const text = sanitizeWhisperTranscript(transcription?.text || '');
-          // If fast turbo model missed quiet mobile speech on first pass, let full whisper-large-v3 try
-          if (!text && whisperModel === 'whisper-large-v3-turbo' && buffer.length > 3500) {
+          if (!text && whisperModel === 'whisper-large-v3' && buffer.length > 4500) {
             continue;
           }
           return res.json({ success: true, text, provider: whisperModel });
@@ -583,7 +589,7 @@ app.post('/api/transcribe', async (req: Request, res: Response) => {
                 },
               },
               {
-                text: 'Transcribe this Indian mobile voice recording accurately in its exact spoken language (Hindi, Hinglish, or English). Preserve natural Hindi/Hinglish words cleanly (such as Jagjit, Sir, Jarvis, NOVA). Output ONLY the spoken words, or an empty string if silent.',
+                text: 'Transcribe ONLY the exact words spoken by the person in this audio recording. The speaker may speak in Hindi, Hinglish (Hindi in Roman script), or English. Do NOT invent, guess, or add extra words. If there is only silence or background noise, return an empty string.',
               },
             ],
           },

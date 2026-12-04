@@ -230,7 +230,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </span>
               <span className="text-[10.5px] opacity-80 shrink-0">
                 {offlineModelState?.status === 'ready' || offlineModelState?.status === 'cached'
-                  ? 'Qwen 2.5 Ready'
+                  ? offlineModelState.activeModelShortName || 'Offline Ready'
                   : offlineModelState?.status === 'downloading'
                   ? `${offlineModelState.progress}%`
                   : 'Off'}

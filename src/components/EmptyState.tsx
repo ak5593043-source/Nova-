@@ -193,20 +193,30 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
     },
   ];
 
-  // CHAT MODE: Ultra-clean canvas — ONLY the ethereal fog character (Female NOVA / Male Jarvis) at the top, zero clutter
+  // CHAT MODE: Ultra-clean canvas — ONLY the ethereal fog character (Female NOVA / Male Jarvis) seamlessly melted into the top of the main interface
   if (appMode === 'chat') {
     return (
       <div
         data-testid="nova-empty-state-chat"
-        className="relative flex flex-1 flex-col items-center justify-start px-4 pt-1 sm:pt-3 pb-4 select-none"
+        className="relative flex flex-1 flex-col items-center justify-start px-4 pt-0 sm:pt-2 pb-4 select-none overflow-hidden"
       >
+        {/* Subtle seamless atmospheric glow connecting the figure to the entire main canvas */}
         <div
-          className="relative flex items-center justify-center w-[220px] h-[220px] sm:w-[270px] sm:h-[270px] cursor-pointer"
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 -z-10 transition-all duration-700"
+          style={{
+            background: isDark
+              ? `radial-gradient(ellipse 62% 38% at 50% 22%, ${emoCfg.primaryHex}1e 0%, ${emoCfg.secondaryHex}0a 44%, transparent 76%)`
+              : `radial-gradient(ellipse 62% 38% at 50% 22%, ${emoCfg.primaryHex}14 0%, rgba(14,165,233,0.05) 45%, transparent 76%)`,
+          }}
+        />
+        <div
+          className="relative flex items-center justify-center w-[260px] h-[260px] sm:w-[320px] sm:h-[320px] -mt-2 cursor-pointer"
           onClick={() => {
             triggerHaptic(HAPTIC_PATTERNS.sendOrb);
             onSwitchCharacter?.(nextCharId);
           }}
-          title={`Tap to switch between NOVA (Female) and Jarvis (Male)`}
+          title="Tap to switch between NOVA (Female) and Jarvis (Male)"
         >
           <LivingCharacterCanvas
             characterId={characterId}

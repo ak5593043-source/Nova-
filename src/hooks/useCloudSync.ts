@@ -19,10 +19,12 @@ import {
 import {
   auth,
   db,
+  setFirestoreNetworkEnabled,
   signInWithGoogleSmart,
   getAuthHeaders,
   handleFirestoreError,
   isFirestoreOfflineError,
+  isTransientWatchError,
   isSessionExpiredError,
   OperationType,
 } from '../firebase.ts';
@@ -127,6 +129,13 @@ export function useCloudSync({
   const [cloudChatCount, setCloudChatCount] = useState<number>(0);
   const [accountUsage, setAccountUsage] = useState<AccountUsageInfo | null>(null);
 
+  const effectiveOnline = isOnline && !Boolean(settings.offlineMode);
+
+  // Cleanly pause/resume Firestore background transport when offline or in manual Offline Mode
+  useEffect(() => {
+    void setFirestoreNetworkEnabled(effectiveOnline);
+  }, [effectiveOnline]);
+
   // Active user representation: live Firebase User if hydrated, otherwise cached offline identity
   const effectiveUser: CachedUserProfile | null = firebaseUser
     ? {
@@ -135,14 +144,14 @@ export function useCloudSync({
         email: firebaseUser.email,
         photoURL: firebaseUser.photoURL,
       }
-    : !isOnline
+    : !effectiveOnline
     ? cachedUser
     : authReady
     ? null
     : cachedUser;
 
-  const isOnlineRef = useRef(isOnline);
-  isOnlineRef.current = isOnline;
+  const isOnlineRef = useRef(effectiveOnline);
+  isOnlineRef.current = effectiveOnline;
   const conversationsRef = useRef<Conversation[]>(conversations);
   conversationsRef.current = conversations;
   const settingsRef = useRef<UserSettings>(settings);
@@ -263,6 +272,12 @@ export function useCloudSync({
                 ...(data.addressUserAs === 'sir' || data.addressUserAs === 'name'
                   ? { addressUserAs: data.addressUserAs }
                   : {}),
+                ...(data.appMode === 'chat' || data.appMode === 'conversation'
+                  ? { appMode: data.appMode }
+                  : {}),
+                ...(typeof data.offlineMode === 'boolean'
+                  ? { offlineMode: data.offlineMode }
+                  : {}),
                 ...(typeof data.chatLockPinHash === 'string' && data.chatLockPinHash
                   ? { chatLockPinHash: data.chatLockPinHash }
                   : {}),
@@ -282,6 +297,9 @@ export function useCloudSync({
         } catch (error) {
           if (!isOnlineRef.current || isFirestoreOfflineError(error)) {
             setSyncState('offline');
+            return false;
+          }
+          if (isTransientWatchError(error)) {
             return false;
           }
           if (isSessionExpiredError(error)) {
@@ -460,7 +478,7 @@ export function useCloudSync({
   useEffect(() => {
     if (!authReady) return;
 
-    if (!isOnline) {
+    if (!effectiveOnline) {
       setSyncState(effectiveUser ? 'offline' : 'signed-out');
       return;
     }
@@ -553,6 +571,12 @@ export function useCloudSync({
             ...(data.addressUserAs === 'sir' || data.addressUserAs === 'name'
               ? { addressUserAs: data.addressUserAs }
               : {}),
+            ...(data.appMode === 'chat' || data.appMode === 'conversation'
+              ? { appMode: data.appMode }
+              : {}),
+            ...(typeof data.offlineMode === 'boolean'
+              ? { offlineMode: data.offlineMode }
+              : {}),
             ...(typeof data.chatLockPinHash === 'string' && data.chatLockPinHash
               ? { chatLockPinHash: data.chatLockPinHash }
               : {}),
@@ -563,6 +587,9 @@ export function useCloudSync({
         (error) => {
           if (!isOnlineRef.current || isFirestoreOfflineError(error)) {
             setSyncState('offline');
+            return;
+          }
+          if (isTransientWatchError(error)) {
             return;
           }
           try {
@@ -676,11 +703,11 @@ export function useCloudSync({
       if (unsubConvs) unsubConvs();
       if (unsubProfile) unsubProfile();
     };
-  }, [authReady, firebaseUser, isOnline, ensureUserProfile, uploadConversation, refreshAccountUsage]);
+  }, [authReady, firebaseUser, effectiveOnline, ensureUserProfile, uploadConversation, refreshAccountUsage]);
 
   // Auto-upload changed local conversations whenever online and streaming finishes
   useEffect(() => {
-    if (!isOnline || !firebaseUser || !profileReadyRef.current) return;
+    if (!effectiveOnline || !firebaseUser || !profileReadyRef.current) return;
 
     const dirty = conversations.filter((conv) => {
       if (!conv.messages || conv.messages.length === 0) return false;
@@ -699,7 +726,7 @@ export function useCloudSync({
     }, 650);
 
     return () => clearTimeout(timer);
-  }, [conversations, firebaseUser, isOnline, uploadConversation]);
+  }, [conversations, firebaseUser, effectiveOnline, uploadConversation]);
 
   const syncSettingsToCloud = useCallback(
     async (nextSettings: UserSettings) => {

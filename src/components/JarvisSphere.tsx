@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Mic, MicOff, X, Pause, Play, VolumeX } from 'lucide-react';
 import { PlaybackState } from '../hooks/useSpeech.ts';
 import { AccentColor } from '../types/chat.ts';
@@ -68,6 +68,84 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
   onStopSpeaking,
   speechError,
 }) => {
+  const cleanAssistantPreview = lastAssistantText
+    .replace(/\[PDF:\s*\{[\s\S]*$/gi, '')
+    .replace(/\[FOLLOWUPS:\s*\[[\s\S]*$/gi, '')
+    .replace(/\[ACTION:\s*\{[\s\S]*$/gi, '')
+    .replace(/```[\s\S]*?```/g, (block) => block.replace(/```[a-z]*\n?/gi, '').trim())
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/\*\*(.*?)\*\*/g, '$1')
+    .replace(/\*(.*?)\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .trim();
+
+  const [typedLen, setTypedLen] = useState<number>(cleanAssistantPreview.length);
+  const prevReplyRef = useRef<string>(cleanAssistantPreview);
+  const typedFloatRef = useRef<number>(cleanAssistantPreview.length);
+  const captionScrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const prev = prevReplyRef.current;
+    prevReplyRef.current = cleanAssistantPreview;
+
+    if (!cleanAssistantPreview) {
+      typedFloatRef.current = 0;
+      setTypedLen(0);
+      return;
+    }
+
+    const prefixCheckLen = Math.min(prev.length, 24);
+    const isSameTurnGrowth =
+      prefixCheckLen > 0 &&
+      cleanAssistantPreview.length >= prev.length &&
+      cleanAssistantPreview.slice(0, prefixCheckLen) === prev.slice(0, prefixCheckLen);
+
+    if (!isSameTurnGrowth && prev !== cleanAssistantPreview) {
+      typedFloatRef.current = 0;
+      setTypedLen(0);
+    }
+  }, [cleanAssistantPreview]);
+
+  useEffect(() => {
+    if (!isOpen || !cleanAssistantPreview || typedLen >= cleanAssistantPreview.length) return;
+    let rafId = 0;
+    let lastTs = performance.now();
+
+    const step = (now: number) => {
+      const dt = Math.min(0.08, Math.max(0.008, (now - lastTs) / 1000));
+      lastTs = now;
+      const remaining = cleanAssistantPreview.length - typedFloatRef.current;
+      const charsPerSec = remaining > 180 ? 105 : remaining > 80 ? 74 : 48;
+      typedFloatRef.current = Math.min(
+        cleanAssistantPreview.length,
+        typedFloatRef.current + charsPerSec * dt
+      );
+      const nextInt = Math.floor(typedFloatRef.current);
+      setTypedLen((prev) => (nextInt !== prev ? nextInt : prev));
+
+      if (typedFloatRef.current < cleanAssistantPreview.length) {
+        rafId = window.requestAnimationFrame(step);
+      } else {
+        setTypedLen(cleanAssistantPreview.length);
+      }
+    };
+
+    rafId = window.requestAnimationFrame(step);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [isOpen, cleanAssistantPreview, typedLen]);
+
+  const userLiveWords = (transcript || interimTranscript || '').trim();
+  const displayedReply = cleanAssistantPreview.slice(0, typedLen);
+  const isTypewriting =
+    !userLiveWords && Boolean(cleanAssistantPreview) && (typedLen < cleanAssistantPreview.length || isStreaming);
+
+  useEffect(() => {
+    const el = captionScrollRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [displayedReply, userLiveWords]);
+
   if (!isOpen) return null;
 
   const isDark = theme === 'dark';
@@ -102,18 +180,6 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
       : effectiveAnimationState === 'HAPPY'
       ? ANIMATION_STATE_LABELS.HAPPY.label
       : 'Tap to speak';
-
-  const cleanAssistantPreview = lastAssistantText
-    .replace(/\[PDF:\s*\{[\s\S]*$/gi, '')
-    .replace(/\[FOLLOWUPS:\s*\[[\s\S]*$/gi, '')
-    .replace(/```[\s\S]*?```/g, '[Code]')
-    .replace(/[*#_`]/g, '')
-    .trim();
-
-  const liveCaption =
-    transcript || interimTranscript
-      ? `${transcript || interimTranscript}${isListening ? ' ...' : ''}`
-      : cleanAssistantPreview;
 
   const handleCharacterTap = () => {
     if (isListening) {
@@ -255,30 +321,47 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
           />
         </div>
 
-        {/* Live Glowing Caption + Crisp Status Headline */}
-        <div className="mt-1 text-center max-w-md px-3 flex flex-col items-center justify-start">
+        {/* Live Full-Reply Typewriter Caption + Crisp Status Headline */}
+        <div className="mt-1 text-center w-full max-w-xl px-3 flex flex-col items-center justify-start">
           {speechError ? (
             <div className="mb-1.5 rounded-full bg-rose-500/15 px-3.5 py-1.5 text-xs font-medium text-rose-500 dark:text-rose-300">
               {speechError}
             </div>
           ) : null}
 
-          <div className="min-h-[40px] flex items-center justify-center">
-            {liveCaption ? (
+          {userLiveWords && (
+            <p className="mb-1 max-w-md text-center text-xs sm:text-sm italic text-[#64748B] dark:text-slate-400 line-clamp-2">
+              “{userLiveWords}
+              {isListening ? ' …' : ''}”
+            </p>
+          )}
+
+          <div
+            ref={captionScrollRef}
+            data-testid="voice-mode-typewriter-reply"
+            className="w-full max-h-[24vh] min-h-[44px] overflow-y-auto px-2 py-1 text-center select-text"
+          >
+            {displayedReply || isStreaming ? (
               <p
-                className="text-[14.5px] sm:text-[15.5px] font-medium leading-relaxed line-clamp-2"
+                className="text-[14.5px] sm:text-[15.5px] font-medium leading-relaxed whitespace-pre-wrap"
                 style={{ color: isDark ? emoCfg.sparkHex : '#0E7490' }}
               >
-                {liveCaption}
+                {displayedReply}
+                {isTypewriting && (
+                  <span
+                    aria-hidden="true"
+                    className="inline-block ml-0.5 h-[1.05em] w-[2px] align-text-bottom rounded-full bg-current animate-pulse"
+                  />
+                )}
               </p>
-            ) : (
+            ) : !userLiveWords ? (
               <p className="text-[13px] text-[#64748B] dark:text-slate-400">
-                Ji Sir! Boliye &ldquo;NOVA ko bulao&rdquo; ya &ldquo;Jarvis ko bulao&rdquo; — ya kuch bhi poochiye
+                Boliye &ldquo;NOVA ko bulao&rdquo; ya &ldquo;Jarvis ko bulao&rdquo; — ya kuch bhi poochiye
               </p>
-            )}
+            ) : null}
           </div>
 
-          <h2 className="mt-1 text-[25px] sm:text-[30px] font-light tracking-tight text-[#0F172A] dark:text-white/95">
+          <h2 className="mt-1 text-[22px] sm:text-[26px] font-light tracking-tight text-[#0F172A] dark:text-white/95">
             {statusLabel}
           </h2>
         </div>

@@ -4,20 +4,24 @@ import { env, pipeline, TextStreamer } from '@huggingface/transformers';
 env.allowLocalModels = false;
 env.useBrowserCache = true;
 
-export const OFFLINE_MODEL_ID = 'onnx-community/Qwen2.5-0.5B-Instruct';
+export const DEFAULT_OFFLINE_MODEL_ID = 'onnx-community/Qwen2.5-1.5B-Instruct';
 
 type WorkerRequest =
-  | { type: 'load' }
+  | { type: 'load'; modelId?: string; dtype?: 'q4' | 'q4f16' | 'fp16' | 'q8' }
   | {
       type: 'generate';
       requestId: string;
+      modelId?: string;
+      dtype?: 'q4' | 'q4f16' | 'fp16' | 'q8';
       messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>;
       maxNewTokens?: number;
     }
   | { type: 'abort'; requestId: string }
-  | { type: 'clear_cache' };
+  | { type: 'clear_cache'; modelId?: string; cacheMatchToken?: string };
 
 let generator: any = null;
+let loadedModelId: string | null = null;
+let loadingModelId: string | null = null;
 let loadingPromise: Promise<any> | null = null;
 let activeDevice: 'webgpu' | 'wasm' = 'wasm';
 let abortedRequestId: string | null = null;
@@ -35,20 +39,44 @@ async function detectBestDevice(): Promise<'webgpu' | 'wasm'> {
   return 'wasm';
 }
 
-async function ensureGenerator(): Promise<any> {
-  if (generator) return generator;
-  if (loadingPromise) return loadingPromise;
+async function disposeActiveGenerator(): Promise<void> {
+  if (generator) {
+    try {
+      if (typeof generator.dispose === 'function') {
+        await generator.dispose();
+      }
+    } catch {
+      // ignore disposal errors
+    }
+  }
+  generator = null;
+  loadedModelId = null;
+}
 
+async function ensureGenerator(
+  modelId: string,
+  dtype: 'q4' | 'q4f16' | 'fp16' | 'q8' = 'q4'
+): Promise<any> {
+  if (generator && loadedModelId === modelId) return generator;
+  if (loadingPromise && loadingModelId === modelId) return loadingPromise;
+
+  // Switching to a different offline engine: release previous model from RAM first
+  if (generator && loadedModelId !== modelId) {
+    await disposeActiveGenerator();
+  }
+
+  loadingModelId = modelId;
   loadingPromise = (async () => {
     activeDevice = await detectBestDevice();
 
     const createWithDevice = async (device: 'webgpu' | 'wasm') => {
-      return pipeline('text-generation', OFFLINE_MODEL_ID, {
+      return pipeline('text-generation', modelId, {
         device,
-        dtype: 'q4',
+        dtype,
         progress_callback: (info: any) => {
           self.postMessage({
             type: 'progress',
+            modelId,
             status: info?.status || 'downloading',
             file: info?.file || '',
             progress: typeof info?.progress === 'number' ? info.progress : undefined,
@@ -71,6 +99,7 @@ async function ensureGenerator(): Promise<any> {
       }
     }
 
+    loadedModelId = modelId;
     return generator;
   })();
 
@@ -78,7 +107,11 @@ async function ensureGenerator(): Promise<any> {
     return await loadingPromise;
   } catch (err) {
     loadingPromise = null;
+    loadingModelId = null;
     throw err;
+  } finally {
+    loadingPromise = null;
+    loadingModelId = null;
   }
 }
 
@@ -92,31 +125,55 @@ self.addEventListener('message', async (event: MessageEvent<WorkerRequest>) => {
   }
 
   if (msg.type === 'clear_cache') {
-    generator = null;
-    loadingPromise = null;
+    const targetModelId = msg.modelId;
+    const matchToken = msg.cacheMatchToken;
+
+    if (!targetModelId || loadedModelId === targetModelId) {
+      await disposeActiveGenerator();
+      loadingPromise = null;
+      loadingModelId = null;
+    }
+
     try {
       if (typeof caches !== 'undefined') {
-        const keys = await caches.keys();
-        await Promise.all(
-          keys
-            .filter((k) => k.toLowerCase().includes('transformers'))
-            .map((k) => caches.delete(k))
-        );
+        const cacheKeys = await caches.keys();
+        const tfCaches = cacheKeys.filter((k) => k.toLowerCase().includes('transformers'));
+        if (matchToken) {
+          for (const cacheName of tfCaches) {
+            const cache = await caches.open(cacheName);
+            const entries = await cache.keys();
+            await Promise.all(
+              entries
+                .filter((req) => req.url.includes(matchToken))
+                .map((req) => cache.delete(req))
+            );
+          }
+        } else {
+          await Promise.all(tfCaches.map((k) => caches.delete(k)));
+        }
       }
-      self.postMessage({ type: 'cache_cleared', ok: true });
+      self.postMessage({ type: 'cache_cleared', ok: true, modelId: targetModelId || null });
     } catch (err: any) {
-      self.postMessage({ type: 'cache_cleared', ok: false, error: err?.message || 'Cache clear failed' });
+      self.postMessage({
+        type: 'cache_cleared',
+        ok: false,
+        modelId: targetModelId || null,
+        error: err?.message || 'Cache clear failed',
+      });
     }
     return;
   }
 
   if (msg.type === 'load') {
+    const targetModelId = msg.modelId || DEFAULT_OFFLINE_MODEL_ID;
+    const dtype = msg.dtype || 'q4';
     try {
-      await ensureGenerator();
-      self.postMessage({ type: 'ready', device: activeDevice, modelId: OFFLINE_MODEL_ID });
+      await ensureGenerator(targetModelId, dtype);
+      self.postMessage({ type: 'ready', device: activeDevice, modelId: targetModelId });
     } catch (err: any) {
       self.postMessage({
         type: 'load_error',
+        modelId: targetModelId,
         error: err?.message || 'Failed to load offline neural model.',
       });
     }
@@ -124,12 +181,18 @@ self.addEventListener('message', async (event: MessageEvent<WorkerRequest>) => {
   }
 
   if (msg.type === 'generate') {
-    const { requestId, messages, maxNewTokens = 320 } = msg;
+    const {
+      requestId,
+      modelId = DEFAULT_OFFLINE_MODEL_ID,
+      dtype = 'q4',
+      messages,
+      maxNewTokens = 380,
+    } = msg;
     abortedRequestId = null;
     try {
-      const pipe = await ensureGenerator();
+      const pipe = await ensureGenerator(modelId, dtype);
       if (abortedRequestId === requestId) {
-        self.postMessage({ type: 'done', requestId, text: '', aborted: true });
+        self.postMessage({ type: 'done', requestId, modelId, text: '', aborted: true });
         return;
       }
 
@@ -141,7 +204,7 @@ self.addEventListener('message', async (event: MessageEvent<WorkerRequest>) => {
           if (abortedRequestId === requestId) return;
           if (token) {
             fullReply += token;
-            self.postMessage({ type: 'token', requestId, token });
+            self.postMessage({ type: 'token', requestId, modelId, token });
           }
         },
       });
@@ -149,7 +212,7 @@ self.addEventListener('message', async (event: MessageEvent<WorkerRequest>) => {
       const output = await pipe(messages, {
         max_new_tokens: maxNewTokens,
         do_sample: true,
-        temperature: 0.68,
+        temperature: 0.65,
         top_p: 0.9,
         repetition_penalty: 1.12,
         streamer,
@@ -165,7 +228,7 @@ self.addEventListener('message', async (event: MessageEvent<WorkerRequest>) => {
           fullReply = gen;
         }
         if (fullReply) {
-          self.postMessage({ type: 'token', requestId, token: fullReply });
+          self.postMessage({ type: 'token', requestId, modelId, token: fullReply });
         }
       }
 
@@ -174,12 +237,13 @@ self.addEventListener('message', async (event: MessageEvent<WorkerRequest>) => {
         requestId,
         text: fullReply.trim(),
         device: activeDevice,
-        modelId: OFFLINE_MODEL_ID,
+        modelId,
       });
     } catch (err: any) {
       self.postMessage({
         type: 'generate_error',
         requestId,
+        modelId,
         error: err?.message || 'Offline neural generation error.',
       });
     }

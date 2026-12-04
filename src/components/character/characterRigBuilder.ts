@@ -273,14 +273,18 @@ const LIVING_PORTRAIT_FRAG = /* glsl */ `
     // Subtle overall emotional energy boost
     col *= (0.94 + uEnergy * 0.14);
 
-    // 5. True Seamless Transparency (ZERO rectangular box in BOTH Dark Mode & Light Mode!)
-    float edgeX = smoothstep(0.0, 0.14, uv.x) * smoothstep(1.0, 0.86, uv.x);
-    float edgeY = smoothstep(0.0, 0.16, uv.y) * smoothstep(1.0, 0.90, uv.y);
-    float silhouettePresence = smoothstep(0.032, 0.19, lum);
-    float softMistHalo = smoothstep(0.015, 0.14, lum) * smoothstep(0.62, 0.24, length(uv - vec2(0.50, 0.48)));
+    // 5. True Seamless Organic Mist Transparency (ZERO rectangular box in BOTH Dark Mode & Light Mode!)
+    float edgeX = smoothstep(0.02, 0.22, uv.x) * smoothstep(0.98, 0.78, uv.x);
+    float edgeY = smoothstep(0.03, 0.24, uv.y) * smoothstep(0.98, 0.84, uv.y);
+    float radialDist = length((uv - vec2(0.50, 0.50)) * vec2(1.08, 1.02));
+    float radialMistFade = smoothstep(0.50, 0.26, radialDist);
+    float organicBoundary = edgeX * edgeY * radialMistFade;
+
+    float silhouettePresence = smoothstep(0.038, 0.20, lum);
+    float softMistHalo = smoothstep(0.018, 0.14, lum) * smoothstep(0.52, 0.20, radialDist);
 
     // Dark Mode: pure bioluminescent glow emerging directly from open dark canvas
-    float darkAlpha = edgeX * edgeY * clamp(max(silhouettePresence, softMistHalo * 0.55), 0.0, 1.0);
+    float darkAlpha = organicBoundary * clamp(max(silhouettePresence, softMistHalo * 0.52), 0.0, 1.0);
 
     // Light Mode: rich jewel-toned sapphire/teal luminous watercolor presence floating cleanly on light surface
     vec3 deepJewel = mix(vec3(0.05, 0.19, 0.34), uSecondaryColor * 0.62, 0.55);
@@ -291,7 +295,7 @@ const LIVING_PORTRAIT_FRAG = /* glsl */ `
     // Add vocal/listening luminous accent in Light Mode too
     lightPalette += uPrimaryColor * (vocalGlow * 0.35 + faceGlow * uListenLevel * 0.12);
 
-    float lightAlpha = edgeX * edgeY * smoothstep(0.045, 0.24, lum) * 0.94;
+    float lightAlpha = organicBoundary * smoothstep(0.05, 0.24, lum) * 0.94;
 
     vec3 finalCol = mix(col, lightPalette, uLightMode);
     float alpha = mix(darkAlpha, lightAlpha, uLightMode);
@@ -331,15 +335,15 @@ export function buildCharacterRig(
   const portraitGroup = new THREE.Group();
   root.add(portraitGroup);
 
-  // 1. Soft atmospheric backdrop halo behind the ethereal figure
+  // 1. Soft atmospheric backdrop halo behind the ethereal figure (contained safely inside viewport so it never clips)
   const haloTex = track(createSoftHaloTexture());
-  const auraHaloGeo = track(new THREE.PlaneGeometry(3.45, 3.45));
+  const auraHaloGeo = track(new THREE.PlaneGeometry(2.85, 2.85));
   const auraHaloMat = track(
     new THREE.MeshBasicMaterial({
       map: haloTex,
       color: primaryColor,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.32,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     })

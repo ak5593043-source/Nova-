@@ -76,8 +76,7 @@ import { CHARACTER_PROFILES, resolveCharacterId } from '../types/character.ts';
 import { PWAInstallButton } from './PWAInstallButton.tsx';
 import {
   offlineAiController,
-  OFFLINE_MODEL_DISPLAY_NAME,
-  OFFLINE_MODEL_SIZE_LABEL,
+  OFFLINE_ENGINE_CATALOG,
   type OfflineModelState,
 } from '../utils/offlineAiEngine.ts';
 
@@ -2774,17 +2773,15 @@ const OfflineAiSettingsSection: React.FC<OfflineAiSettingsSectionProps> = ({
     return unsubscribe;
   }, []);
 
-  const isBusy = modelState.status === 'downloading' || modelState.status === 'loading';
-  const isReady = modelState.status === 'ready';
-  const isCached = modelState.status === 'cached';
+  const downloadedCount = OFFLINE_ENGINE_CATALOG.filter((spec) => {
+    const st = modelState.models?.[spec.id]?.status;
+    return st === 'ready' || st === 'cached';
+  }).length;
 
-  const statusText = isReady
-    ? `Loaded · ${modelState.device === 'webgpu' ? 'WebGPU' : 'CPU WASM'}`
-    : isBusy
-      ? `${modelState.file ? `Downloading ${modelState.file}` : 'Preparing model'} (${modelState.progress}%)`
-      : isCached
-        ? 'Downloaded on device · Tap Load to warm up'
-        : `Not downloaded yet · ${OFFLINE_MODEL_SIZE_LABEL} one-time download`;
+  const anyEngineBusy = OFFLINE_ENGINE_CATALOG.some((spec) => {
+    const st = modelState.models?.[spec.id]?.status;
+    return st === 'downloading' || st === 'loading';
+  });
 
   const handleTestOfflineTts = () => {
     const isFemale = activeCharacter === 'jarvis-female';
@@ -2871,12 +2868,12 @@ const OfflineAiSettingsSection: React.FC<OfflineAiSettingsSectionProps> = ({
           <div className="flex items-center gap-2">
             <WifiOff className="h-4 w-4 text-amber-500 shrink-0" />
             <h4 className="text-sm font-semibold text-[#18181B] dark:text-white">
-              Offline AI &amp; On-Device Voice
+              Offline AI Engines &amp; On-Device Voice
             </h4>
           </div>
           <p className="mt-1 text-xs text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
-            Chat and listen with offline Text-to-Speech even with zero internet. Activates
-            automatically when you go offline, or toggle it manually anytime.
+            100% free open-source offline AI models. Download any 1 or all 3 once on Wi-Fi and chat
+            or ask questions anytime with zero internet ({downloadedCount}/3 downloaded).
           </p>
         </div>
 
@@ -2903,90 +2900,142 @@ const OfflineAiSettingsSection: React.FC<OfflineAiSettingsSectionProps> = ({
         </button>
       </div>
 
-      {/* On-Device Qwen 2.5 Model Card */}
-      <div className="rounded-xl border border-black/[0.06] dark:border-white/[0.07] bg-black/[0.025] dark:bg-white/[0.03] p-3 space-y-2.5">
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <div>
-            <p className="text-xs font-semibold text-[#18181B] dark:text-white">
-              {OFFLINE_MODEL_DISPLAY_NAME}
-            </p>
-            <p className="text-[11px] text-[#52525B] dark:text-[#A1A1AA] mt-0.5">
-              {statusText}
-            </p>
-          </div>
-          <span className="text-[11px] font-medium text-[#52525B] dark:text-[#A1A1AA] whitespace-nowrap">
-            Hindi · Hinglish · English
-          </span>
-        </div>
+      {/* 3 Free Downloadable On-Device Offline AI Engines */}
+      <div className="space-y-2.5">
+        {OFFLINE_ENGINE_CATALOG.map((spec) => {
+          const mState = modelState.models?.[spec.id] || {
+            status: 'not-downloaded' as const,
+            progress: 0,
+            file: '',
+            device: null,
+            error: null,
+          };
+          const isSelected = modelState.selectedModelId === spec.id;
+          const isBusy = mState.status === 'downloading' || mState.status === 'loading';
+          const isReady = mState.status === 'ready';
+          const isCached = mState.status === 'cached';
 
-        {isBusy && (
-          <div className="w-full h-1.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+          const statusLine = isReady
+            ? `Active & Loaded · ${mState.device === 'webgpu' ? 'WebGPU' : 'CPU WASM'}`
+            : isBusy
+              ? `${mState.file ? `Downloading ${mState.file}` : 'Preparing engine'} (${mState.progress}%)`
+              : isCached
+                ? 'Downloaded on device · Ready offline'
+                : `Free one-time download · ${spec.sizeLabel}`;
+
+          return (
             <div
-              className="h-full rounded-full bg-gradient-to-r from-amber-500 to-sky-500 transition-all duration-300"
-              style={{ width: `${Math.max(5, Math.min(100, modelState.progress))}%` }}
-            />
-          </div>
-        )}
-
-        {modelState.error && (
-          <p className="text-[11px] text-rose-600 dark:text-rose-400">
-            {modelState.error}
-          </p>
-        )}
-
-        <div className="flex items-center gap-2 flex-wrap pt-0.5">
-          <button
-            type="button"
-            disabled={isBusy || isReady}
-            onClick={() => {
-              triggerHaptic(HAPTIC_PATTERNS.sendOrb);
-              void offlineAiController.downloadOrLoadModel();
-            }}
-            className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60 disabled:cursor-default bg-[#18181B] text-white dark:bg-white dark:text-[#09090B] hover:opacity-90"
-          >
-            {isBusy ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : isReady ? (
-              <Check className="h-3.5 w-3.5" />
-            ) : (
-              <Download className="h-3.5 w-3.5" />
-            )}
-            <span>
-              {isReady
-                ? 'Model Ready'
-                : isBusy
-                  ? `${modelState.progress}%`
-                  : isCached
-                    ? 'Load Offline Model'
-                    : `Download Model (${OFFLINE_MODEL_SIZE_LABEL})`}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleTestOfflineTts}
-            disabled={testingOfflineTts}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-black/[0.1] dark:border-white/[0.12] px-3 py-2 text-xs font-medium text-[#18181B] dark:text-[#F4F4F5] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60"
-          >
-            <Volume2 className="h-3.5 w-3.5" />
-            <span>{testingOfflineTts ? 'Speaking Offline…' : 'Test Offline Voice'}</span>
-          </button>
-
-          {(isCached || isReady) && !isBusy && (
-            <button
-              type="button"
-              onClick={() => {
-                triggerHaptic(HAPTIC_PATTERNS.sendOrb);
-                void offlineAiController.clearCachedModel();
-              }}
-              className="inline-flex items-center gap-1 rounded-xl px-2.5 py-2 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors whitespace-nowrap cursor-pointer"
-              title="Remove downloaded offline model cache"
+              key={spec.id}
+              data-testid={`offline-engine-card-${spec.shortName.toLowerCase().replace(/\s+/g, '-')}`}
+              className={`rounded-xl border p-3 space-y-2 transition-colors ${
+                isSelected
+                  ? 'border-sky-500/45 dark:border-cyan-400/40 bg-sky-500/[0.04] dark:bg-cyan-400/[0.05]'
+                  : 'border-black/[0.07] dark:border-white/[0.08] bg-black/[0.02] dark:bg-white/[0.025]'
+              }`}
             >
-              <Trash2 className="h-3.5 w-3.5" />
-              <span>Clear</span>
-            </button>
-          )}
-        </div>
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <p className="text-xs font-semibold text-[#18181B] dark:text-white">
+                      {spec.name}
+                    </p>
+                    <span className="text-[10.5px] font-semibold text-sky-700 dark:text-cyan-300">
+                      {spec.tag}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#52525B] dark:text-[#A1A1AA] mt-0.5 leading-snug">
+                    {spec.description}
+                  </p>
+                  <p className="text-[11px] font-medium text-[#3F3F46] dark:text-[#D4D4D8] mt-1">
+                    {statusLine}
+                  </p>
+                </div>
+                <span className="text-[10.5px] font-medium text-[#71717A] dark:text-[#A1A1AA] whitespace-nowrap shrink-0">
+                  {spec.languages}
+                </span>
+              </div>
+
+              {isBusy && (
+                <div className="w-full h-1.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-amber-500 to-sky-500 transition-all duration-300"
+                    style={{ width: `${Math.max(5, Math.min(100, mState.progress))}%` }}
+                  />
+                </div>
+              )}
+
+              {mState.error && (
+                <p className="text-[11px] text-rose-600 dark:text-rose-400">
+                  {mState.error}
+                </p>
+              )}
+
+              <div className="flex items-center gap-2 flex-wrap pt-0.5">
+                <button
+                  type="button"
+                  disabled={anyEngineBusy || (isReady && isSelected)}
+                  onClick={() => {
+                    triggerHaptic(HAPTIC_PATTERNS.sendOrb);
+                    void offlineAiController.downloadOrLoadModel(spec.id);
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60 disabled:cursor-default ${
+                    isReady && isSelected
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-[#18181B] text-white dark:bg-white dark:text-[#09090B] hover:opacity-90'
+                  }`}
+                >
+                  {isBusy ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : isReady && isSelected ? (
+                    <Check className="h-3.5 w-3.5" />
+                  ) : (
+                    <Download className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {isReady && isSelected
+                      ? 'Active & Ready'
+                      : isBusy
+                        ? `${mState.progress}%`
+                        : isCached || isReady
+                          ? 'Load & Use'
+                          : `Download (${spec.sizeLabel})`}
+                  </span>
+                </button>
+
+                {(isCached || isReady) && !isBusy && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic(HAPTIC_PATTERNS.sendOrb);
+                      void offlineAiController.clearCachedModel(spec.id);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-xl px-2.5 py-2 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors whitespace-nowrap cursor-pointer"
+                    title={`Remove ${spec.name} cache`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Clear</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Offline TTS Voice Test */}
+      <div className="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-black/[0.06] dark:border-white/[0.06]">
+        <span className="text-[11px] text-[#52525B] dark:text-[#A1A1AA]">
+          Offline Text-to-Speech runs locally with Android/Browser voice
+        </span>
+        <button
+          type="button"
+          onClick={handleTestOfflineTts}
+          disabled={testingOfflineTts}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-black/[0.1] dark:border-white/[0.12] px-3 py-2 text-xs font-medium text-[#18181B] dark:text-[#F4F4F5] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60"
+        >
+          <Volume2 className="h-3.5 w-3.5" />
+          <span>{testingOfflineTts ? 'Speaking Offline…' : 'Test Offline Voice'}</span>
+        </button>
       </div>
     </div>
   );
