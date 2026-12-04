@@ -1,8 +1,8 @@
-import { env, pipeline, TextStreamer } from '@huggingface/transformers';
-
-// Always fetch ONNX weights over HTTPS once and persist them in Cache API for 100% offline reuse
-env.allowLocalModels = false;
-env.useBrowserCache = true;
+// Runtime CDN-loaded Transformers.js engine (cached in Browser Cache API for 100% offline reuse)
+// Loading from CDN avoids bundling 26MB+ ONNX WASM binaries and 450MB+ native runtime packages.
+const TRANSFORMERS_CDN_URL =
+  'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.2/dist/transformers.min.js';
+const RUNTIME_CACHE_NAME = 'nova-offline-runtime-v1';
 
 export const DEFAULT_OFFLINE_MODEL_ID = 'onnx-community/Qwen2.5-1.5B-Instruct';
 
@@ -19,12 +19,70 @@ type WorkerRequest =
   | { type: 'abort'; requestId: string }
   | { type: 'clear_cache'; modelId?: string; cacheMatchToken?: string };
 
+let transformersModule: any = null;
+let transformersLoadPromise: Promise<any> | null = null;
 let generator: any = null;
 let loadedModelId: string | null = null;
 let loadingModelId: string | null = null;
 let loadingPromise: Promise<any> | null = null;
 let activeDevice: 'webgpu' | 'wasm' = 'wasm';
 let abortedRequestId: string | null = null;
+
+async function loadTransformersRuntime(): Promise<any> {
+  if (transformersModule) return transformersModule;
+  if (transformersLoadPromise) return transformersLoadPromise;
+
+  transformersLoadPromise = (async () => {
+    let mod: any = null;
+
+    // 1. Try loading from Cache API first so it works 100% offline in Airplane Mode
+    if (typeof caches !== 'undefined') {
+      try {
+        const cache = await caches.open(RUNTIME_CACHE_NAME);
+        let cachedResp = await cache.match(TRANSFORMERS_CDN_URL);
+        if (!cachedResp) {
+          const networkResp = await fetch(TRANSFORMERS_CDN_URL, { mode: 'cors' });
+          if (networkResp.ok) {
+            await cache.put(TRANSFORMERS_CDN_URL, networkResp.clone());
+            cachedResp = networkResp;
+          }
+        }
+        if (cachedResp) {
+          const code = await cachedResp.text();
+          const blob = new Blob([code], { type: 'application/javascript' });
+          const blobUrl = URL.createObjectURL(blob);
+          try {
+            mod = await import(/* @vite-ignore */ blobUrl);
+          } finally {
+            URL.revokeObjectURL(blobUrl);
+          }
+        }
+      } catch {
+        // Fall back to direct ESM CDN import below
+      }
+    }
+
+    // 2. Fallback direct ESM import from CDN
+    if (!mod) {
+      mod = await import(/* @vite-ignore */ TRANSFORMERS_CDN_URL);
+    }
+
+    if (mod?.env) {
+      mod.env.allowLocalModels = false;
+      mod.env.useBrowserCache = true;
+    }
+
+    transformersModule = mod;
+    return mod;
+  })();
+
+  try {
+    return await transformersLoadPromise;
+  } catch (err) {
+    transformersLoadPromise = null;
+    throw err;
+  }
+}
 
 async function detectBestDevice(): Promise<'webgpu' | 'wasm'> {
   try {
@@ -67,6 +125,7 @@ async function ensureGenerator(
 
   loadingModelId = modelId;
   loadingPromise = (async () => {
+    const { pipeline } = await loadTransformersRuntime();
     activeDevice = await detectBestDevice();
 
     const createWithDevice = async (device: 'webgpu' | 'wasm') => {
@@ -190,6 +249,7 @@ self.addEventListener('message', async (event: MessageEvent<WorkerRequest>) => {
     } = msg;
     abortedRequestId = null;
     try {
+      const { TextStreamer } = await loadTransformersRuntime();
       const pipe = await ensureGenerator(modelId, dtype);
       if (abortedRequestId === requestId) {
         self.postMessage({ type: 'done', requestId, modelId, text: '', aborted: true });

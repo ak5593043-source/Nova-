@@ -57,12 +57,24 @@ export default defineConfig(async ({ command }) => {
                 ],
               },
               workbox: {
-                globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-                globIgnores: ['**/aistudio/**'],
-                maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
+                globPatterns: ['**/*.{js,css,html,ico,png,webp,svg,woff,woff2}'],
+                maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
                 skipWaiting: true,
                 clientsClaim: true,
                 cleanupOutdatedCaches: true,
+                runtimeCaching: [
+                  {
+                    urlPattern: /^https:\/\/cdn\.jsdelivr\.net\/npm\/(@huggingface\/transformers|onnxruntime-web)@/,
+                    handler: 'CacheFirst',
+                    options: {
+                      cacheName: 'nova-offline-onnx-cdn-v1',
+                      expiration: {
+                        maxEntries: 24,
+                        maxAgeSeconds: 60 * 60 * 24 * 90,
+                      },
+                    },
+                  },
+                ],
               },
               devOptions: {
                 enabled: false,
@@ -73,6 +85,9 @@ export default defineConfig(async ({ command }) => {
 
   return {
     plugins: [react(), tailwindcss(), ...pwaPlugins],
+    build: {
+      sourcemap: false,
+    },
     worker: {
       format: 'es' as const,
     },

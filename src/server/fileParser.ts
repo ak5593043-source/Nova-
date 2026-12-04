@@ -1,4 +1,4 @@
-import * as pdfParseModule from 'pdf-parse';
+import zlib from 'node:zlib';
 import mammoth from 'mammoth';
 import * as XLSX from 'xlsx';
 import JSZip from 'jszip';
@@ -6,7 +6,96 @@ import yaml from 'yaml';
 import { toFile } from 'groq-sdk';
 import { getGeminiClient, getGroqClient } from './groq.ts';
 
-const pdfParse = (pdfParseModule as any).default || pdfParseModule;
+function decodePdfLiteralString(raw: string): string {
+  return raw
+    .replace(/\\n/g, '\n')
+    .replace(/\\r/g, '\r')
+    .replace(/\\t/g, '\t')
+    .replace(/\\b/g, '\b')
+    .replace(/\\f/g, '\f')
+    .replace(/\\\(/g, '(')
+    .replace(/\\\)/g, ')')
+    .replace(/\\\\/g, '\\')
+    .replace(/\\([0-7]{1,3})/g, (_m, oct) => String.fromCharCode(parseInt(oct, 8)));
+}
+
+function extractTextFromPdfContentStream(content: string): string {
+  const chunks: string[] = [];
+  const btBlocks = content.match(/BT[\s\S]*?ET/g) || [];
+  for (const block of btBlocks) {
+    // Match both (text) Tj and [(text) -10 (more)] TJ operators
+    const tjRegex = /\((?:\\.|[^\\)])*\)\s*Tj|\[([\s\S]*?)\]\s*TJ/g;
+    let m: RegExpExecArray | null;
+    while ((m = tjRegex.exec(block)) !== null) {
+      if (m[1] !== undefined) {
+        const inner = m[1];
+        const strRegex = /\((?:\\.|[^\\)])*\)/g;
+        let sm: RegExpExecArray | null;
+        let line = '';
+        while ((sm = strRegex.exec(inner)) !== null) {
+          line += decodePdfLiteralString(sm[0].slice(1, -1));
+        }
+        if (line.trim()) chunks.push(line);
+      } else {
+        const lit = m[0].replace(/\s*Tj$/, '');
+        const decoded = decodePdfLiteralString(lit.slice(1, -1));
+        if (decoded.trim()) chunks.push(decoded);
+      }
+    }
+  }
+  return chunks.join(' ').replace(/\s+/g, ' ').trim();
+}
+
+function extractPdfTextLightweight(buffer: Buffer): { text: string; numPages: number } {
+  const raw = buffer.toString('latin1');
+  const pageMatches = raw.match(/\/Type\s*\/Page\b/g);
+  const numPages = pageMatches ? pageMatches.length : 1;
+  const extractedParts: string[] = [];
+
+  let cursor = 0;
+  while (cursor < buffer.length) {
+    const streamIdx = buffer.indexOf('stream', cursor, 'latin1');
+    if (streamIdx === -1) break;
+    let dataStart = streamIdx + 6;
+    if (buffer[dataStart] === 0x0d && buffer[dataStart + 1] === 0x0a) dataStart += 2;
+    else if (buffer[dataStart] === 0x0a || buffer[dataStart] === 0x0d) dataStart += 1;
+
+    const endIdx = buffer.indexOf('endstream', dataStart, 'latin1');
+    if (endIdx === -1) break;
+
+    const dictHeader = buffer.subarray(Math.max(0, streamIdx - 320), streamIdx).toString('latin1');
+    const slice = buffer.subarray(dataStart, endIdx);
+
+    let decodedContent = '';
+    if (/\/FlateDecode\b/.test(dictHeader)) {
+      try {
+        decodedContent = zlib.inflateSync(slice).toString('latin1');
+      } catch {
+        try {
+          decodedContent = zlib.inflateRawSync(slice).toString('latin1');
+        } catch {
+          decodedContent = '';
+        }
+      }
+    } else if (!/\/DCTDecode|\/JPXDecode|\/CCITTFaxDecode/.test(dictHeader)) {
+      decodedContent = slice.toString('latin1');
+    }
+
+    if (decodedContent && decodedContent.includes('BT')) {
+      const part = extractTextFromPdfContentStream(decodedContent);
+      if (part) extractedParts.push(part);
+    }
+
+    cursor = endIdx + 9;
+  }
+
+  const combined = extractedParts
+    .join('\n\n')
+    .replace(/[^\x09\x0A\x0D\x20-\x7E\u00A0-\u024F\u0900-\u097F]/g, '')
+    .trim();
+
+  return { text: combined, numPages };
+}
 
 export interface ParsedDocument {
   name: string;
@@ -361,18 +450,50 @@ export async function parseDocumentBuffer(
     }
   }
 
-  // 7. PDF DOCUMENTS
+  // 7. PDF DOCUMENTS (Lightweight pure-Node extraction + Gemini multimodal PDF fallback)
   if (mimetype === 'application/pdf' || ext === 'pdf') {
     try {
-      const data = await pdfParse(buffer);
-      const text = data.text ? data.text.trim() : '';
+      const localParsed = extractPdfTextLightweight(buffer);
+      let text = localParsed.text;
+
+      // If PDF uses embedded fonts/CID streams or scanned images where raw text is sparse, use Gemini PDF reading
+      if (text.length < 40 && size <= 15 * 1024 * 1024) {
+        try {
+          const gemini = getGeminiClient();
+          if (gemini) {
+            const response = await gemini.models.generateContent({
+              model: 'gemini-2.5-flash',
+              contents: {
+                parts: [
+                  {
+                    inlineData: {
+                      mimeType: 'application/pdf',
+                      data: buffer.toString('base64'),
+                    },
+                  },
+                  {
+                    text: 'Extract all readable text, headings, and tables cleanly from this PDF document verbatim. Preserve structure without adding commentary.',
+                  },
+                ],
+              },
+            });
+            const aiText = response.text?.trim();
+            if (aiText && aiText.length > text.length) {
+              text = aiText;
+            }
+          }
+        } catch (geminiErr: any) {
+          console.warn('Gemini PDF extraction fallback skipped:', geminiErr?.message || geminiErr);
+        }
+      }
+
       return {
         name: filename,
         type: 'application/pdf',
         category: 'document',
         text: text || '[Empty PDF document or contains only scanned images without selectable text]',
         size,
-        metadata: { numPages: data.numpages, info: data.info },
+        metadata: { numPages: localParsed.numPages },
       };
     } catch (err: any) {
       throw new Error(`Failed to parse PDF document (${filename}): ${err.message}`);
