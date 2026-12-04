@@ -59,6 +59,8 @@ function blobToBase64(blob: Blob): Promise<string> {
 export function useSpeech(options?: {
   language?: string;
   characterId?: CharacterId;
+  emotion?: string;
+  getEmotion?: () => string;
   voiceURI?: string;
   voiceTone?: string;
   rate?: number;
@@ -144,7 +146,7 @@ export function useSpeech(options?: {
   const streamPlayingRef = useRef<boolean>(false);
   const streamOnDoneRef = useRef<(() => void) | null>(null);
 
-  const rate = options?.rate ?? 1.0;
+  const rate = options?.rate ?? 0.92;
   const pitch = options?.pitch ?? 1.0;
   const volume = options?.volume ?? 1.0;
   const preferNeural = options?.preferNeuralVoice ?? true;
@@ -160,6 +162,16 @@ export function useSpeech(options?: {
   voiceToneRef.current = options?.voiceTone;
   const characterIdRef = useRef<CharacterId>(options?.characterId || 'jarvis-female');
   characterIdRef.current = options?.characterId || 'jarvis-female';
+  const emotionRef = useRef<string>(options?.emotion || 'calm');
+  emotionRef.current = options?.emotion || 'calm';
+  const getEmotionRef = useRef<(() => string) | undefined>(options?.getEmotion);
+  getEmotionRef.current = options?.getEmotion;
+  const resolveCurrentEmotion = () => getEmotionRef.current?.() || emotionRef.current || 'calm';
+
+  // Server TTS (ElevenLabs / Edge) already synthesizes at a warm, slightly calmer pace (default 0.92),
+  // so normalize <audio>.playbackRate around 0.92 to avoid double-slowing or audio stretching artifacts.
+  const resolveServerAudioRate = (userRate: number): number =>
+    Math.max(0.75, Math.min(1.5, Number((userRate / 0.92).toFixed(3))));
 
   // Browser TTS boundary lip-sync state (tracks live syllable pulse when using native speechSynthesis)
   const browserBoundaryPulseRef = useRef<{
@@ -789,6 +801,7 @@ export function useSpeech(options?: {
             characterId: activeChar,
             voiceName: safeVoiceName,
             voiceTone: voiceToneRef.current || 'nova-studio',
+            emotion: resolveCurrentEmotion(),
             fast,
           }),
         });
@@ -856,7 +869,7 @@ export function useSpeech(options?: {
               };
               audioRef.current.muted = false;
               audioRef.current.src = prepared.src;
-              audioRef.current.playbackRate = rateRef.current;
+              audioRef.current.playbackRate = resolveServerAudioRate(rateRef.current);
               audioRef.current.volume = volumeRef.current;
               setActiveVoiceName(prepared.voice);
               audioRef.current
@@ -1034,6 +1047,7 @@ export function useSpeech(options?: {
               characterId: effectiveChar,
               voiceName: resolvedVoiceURI,
               voiceTone: customVoiceTone || options?.voiceTone || 'nova-studio',
+              emotion: resolveCurrentEmotion(),
               fast,
             }),
           });
@@ -1051,7 +1065,7 @@ export function useSpeech(options?: {
                 if (gen !== speechGenRef.current || !audioRef.current) return;
                 audioRef.current.muted = false;
                 audioRef.current.src = audioSrc;
-                audioRef.current.playbackRate = rate;
+                audioRef.current.playbackRate = resolveServerAudioRate(rate);
                 audioRef.current.volume = volume;
                 setActiveVoiceName(
                   data.voice ||

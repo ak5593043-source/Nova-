@@ -62,6 +62,7 @@ import {
   selectEdgeVoiceForLanguage,
   resolveVoiceTonePreset,
   resolveCharacterVoicePreset,
+  resolveEmotionalEdgeProsody,
   resolveElevenLabsVoice,
   getElevenLabsAlternateVoiceIds,
   applyStudioVocalWarmth,
@@ -918,7 +919,7 @@ app.post('/api/tts/clear-cache', (_req: Request, res: Response) => {
 // Sweet, Natural Female NOVA (ElevenLabs Jessica + Edge Neural) & Male Jarvis TTS Endpoint
 app.post('/api/tts', async (req: Request, res: Response) => {
   try {
-    const { text, pitch, rate, volume, voiceTone, voiceName, characterId, fast } = req.body;
+    const { text, pitch, rate, volume, voiceTone, voiceName, characterId, fast, emotion } = req.body;
     const isFastMode = Boolean(fast);
     if (!text || typeof text !== 'string' || !text.trim()) {
       return res.status(400).json({ error: 'Text parameter is required for TTS synthesis.' });
@@ -931,6 +932,7 @@ app.post('/api/tts', async (req: Request, res: Response) => {
     }
 
     const preset = resolveCharacterVoicePreset(characterId, voiceTone, voiceName);
+    const emotionalProsody = resolveEmotionalEdgeProsody(preset, emotion, characterId);
     const elevenLabsVoice = resolveElevenLabsVoice(characterId, voiceName);
     const hasElevenLabsKey = Boolean(process.env.ELEVENLABS_API_KEY?.trim());
     const detectedLang = detectSpeechLanguage(cleanedText);
@@ -940,7 +942,7 @@ app.post('/api/tts', async (req: Request, res: Response) => {
       elevenLabsVoice && hasElevenLabsKey ? `el:${elevenLabsVoice.voiceId}` : `edge:${primaryVoice}`;
     const cacheKey =
       cleanedText.length <= 320
-        ? `${characterId || 'default'}|${engineTag}|${voiceTone || 'nova-studio'}|${isFastMode ? 'f' : 's'}|${pitch || ''}|${rate || ''}|${cleanedText}`
+        ? `${characterId || 'default'}|${engineTag}|${voiceTone || 'nova-studio'}|${emotion || 'empathetic'}|${isFastMode ? 'f' : 's'}|${pitch || ''}|${rate || ''}|${cleanedText}`
         : null;
 
     if (cacheKey) {
@@ -977,6 +979,7 @@ app.post('/api/tts', async (req: Request, res: Response) => {
             text: cleanedText,
             voiceId: candidateId,
             voiceTone,
+            emotion,
             fastMode: isFastMode,
           });
           if (elResult.ok && elResult.audioBuffer && elResult.audioBuffer.length > 0) {
@@ -1016,12 +1019,12 @@ app.post('/api/tts', async (req: Request, res: Response) => {
       }
     }
 
-    // PRIMARY / FALLBACK: Natural, Rich Edge Neural Voice (skip FFmpeg mastering in fast voice streaming for ~500ms faster first-audio!)
+    // PRIMARY / FALLBACK: Natural, Rich Edge Neural Voice (calm emotional pace)
     let neuralAudioBuf = await generateNovaNeuralAudio(
       cleanedText,
       primaryVoice,
-      pitch || preset.pitch,
-      rate || preset.rate,
+      pitch || emotionalProsody.pitch,
+      rate || emotionalProsody.rate,
       volume || preset.volume,
       isFastMode
     );
@@ -1031,8 +1034,8 @@ app.post('/api/tts', async (req: Request, res: Response) => {
       neuralAudioBuf = await generateNovaNeuralAudio(
         cleanedText,
         preset.voiceName,
-        preset.pitch,
-        preset.rate,
+        emotionalProsody.pitch,
+        emotionalProsody.rate,
         preset.volume,
         isFastMode
       );

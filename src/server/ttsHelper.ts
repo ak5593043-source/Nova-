@@ -15,30 +15,30 @@ export interface TtsVoicePreset {
   warmEq: boolean;
 }
 
-// Default: Sweet, Natural, Warm Female Voice (NOVA)
+// Default: Sweet, Natural, Warm Female Voice (NOVA) — calm, unhurried, heartfelt cadence
 export const NOVA_VOICE_PRESET: TtsVoicePreset = {
   voiceName: 'hi-IN-SwaraNeural',
   englishVoiceName: 'en-US-AvaMultilingualNeural',
   geminiVoiceName: 'Kore',
   geminiStyle:
-    'Sweet, warm, expressive young Indian woman speaking smoothly and affectionately with heartfelt empathy, gentle smile, and lively conversational rhythm',
+    'Sweet, warm, deeply expressive young Indian woman speaking smoothly, calmly, and affectionately with heartfelt empathy, gentle smile, and natural human feelings',
   voiceLabel: 'NOVA · Warm & Natural',
   pitch: '+3Hz',
-  rate: '-2%',
+  rate: '-8%',
   volume: '+0%',
   warmEq: true,
 };
 
-// Default: Confident, Deep, Natural Male Voice (Jarvis)
+// Default: Confident, Deep, Natural Male Voice (Jarvis) — composed, warm, expressive cadence
 export const JARVIS_MALE_VOICE_PRESET: TtsVoicePreset = {
   voiceName: 'hi-IN-MadhurNeural',
   englishVoiceName: 'en-IN-PrabhatNeural',
   geminiVoiceName: 'Zephyr',
   geminiStyle:
-    'Confident, deep, warm young Indian male voice speaking smoothly with authentic masculine resonance, emotional warmth, and crisp clarity',
+    'Confident, deep, warm young Indian male voice speaking calmly and smoothly with authentic masculine resonance, genuine emotional warmth, and crisp clarity',
   voiceLabel: 'Jarvis · Deep & Clear',
   pitch: '-4Hz',
-  rate: '-1%',
+  rate: '-7%',
   volume: '+0%',
   warmEq: true,
 };
@@ -224,6 +224,30 @@ export function resolveVoiceTonePreset(tone?: string): TtsVoicePreset {
     default:
       return NOVA_VOICE_PRESET;
   }
+}
+
+/**
+ * Adjusts Edge Neural rate & pitch gently so the voice carries real feelings
+ * (softer & slower when empathetic/calm, warmer & brighter when happy/excited).
+ */
+export function resolveEmotionalEdgeProsody(
+  preset: TtsVoicePreset,
+  emotion?: string,
+  characterId?: string
+): { rate: string; pitch: string } {
+  const emo = (emotion || '').toLowerCase();
+  const isMale = characterId === 'jarvis-male';
+
+  if (emo === 'empathetic' || emo === 'sad') {
+    return { rate: '-11%', pitch: isMale ? '-5Hz' : '+2Hz' };
+  }
+  if (emo === 'calm') {
+    return { rate: '-12%', pitch: isMale ? '-5Hz' : '+1Hz' };
+  }
+  if (emo === 'happy' || emo === 'excited') {
+    return { rate: '-5%', pitch: isMale ? '-2Hz' : '+5Hz' };
+  }
+  return { rate: preset.rate, pitch: preset.pitch };
 }
 
 /**

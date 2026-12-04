@@ -7,7 +7,6 @@ import { EmptyState } from './components/EmptyState.tsx';
 import { ConversationStage } from './components/ConversationStage.tsx';
 import { SettingsModal, type SettingsTabId } from './components/SettingsModal.tsx';
 import { JarvisSphere } from './components/JarvisSphere.tsx';
-import { LivingCharacterCanvas } from './components/character/LivingCharacterCanvas.tsx';
 import { ChatPinModal, type ChatPinModalMode } from './components/ChatPinModal.tsx';
 import { SourcesDrawer } from './components/SourcesDrawer.tsx';
 import { useSpeech } from './hooks/useSpeech.ts';
@@ -314,11 +313,44 @@ export default function App() {
   // Background real-time facial expression / mood sensing (active in Conversation Mode & Voice Mode; zero extra UI buttons)
   const { moodRef } = useCameraMood((sphereModeOpen || appMode === 'conversation') && !effectiveOfflineMode);
 
+  // ChatGPT-style Automatic Mic ON/OFF state (tracks explicit user mute so mic stays off when muted)
+  const [isMicMuted, setIsMicMuted] = useState(false);
+  const userMutedMicRef = useRef(false);
+  const micReopenTimerRef = useRef<any>(null);
+  const activeEmotionRef = useRef<CharacterEmotion>(
+    (settings.emotionalTone as CharacterEmotion) || 'empathetic'
+  );
+
+  const clearMicReopenTimer = useCallback(() => {
+    if (micReopenTimerRef.current) {
+      clearTimeout(micReopenTimerRef.current);
+      micReopenTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleAutoMicListen = useCallback(
+    (delayMs = 340) => {
+      clearMicReopenTimer();
+      micReopenTimerRef.current = setTimeout(() => {
+        micReopenTimerRef.current = null;
+        if (
+          (isConversationModeRef.current || sphereModeOpenRef.current) &&
+          !userMutedMicRef.current &&
+          !isStreamingRef.current
+        ) {
+          startListeningRef.current();
+        }
+      }, delayMs);
+    },
+    [clearMicReopenTimer]
+  );
+
   // Living Dual-Character Neural Voice Hook (Voice Mode + Lip-Sync + Read Aloud + Offline TTS)
   const {
     isListening,
     startListening,
     stopListening,
+    cancelListening,
     transcript,
     interimTranscript,
     playbackState,
@@ -342,6 +374,7 @@ export default function App() {
     voiceURI: activeCharacterVoiceURI,
     voiceTone: settings.voiceTone || 'nova-studio',
     characterId: activeCharacter,
+    getEmotion: () => activeEmotionRef.current,
     rate: settings.voiceRate,
     pitch: settings.voicePitch,
     volume: settings.voiceVolume ?? 1.0,
@@ -359,12 +392,12 @@ export default function App() {
       }
     },
     onEmptyTranscript: () => {
-      if ((isConversationModeRef.current || sphereModeOpenRef.current) && !isStreamingRef.current) {
-        setTimeout(() => {
-          if ((isConversationModeRef.current || sphereModeOpenRef.current) && !isStreamingRef.current) {
-            startListeningRef.current();
-          }
-        }, 220);
+      if (
+        (isConversationModeRef.current || sphereModeOpenRef.current) &&
+        !userMutedMicRef.current &&
+        !isStreamingRef.current
+      ) {
+        scheduleAutoMicListen(340);
       }
     },
   });
@@ -409,6 +442,7 @@ export default function App() {
       if (switchTimerRef.current) clearTimeout(switchTimerRef.current);
       if (happyTimerRef.current) clearTimeout(happyTimerRef.current);
       if (idleReturnTimerRef.current) clearTimeout(idleReturnTimerRef.current);
+      if (micReopenTimerRef.current) clearTimeout(micReopenTimerRef.current);
     };
   }, []);
 
@@ -472,11 +506,7 @@ export default function App() {
           const reopenMic =
             sphereModeOpenRef.current || isConversationModeRef.current
               ? () => {
-                  setTimeout(() => {
-                    if (sphereModeOpenRef.current || isConversationModeRef.current) {
-                      startListeningRef.current();
-                    }
-                  }, 60);
+                  scheduleAutoMicListen(340);
                 }
               : undefined;
           setTimeout(() => {
@@ -499,63 +529,36 @@ export default function App() {
   const startListeningRef = useRef<() => void>(() => {});
   startListeningRef.current = startListening;
 
-  const playVoiceGreetingAndListen = useCallback(() => {
-    const charId = resolveCharacterId(settingsRef.current.activeCharacter);
-    const voiceUri =
-      charId === 'jarvis-female'
-        ? settingsRef.current.femaleVoiceURI || 'elevenlabs:RDWdsTU6N02BFftbIEAp'
-        : settingsRef.current.maleVoiceURI || 'elevenlabs:EYuRJHRGEiUhUtCLc33A';
-    const callName = settingsRef.current.addressUserAs === 'sir' ? 'Sir' : 'Jagjit';
-
-    // If background facial mood recently noticed sadness/tiredness/stress, greet with genuine empathy
-    const liveMood = moodRef.current;
-    const isMoodFresh = liveMood.updatedAt > 0 && Date.now() - liveMood.updatedAt < 45_000;
-    let greetingText: string;
-
-    if (isMoodFresh && liveMood.confidence >= 0.5 && (liveMood.mood === 'sad' || liveMood.mood === 'stressed')) {
-      greetingText =
-        charId === 'jarvis-female'
-          ? `${callName}, aaj tum thode udas lag rahe ho... sab theek hai na? Bolo kya hua, main sun rahi hoon.`
-          : `${callName}, aaj tum thode udas lag rahe ho... sab theek hai na? Bolo kya baat hai, main yahin hoon.`;
-    } else if (isMoodFresh && liveMood.confidence >= 0.5 && liveMood.mood === 'tired') {
-      greetingText =
-        charId === 'jarvis-female'
-          ? `Hey ${callName}, tum thode thake hue lag rahe ho... bolo, aaj kaisa raha din?`
-          : `Hey ${callName}, thode thake hue lag rahe ho yaar... bolo, aaj kya hua?`;
+  // ChatGPT-style live Mic toggle: tap while listening -> Mute (stays OFF); tap while muted/speaking -> interrupt & listen!
+  const handleToggleLiveMic = useCallback(() => {
+    unlockAudioPlaybackRef.current();
+    clearSpeechError();
+    if (isListening) {
+      userMutedMicRef.current = true;
+      setIsMicMuted(true);
+      clearMicReopenTimer();
+      cancelListening();
     } else {
-      greetingText =
-        charId === 'jarvis-female'
-          ? `Hey ${callName}! Main NOVA hoon, dil se sun rahi hoon... bolo kya baat karni hai?`
-          : `Hey ${callName}! Main Jarvis hoon, bolo kya scene hai aaj?`;
+      userMutedMicRef.current = false;
+      setIsMicMuted(false);
+      clearMicReopenTimer();
+      stop();
+      void startListening();
     }
+  }, [isListening, clearSpeechError, clearMicReopenTimer, cancelListening, stop, startListening]);
 
-    play(
-      greetingText,
-      `voice_greet_${Date.now()}`,
-      () => {
-        if (sphereModeOpenRef.current) {
-          setTimeout(() => {
-            if (sphereModeOpenRef.current) {
-              startListeningRef.current();
-            }
-          }, 55);
-        }
-      },
-      voiceUri,
-      settingsRef.current.voiceTone || 'nova-studio',
-      true,
-      charId
-    );
-  }, [play, moodRef]);
-
+  // Open Full-Screen Voice Mode with immediate ChatGPT-style hands-free mic activation
   const openVoiceModeWithMic = useCallback(() => {
     unlockAudioPlaybackRef.current();
+    clearSpeechError();
+    clearMicReopenTimer();
+    userMutedMicRef.current = false;
+    setIsMicMuted(false);
+    stop();
     sphereModeOpenRef.current = true;
     setSphereModeOpen(true);
-    if (!isListening && playbackState === 'idle') {
-      playVoiceGreetingAndListen();
-    }
-  }, [isListening, playbackState, playVoiceGreetingAndListen]);
+    scheduleAutoMicListen(150);
+  }, [clearSpeechError, clearMicReopenTimer, stop, scheduleAutoMicListen]);
 
   // Auto-start microphone whenever Conversation Mode is opened or switched ON, and stop cleanly in Chat Mode
   const prevAppModeRef = useRef<AppMode | null>(null);
@@ -565,29 +568,29 @@ export default function App() {
 
     if (appMode === 'conversation') {
       clearSpeechError();
-      const timer = setTimeout(() => {
-        if (isConversationModeRef.current) {
-          startListeningRef.current();
-        }
-      }, 120);
-      return () => clearTimeout(timer);
+      unlockAudioPlaybackRef.current();
+      userMutedMicRef.current = false;
+      setIsMicMuted(false);
+      scheduleAutoMicListen(180);
     } else if (prev === 'conversation' && appMode === 'chat') {
-      stopListening();
+      clearMicReopenTimer();
+      userMutedMicRef.current = false;
+      setIsMicMuted(false);
+      cancelListening();
       stop();
     }
-  }, [appMode, clearSpeechError, stopListening, stop]);
+  }, [appMode, clearSpeechError, scheduleAutoMicListen, clearMicReopenTimer, cancelListening, stop]);
 
   // Auto-open voice mode if launched via /?assistant=1 or /?voice=1
   useEffect(() => {
     if (isAssistantQueryLaunch()) {
+      userMutedMicRef.current = false;
+      setIsMicMuted(false);
       sphereModeOpenRef.current = true;
       setSphereModeOpen(true);
-      const timer = setTimeout(() => {
-        playVoiceGreetingAndListen();
-      }, 240);
-      return () => clearTimeout(timer);
+      scheduleAutoMicListen(260);
     }
-  }, [playVoiceGreetingAndListen]);
+  }, [scheduleAutoMicListen]);
 
   // Persist conversations locally per active account UID
   useEffect(() => {
@@ -1319,12 +1322,8 @@ export default function App() {
         sphereModeOpenRef.current || isConversationModeRef.current;
 
       const scheduleMicReopen = () => {
-        if (isLiveVoiceChannel()) {
-          setTimeout(() => {
-            if (isLiveVoiceChannel()) {
-              startListeningRef.current();
-            }
-          }, 50);
+        if (isLiveVoiceChannel() && !userMutedMicRef.current) {
+          scheduleAutoMicListen(340);
         }
       };
 
@@ -2185,6 +2184,7 @@ export default function App() {
       : characterAnimationState === 'IDLE' || characterAnimationState === 'IDLE_RETURN'
         ? selectedEmotionFromSettings
         : detectedLiveEmotion;
+  activeEmotionRef.current = characterEmotion;
 
   const pinTargetChat = pinModalState.targetChatId
     ? conversations.find((c) => c.id === pinModalState.targetChatId)
@@ -2250,7 +2250,7 @@ export default function App() {
         <div
           ref={chatContainerRef}
           onScroll={handleScroll}
-          className={`relative z-10 flex-1 overflow-x-hidden flex flex-col pt-[68px] sm:pt-[84px] ${
+          className={`relative z-10 flex-1 min-h-0 overflow-x-hidden flex flex-col pt-[68px] sm:pt-[84px] ${
             appMode === 'conversation' ? 'overflow-hidden pb-2' : 'overflow-y-auto pb-36'
           }`}
         >
@@ -2384,6 +2384,7 @@ export default function App() {
               emotion={characterEmotion}
               theme={resolvedTheme}
               isListening={isListening}
+              isMicMuted={isMicMuted}
               isStreaming={isStreaming}
               playbackState={playbackState}
               transcript={transcript}
@@ -2400,10 +2401,7 @@ export default function App() {
               onSwitchCharacter={(next) =>
                 handleSwitchCharacter(next, { announce: true, fromVoice: true })
               }
-              onToggleListening={() => {
-                if (isListening) stopListening();
-                else void startListening();
-              }}
+              onToggleListening={handleToggleLiveMic}
               onStopSpeaking={stop}
               onStopStreaming={handleStop}
               onClearSpeechError={clearSpeechError}
@@ -2434,29 +2432,6 @@ export default function App() {
             />
           ) : (
             <div className="flex flex-col py-2">
-              {/* Chat Mode: Ethereal fog character (Female NOVA / Male Jarvis) seamlessly melted at the top */}
-              <div className="flex justify-center pb-1 select-none">
-                <div
-                  className="w-[144px] h-[144px] sm:w-[170px] sm:h-[170px] -mt-2 cursor-pointer"
-                  onClick={() =>
-                    handleSwitchCharacter(
-                      activeCharacter === 'jarvis-male' ? 'jarvis-female' : 'jarvis-male',
-                      { announce: false }
-                    )
-                  }
-                  title="Tap to switch between NOVA (Female) and Jarvis (Male)"
-                >
-                  <LivingCharacterCanvas
-                    characterId={activeCharacter}
-                    animationState={characterAnimationState}
-                    emotion={characterEmotion}
-                    theme={resolvedTheme}
-                    getAudioLevel={getAudioLevel}
-                    getLipSyncFrame={getLipSyncFrame}
-                    className="w-full h-full"
-                  />
-                </div>
-              </div>
               {activeConversation.messages.map((message, idx) => (
                 <ChatMessage
                   key={message.id ? `${message.id}-${idx}` : `msg-${idx}`}
@@ -2604,10 +2579,17 @@ export default function App() {
       <JarvisSphere
         isOpen={sphereModeOpen}
         onClose={() => {
+          clearMicReopenTimer();
+          userMutedMicRef.current = false;
+          setIsMicMuted(false);
+          sphereModeOpenRef.current = false;
           setSphereModeOpen(false);
+          cancelListening();
+          stop();
           clearSpeechError();
         }}
         isListening={isListening}
+        isMicMuted={isMicMuted}
         isStreaming={isStreaming}
         playbackState={playbackState}
         transcript={transcript}
@@ -2625,8 +2607,7 @@ export default function App() {
         theme={resolvedTheme}
         accentColor={effectiveAccent}
         speechError={speechError}
-        onStartListening={() => void startListening()}
-        onStopListening={stopListening}
+        onToggleMic={handleToggleLiveMic}
         onPauseSpeaking={pause}
         onResumeSpeaking={resume}
         onStopSpeaking={stop}

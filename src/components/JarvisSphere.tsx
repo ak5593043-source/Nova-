@@ -17,6 +17,7 @@ interface JarvisSphereProps {
   isOpen: boolean;
   onClose: () => void;
   isListening: boolean;
+  isMicMuted?: boolean;
   isStreaming: boolean;
   playbackState: PlaybackState;
   transcript: string;
@@ -31,8 +32,7 @@ interface JarvisSphereProps {
   onSwitchCharacter?: (next: CharacterId) => void;
   theme?: 'light' | 'dark';
   accentColor?: AccentColor;
-  onStartListening: () => void;
-  onStopListening: () => void;
+  onToggleMic: () => void;
   onPauseSpeaking: () => void;
   onResumeSpeaking: () => void;
   onStopSpeaking: () => void;
@@ -40,14 +40,17 @@ interface JarvisSphereProps {
 }
 
 /**
- * Full-Screen Stonic-Inspired Ethereal Live Voice Channel.
- * Renders Jarvis Female or Jarvis Male as a volumetric bioluminescent mist presence
- * reacting in real time to emotion, audio loudness, lip-sync, and voice character switching.
+ * Full-Screen Live Voice Mode Overlay (ChatGPT-Style Hands-Free Voice):
+ * - Character anchored cleanly in the upper section.
+ * - Full AI reply types out below and auto-scrolls smoothly for replies of any length.
+ * - Automatic Mic ON/OFF: listens automatically, turns off while AI speaks, turns back on
+ *   automatically when AI finishes, and stays off cleanly when muted by the user.
  */
 export const JarvisSphere: React.FC<JarvisSphereProps> = ({
   isOpen,
   onClose,
   isListening,
+  isMicMuted = false,
   isStreaming,
   playbackState,
   transcript,
@@ -61,8 +64,7 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
   emotion = 'calm',
   onSwitchCharacter,
   theme = 'dark',
-  onStartListening,
-  onStopListening,
+  onToggleMic,
   onPauseSpeaking,
   onResumeSpeaking,
   onStopSpeaking,
@@ -83,6 +85,7 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
   const prevReplyRef = useRef<string>(cleanAssistantPreview);
   const typedFloatRef = useRef<number>(cleanAssistantPreview.length);
   const captionScrollRef = useRef<HTMLDivElement>(null);
+  const userScrolledUpRef = useRef<boolean>(false);
 
   useEffect(() => {
     const prev = prevReplyRef.current;
@@ -91,6 +94,7 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
     if (!cleanAssistantPreview) {
       typedFloatRef.current = 0;
       setTypedLen(0);
+      userScrolledUpRef.current = false;
       return;
     }
 
@@ -103,6 +107,7 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
     if (!isSameTurnGrowth && prev !== cleanAssistantPreview) {
       typedFloatRef.current = 0;
       setTypedLen(0);
+      userScrolledUpRef.current = false;
     }
   }, [cleanAssistantPreview]);
 
@@ -115,7 +120,7 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
       const dt = Math.min(0.08, Math.max(0.008, (now - lastTs) / 1000));
       lastTs = now;
       const remaining = cleanAssistantPreview.length - typedFloatRef.current;
-      const charsPerSec = remaining > 180 ? 105 : remaining > 80 ? 74 : 48;
+      const charsPerSec = remaining > 240 ? 92 : remaining > 100 ? 64 : 40;
       typedFloatRef.current = Math.min(
         cleanAssistantPreview.length,
         typedFloatRef.current + charsPerSec * dt
@@ -139,11 +144,17 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
   const isTypewriting =
     !userLiveWords && Boolean(cleanAssistantPreview) && (typedLen < cleanAssistantPreview.length || isStreaming);
 
+  const handleCaptionScroll = () => {
+    const el = captionScrollRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    userScrolledUpRef.current = distanceFromBottom > 48;
+  };
+
   useEffect(() => {
     const el = captionScrollRef.current;
-    if (el) {
-      el.scrollTop = el.scrollHeight;
-    }
+    if (!el || userScrolledUpRef.current) return;
+    el.scrollTop = el.scrollHeight;
   }, [displayedReply, userLiveWords]);
 
   if (!isOpen) return null;
@@ -166,39 +177,32 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
 
   const statusLabel =
     effectiveAnimationState === 'CHARACTER_SWITCH'
-      ? `Switching to ${profile.name}...`
+      ? `Switching to ${profile.name}…`
       : isListening
-      ? 'Listening...'
+      ? 'Listening…'
       : isStreaming
-      ? 'Thinking...'
+      ? 'Thinking…'
       : playbackState === 'loading'
-      ? 'Preparing voice...'
+      ? 'Preparing voice…'
       : isSpeaking
-      ? 'Speaking...'
+      ? 'Speaking…'
       : isPaused
       ? 'Paused'
+      : isMicMuted
+      ? 'Mic muted'
       : effectiveAnimationState === 'HAPPY'
       ? ANIMATION_STATE_LABELS.HAPPY.label
-      : 'Tap to speak';
+      : 'Ready to listen';
 
-  const handleCharacterTap = () => {
-    if (isListening) {
-      triggerHaptic(HAPTIC_PATTERNS.micStop);
-      onStopListening();
-    } else if (isSpeaking) {
-      triggerHaptic(HAPTIC_PATTERNS.micStart);
-      onStopSpeaking();
-      onStartListening();
-    } else {
-      triggerHaptic(HAPTIC_PATTERNS.micStart);
-      onStartListening();
-    }
+  const handleMicOrCharacterTap = () => {
+    triggerHaptic(isListening ? HAPTIC_PATTERNS.micStop : HAPTIC_PATTERNS.micStart);
+    onToggleMic();
   };
 
   return (
     <div
       data-testid="voice-mode-overlay"
-      className="fixed inset-0 z-50 flex h-[100dvh] flex-col items-center justify-between bg-[#F4F7FB] dark:bg-[#02050A] text-[#0F172A] dark:text-white px-5 pt-[max(1.75rem,calc(env(safe-area-inset-top)+0.75rem))] pb-[max(1.75rem,calc(env(safe-area-inset-bottom)+1rem))] select-none transition-colors overflow-hidden"
+      className="fixed inset-0 z-50 flex h-[100dvh] flex-col items-center bg-[#F4F7FB] dark:bg-[#02050A] text-[#0F172A] dark:text-white px-5 pt-[max(1.25rem,calc(env(safe-area-inset-top)+0.5rem))] pb-[max(1.25rem,calc(env(safe-area-inset-bottom)+0.75rem))] select-none transition-colors overflow-hidden"
     >
       {/* Emotion-Synced Cosmic Nebula Spotlight */}
       <div
@@ -206,13 +210,13 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
         className="pointer-events-none absolute inset-0 transition-all duration-700"
         style={{
           background: isDark
-            ? `radial-gradient(circle at 50% 42%, ${emoCfg.primaryHex}26 0%, ${emoCfg.secondaryHex}10 38%, rgba(2,5,10,1) 74%)`
-            : `radial-gradient(circle at 50% 42%, ${emoCfg.primaryHex}1c 0%, rgba(244,247,251,1) 72%)`,
+            ? `radial-gradient(circle at 50% 24%, ${emoCfg.primaryHex}26 0%, ${emoCfg.secondaryHex}10 38%, rgba(2,5,10,1) 74%)`
+            : `radial-gradient(circle at 50% 24%, ${emoCfg.primaryHex}1c 0%, rgba(244,247,251,1) 72%)`,
         }}
       />
 
       {/* Top HUD Bar: Companion + Live Emotion Pill + Male/Female Switch + Close */}
-      <div className="relative z-10 w-full max-w-2xl flex items-center justify-between gap-2">
+      <div className="relative z-10 shrink-0 w-full max-w-2xl flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
           <span
             className="h-2.5 w-2.5 shrink-0 rounded-full animate-pulse"
@@ -238,7 +242,7 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
               </span>
             </div>
             <div className="text-[11px] text-[#64748B] dark:text-slate-400 truncate">
-              {profile.tagline}
+              {statusLabel}
             </div>
           </div>
         </div>
@@ -283,8 +287,6 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
             type="button"
             onClick={() => {
               triggerHaptic(HAPTIC_PATTERNS.voiceModeOff);
-              onStopSpeaking();
-              onStopListening();
               onClose();
             }}
             aria-label="Exit Live Voice Mode"
@@ -295,80 +297,79 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
         </div>
       </div>
 
-      {/* Centerpiece: Full-Presence Ethereal 3D Character + Live Captions */}
-      <div className="relative z-10 flex flex-col items-center justify-center flex-1 w-full max-w-xl min-h-0">
-        <div
-          role="button"
-          tabIndex={0}
-          onClick={handleCharacterTap}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              handleCharacterTap();
-            }
-          }}
-          aria-label={isListening ? 'Stop listening' : 'Start listening'}
-          className="relative flex items-center justify-center w-full max-w-[420px] h-[54vh] max-h-[410px] min-h-[250px] cursor-pointer focus:outline-none"
-        >
-          <LivingCharacterCanvas
-            characterId={characterId}
-            animationState={effectiveAnimationState}
-            emotion={emotion}
-            theme={theme}
-            getAudioLevel={getAudioLevel}
-            getLipSyncFrame={getLipSyncFrame}
-            className="h-full w-full"
-          />
-        </div>
+      {/* UPPER SECTION: Ethereal Living Character */}
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={handleMicOrCharacterTap}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            handleMicOrCharacterTap();
+          }
+        }}
+        aria-label={isListening ? 'Mute microphone' : 'Activate microphone'}
+        className="relative z-10 shrink-0 flex items-center justify-center w-full max-w-[280px] h-[205px] sm:h-[240px] cursor-pointer focus:outline-none"
+      >
+        <LivingCharacterCanvas
+          characterId={characterId}
+          animationState={effectiveAnimationState}
+          emotion={emotion}
+          theme={theme}
+          getAudioLevel={getAudioLevel}
+          getLipSyncFrame={getLipSyncFrame}
+          className="h-full w-full"
+        />
+      </div>
 
-        {/* Live Full-Reply Typewriter Caption + Crisp Status Headline */}
-        <div className="mt-1 text-center w-full max-w-xl px-3 flex flex-col items-center justify-start">
+      {/* MIDDLE SCROLLABLE SECTION: Full-Reply Live Typewriter (auto-scrolls smoothly!) */}
+      <div
+        ref={captionScrollRef}
+        onScroll={handleCaptionScroll}
+        data-testid="voice-mode-typewriter-reply"
+        className="relative z-10 flex-1 min-h-0 w-full max-w-xl overflow-y-auto px-3 py-1.5 text-center select-text scroll-smooth"
+      >
+        <div className="mx-auto flex min-h-full flex-col items-center justify-start gap-2 pb-4">
           {speechError ? (
-            <div className="mb-1.5 rounded-full bg-rose-500/15 px-3.5 py-1.5 text-xs font-medium text-rose-500 dark:text-rose-300">
+            <div className="rounded-full bg-rose-500/15 px-3.5 py-1.5 text-xs font-medium text-rose-500 dark:text-rose-300">
               {speechError}
             </div>
           ) : null}
 
           {userLiveWords && (
-            <p className="mb-1 max-w-md text-center text-xs sm:text-sm italic text-[#64748B] dark:text-slate-400 line-clamp-2">
+            <p className="max-w-md text-center text-xs sm:text-sm italic text-[#64748B] dark:text-slate-400">
               “{userLiveWords}
               {isListening ? ' …' : ''}”
             </p>
           )}
 
-          <div
-            ref={captionScrollRef}
-            data-testid="voice-mode-typewriter-reply"
-            className="w-full max-h-[24vh] min-h-[44px] overflow-y-auto px-2 py-1 text-center select-text"
-          >
-            {displayedReply || isStreaming ? (
-              <p
-                className="text-[14.5px] sm:text-[15.5px] font-medium leading-relaxed whitespace-pre-wrap"
-                style={{ color: isDark ? emoCfg.sparkHex : '#0E7490' }}
-              >
-                {displayedReply}
-                {isTypewriting && (
-                  <span
-                    aria-hidden="true"
-                    className="inline-block ml-0.5 h-[1.05em] w-[2px] align-text-bottom rounded-full bg-current animate-pulse"
-                  />
-                )}
-              </p>
-            ) : !userLiveWords ? (
-              <p className="text-[13px] text-[#64748B] dark:text-slate-400">
-                Boliye &ldquo;NOVA ko bulao&rdquo; ya &ldquo;Jarvis ko bulao&rdquo; — ya kuch bhi poochiye
-              </p>
-            ) : null}
-          </div>
-
-          <h2 className="mt-1 text-[22px] sm:text-[26px] font-light tracking-tight text-[#0F172A] dark:text-white/95">
-            {statusLabel}
-          </h2>
+          {displayedReply || isStreaming ? (
+            <p
+              className="w-full text-[15px] sm:text-[16.5px] font-medium leading-relaxed whitespace-pre-wrap"
+              style={{ color: isDark ? emoCfg.sparkHex : '#0E7490' }}
+            >
+              {displayedReply}
+              {isTypewriting && (
+                <span
+                  aria-hidden="true"
+                  className="inline-block ml-0.5 h-[1.05em] w-[2px] align-text-bottom rounded-full bg-current animate-pulse"
+                />
+              )}
+            </p>
+          ) : !userLiveWords ? (
+            <p className="mt-3 text-[13.5px] text-[#64748B] dark:text-slate-400">
+              {isListening
+                ? `${profile.name} sun ${characterId === 'jarvis-female' ? 'rahi' : 'raha'} hai… aaram se boliye.`
+                : isMicMuted
+                  ? 'Mic muted hai — baat karne ke liye mic tap karein.'
+                  : 'Boliye "NOVA ko bulao" ya "Jarvis ko bulao" — ya kuch bhi poochiye.'}
+            </p>
+          ) : null}
         </div>
       </div>
 
-      {/* Bottom Controls: Centered Glowing Circular Mic Ring + Pause/Stop */}
-      <div className="relative z-10 w-full max-w-md flex flex-col items-center gap-3">
+      {/* Bottom Controls: ChatGPT-Style Auto Mic Ring + Pause/Stop */}
+      <div className="relative z-10 shrink-0 w-full max-w-md flex flex-col items-center gap-2 pt-2">
         <div className="flex items-center gap-5">
           {(isSpeaking || isPaused) && (
             <button
@@ -383,16 +384,18 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
 
           <button
             type="button"
-            onClick={handleCharacterTap}
-            aria-label={isListening ? 'Stop microphone' : 'Activate microphone'}
-            className={`flex h-[64px] w-[64px] items-center justify-center rounded-full transition-all hover:scale-105 active:scale-95 cursor-pointer ${
+            onClick={handleMicOrCharacterTap}
+            aria-label={isListening ? 'Mute microphone' : 'Activate microphone'}
+            className={`relative flex h-[64px] w-[64px] items-center justify-center rounded-full transition-all hover:scale-105 active:scale-95 cursor-pointer ${
               isListening
                 ? isDark
                   ? 'nova-voice-mic-ring text-white ring-2 ring-cyan-400/70'
                   : 'nova-voice-mic-ring-light nova-accent-text'
-                : isDark
-                ? 'nova-voice-mic-ring text-white/90 opacity-95'
-                : 'nova-voice-mic-ring-light nova-accent-text'
+                : isMicMuted
+                  ? 'bg-rose-500/20 text-rose-500 dark:text-rose-400 ring-1 ring-rose-500/40'
+                  : isDark
+                    ? 'nova-voice-mic-ring text-white/90 opacity-95'
+                    : 'nova-voice-mic-ring-light nova-accent-text'
             }`}
             style={
               isListening && isDark
@@ -400,10 +403,13 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
                 : undefined
             }
           >
+            {isListening && (
+              <span className="pointer-events-none absolute inset-0 rounded-full animate-ping opacity-20 bg-cyan-400" />
+            )}
             {isListening ? (
               <Mic className="h-6 w-6" />
             ) : (
-              <MicOff className="h-6 w-6 opacity-80" />
+              <MicOff className="h-6 w-6 opacity-85" />
             )}
           </button>
 
@@ -420,7 +426,7 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
         </div>
 
         <p className="text-[11px] text-[#64748B] dark:text-slate-400 tracking-wide">
-          {activeVoiceName} · Live Voice Channel
+          {activeVoiceName} · Auto Mic
         </p>
       </div>
     </div>

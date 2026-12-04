@@ -223,7 +223,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   voiceURI: 'elevenlabs:RDWdsTU6N02BFftbIEAp',
   selectedVoiceId: 'elevenlabs:RDWdsTU6N02BFftbIEAp',
   voiceTone: 'nova-studio',
-  voiceRate: 1.0,
+  voiceRate: 0.92,
   voicePitch: 1.0,
   voiceVolume: 1.0,
   preferNeuralVoice: true,

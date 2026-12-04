@@ -28,6 +28,7 @@ export interface ElevenLabsSynthesisOptions {
   text: string;
   voiceId: string;
   voiceTone?: string;
+  emotion?: string;
   fastMode?: boolean;
   apiKey?: string;
   fetchImpl?: typeof fetch;
@@ -188,27 +189,45 @@ export function classifyElevenLabsError(
   return 'bad_response';
 }
 
-function getVoiceSettingsForTone(voiceTone?: string) {
+function getVoiceSettingsForTone(voiceTone?: string, emotion?: string) {
+  const emo = (emotion || '').toLowerCase();
+
+  // Base expressive emotional presets with calmer, slightly slower natural human cadence
+  let stability = 0.36;
+  let similarity_boost = 0.84;
+  let style = 0.54;
+  let speed = 0.89;
+
   if (voiceTone === 'nova-expressive') {
-    return {
-      stability: 0.34,
-      similarity_boost: 0.84,
-      style: 0.56,
-      use_speaker_boost: true,
-    };
+    stability = 0.31;
+    similarity_boost = 0.85;
+    style = 0.62;
+    speed = 0.92;
+  } else if (voiceTone === 'nova-calm') {
+    stability = 0.44;
+    similarity_boost = 0.82;
+    style = 0.42;
+    speed = 0.86;
   }
-  if (voiceTone === 'nova-calm') {
-    return {
-      stability: 0.54,
-      similarity_boost: 0.8,
-      style: 0.3,
-      use_speaker_boost: true,
-    };
+
+  // Modulate feelings dynamically according to live conversation emotion
+  if (emo === 'empathetic' || emo === 'sad') {
+    stability = Math.min(stability, 0.33);
+    style = Math.max(style, 0.58);
+    speed = Math.min(speed, 0.86);
+  } else if (emo === 'happy' || emo === 'excited') {
+    stability = Math.min(stability, 0.3);
+    style = Math.max(style, 0.64);
+    speed = Math.min(0.93, speed + 0.03);
+  } else if (emo === 'calm') {
+    speed = Math.min(speed, 0.86);
   }
+
   return {
-    stability: 0.42,
-    similarity_boost: 0.82,
-    style: 0.45,
+    stability,
+    similarity_boost,
+    style,
+    speed,
     use_speaker_boost: true,
   };
 }
@@ -254,7 +273,7 @@ export async function synthesizeElevenLabsSpeech(
     return { ok: false, reason: 'bad_response' };
   }
 
-  const voiceSettings = getVoiceSettingsForTone(options.voiceTone);
+  const voiceSettings = getVoiceSettingsForTone(options.voiceTone, options.emotion);
   const modelsToTry = fastMode
     ? [ELEVENLABS_FAST_MODEL, ELEVENLABS_PRIMARY_MODEL]
     : [ELEVENLABS_PRIMARY_MODEL, ELEVENLABS_FAST_MODEL];
