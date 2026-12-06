@@ -1,4 +1,4 @@
-package com.nova.assistant
+package com.nova.pro.assistant
 
 import android.content.Context
 import android.webkit.WebResourceResponse

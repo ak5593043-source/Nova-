@@ -46,7 +46,7 @@ This runs `vite build` into `dist/` and copies all compiled assets into:
      appassets.androidplatform.net
      ```
 2. **Register Android App Package & Debug SHA-1**:
-   - Package name: `com.nova.assistant`
+   - Package name: `com.nova.pro.assistant`
    - Get your local debug SHA-1:
      ```bash
      keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android

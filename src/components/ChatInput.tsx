@@ -416,7 +416,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
                 focusComposerAndOpenKeyboard.current({ fromNative: false, trustedGesture: true });
               }
             }}
-            className="nova-composer-raised backdrop-blur-xl relative flex flex-1 min-w-0 min-h-[60px] items-end gap-1 rounded-[30px] px-2.5 py-[8px] transition-all duration-200"
+            className="nova-composer-raised backdrop-blur-xl relative flex flex-1 min-w-0 min-h-[46px] items-end gap-1 rounded-[24px] px-2 py-[4px] transition-all duration-200"
           >
             <input
               ref={fileInputRef}
@@ -428,7 +428,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
             />
 
             {/* Left [+] Tools Popover (Web Search, Attach File, Create Image) */}
-            <div className="flex shrink-0 items-center pb-[3px] relative" ref={popoverRef}>
+            <div className="flex shrink-0 items-center pb-[2px] relative" ref={popoverRef}>
               <button
                 type="button"
                 data-testid="composer-tools-btn"
@@ -555,11 +555,11 @@ export const ChatInput: React.FC<ChatInputProps> = ({
               }
               disabled={disabled}
               aria-label="Type a message"
-              className="flex-1 min-w-0 resize-none bg-transparent px-3 py-[11px] text-[15.5px] text-[#18181B] dark:text-white placeholder-[#71717A] dark:placeholder-white/55 focus:outline-none leading-[22px] max-h-[188px]"
+              className="flex-1 min-w-0 resize-none bg-transparent px-2.5 py-[7px] text-[15px] text-[#18181B] dark:text-white placeholder-[#71717A] dark:placeholder-white/55 focus:outline-none leading-[21px] max-h-[168px]"
             />
 
             {/* Right Inside Bar: Voice Dictation Mic */}
-            <div className="flex shrink-0 items-center pb-[3px]">
+            <div className="flex shrink-0 items-center pb-[2px]">
               <button
                 type="button"
                 onClick={() => {
@@ -596,7 +596,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
               }}
               title="Stop generating"
               aria-label="Stop generating"
-              className="nova-send-orb nova-send-orb-stop backdrop-blur-xl flex h-[52px] w-[52px] shrink-0 items-center justify-center cursor-pointer active:scale-95"
+              className="nova-send-orb nova-send-orb-stop backdrop-blur-xl flex h-[46px] w-[46px] shrink-0 items-center justify-center cursor-pointer active:scale-95"
             >
               <Square className="h-3.5 w-3.5 fill-current" />
             </button>
@@ -612,13 +612,13 @@ export const ChatInput: React.FC<ChatInputProps> = ({
               title="Send message"
               aria-label="Send message"
               data-testid="send-message-btn"
-              className={`nova-send-orb backdrop-blur-xl flex h-[52px] w-[52px] shrink-0 items-center justify-center ${
+              className={`nova-send-orb backdrop-blur-xl flex h-[46px] w-[46px] shrink-0 items-center justify-center ${
                 canSend
                   ? 'nova-send-orb-active cursor-pointer'
                   : 'nova-send-orb-idle cursor-not-allowed'
               }`}
             >
-              <ArrowUp className="h-[20px] w-[20px]" strokeWidth={2.5} />
+              <ArrowUp className="h-[19px] w-[19px]" strokeWidth={2.5} />
             </button>
           ) : (
             <button
@@ -630,9 +630,9 @@ export const ChatInput: React.FC<ChatInputProps> = ({
               title="Open NOVA Live Voice Mode"
               aria-label="Open NOVA Live Voice Mode"
               data-testid="open-voice-mode-btn"
-              className="nova-send-orb nova-send-orb-live backdrop-blur-xl flex h-[52px] w-[52px] shrink-0 items-center justify-center cursor-pointer"
+              className="nova-send-orb nova-send-orb-live backdrop-blur-xl flex h-[46px] w-[46px] shrink-0 items-center justify-center cursor-pointer"
             >
-              <AudioLines className="h-[21px] w-[21px]" strokeWidth={2.2} />
+              <AudioLines className="h-[20px] w-[20px]" strokeWidth={2.2} />
             </button>
           )}
         </div>

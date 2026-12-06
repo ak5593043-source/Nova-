@@ -45,11 +45,11 @@ val googleWebClientId: String = (
 )
 
 android {
-    namespace = "com.nova.assistant"
+    namespace = "com.nova.pro.assistant"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.nova.assistant"
+        applicationId = "com.nova.pro.assistant"
         minSdk = 24
         targetSdk = 35
         versionCode = 1

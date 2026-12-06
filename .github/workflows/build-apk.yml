@@ -175,13 +175,13 @@ jobs:
           fi
 
           echo "=== NOVA Debug APK Signing Certificate (Public Digests) ==="
-          echo "Package: com.nova.assistant"
+          echo "Package: com.nova.pro.assistant"
           echo "SHA-1:   $SHA1"
           echo "SHA-256: ${SHA256:-N/A}"
           {
             echo "## NOVA Debug APK Build Summary"
             echo ""
-            echo "- **Android Package:** \`com.nova.assistant\`"
+            echo "- **Android Package:** \`com.nova.pro.assistant\`"
             echo "- **Firebase Project:** \`gifted-gasket-r7cdj\`"
             echo "- **Debug SHA-1 (Firebase Console -> Project Settings -> Android app):** \`$SHA1\`"
             echo "- **Debug SHA-256:** \`${SHA256:-N/A}\`"

@@ -343,7 +343,9 @@ export default function App() {
         const vvShrunk =
           curInnerH - vv.height > 110 || baseUnshrunkHeight - vv.height > 110;
         setIsKeyboardOpen(vvShrunk);
-        setViewportHeightPx(Math.round(vv.height));
+        // Only apply an explicit pixel height while keyboard is actually open;
+        // otherwise keep null so fixed inset-0 stays 100% full-screen edge-to-edge.
+        setViewportHeightPx(vvShrunk ? Math.round(vv.height) : null);
         if (window.scrollY !== 0) {
           window.scrollTo(0, 0);
         }
@@ -2259,8 +2261,8 @@ export default function App() {
 
   return (
     <div
-      style={viewportHeightPx ? { height: `${viewportHeightPx}px` } : undefined}
-      className="flex h-[100dvh] w-full bg-[#FAFAF9] dark:bg-[#030912] text-[#18181B] dark:text-[#F4F4F5] overflow-hidden select-text transition-colors"
+      style={isKeyboardOpen && viewportHeightPx ? { height: `${viewportHeightPx}px` } : undefined}
+      className="fixed inset-0 flex h-[100dvh] w-full bg-[#FAFAF9] dark:bg-[#030912] text-[#18181B] dark:text-[#F4F4F5] overflow-hidden select-text transition-colors"
     >
       {/* ChatGPT-Style Three-Line Slide-Out Menu Drawer */}
       <Sidebar

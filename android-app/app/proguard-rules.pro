@@ -1,5 +1,5 @@
 # Keep JavaScriptInterface methods used by NOVA frontend inside WebView
--keepclassmembers class com.nova.assistant.NovaWebBridge {
+-keepclassmembers class com.nova.pro.assistant.NovaWebBridge {
     @android.webkit.JavascriptInterface <methods>;
 }
 

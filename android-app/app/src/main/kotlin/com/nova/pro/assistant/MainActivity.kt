@@ -1,4 +1,4 @@
-package com.nova.assistant
+package com.nova.pro.assistant
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -25,6 +25,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.webkit.CookieManager
@@ -210,36 +211,41 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * Android 7–15 (targetSdk 35) Edge-to-Edge & Soft Keyboard (IME) Resize Handler:
-     * Applies exact system bar + IME insets as padding on the parent FrameLayout so the child
-     * WebView's actual height shrinks right above the soft keyboard on every Android device.
+     * Android 7–15 (targetSdk 35) Always Full-Screen Edge-to-Edge & Soft Keyboard (IME) Resize:
+     * Keeps the app 100% full-screen edge-to-edge (behind transparent status/nav bars and cutout)
+     * whenever the keyboard is closed, and physically shrinks WebView height right above the
+     * soft keyboard whenever the IME opens.
      */
     private fun setupWindowInsetsAndKeyboardResize(container: View) {
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+            window.isStatusBarContrastEnforced = false
+        }
 
         fun applyInsetsToContainer(insets: WindowInsetsCompat) {
-            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             val imeInsets = insets.getInsets(WindowInsetsCompat.Type.ime())
-            val bottomInset = maxOf(systemBars.bottom, imeInsets.bottom)
+            val imeVisible = insets.isVisible(WindowInsetsCompat.Type.ime()) && imeInsets.bottom > 0
+            // Keep top/left/right = 0 and bottom = 0 when keyboard closed for true full-screen edge-to-edge;
+            // apply exact IME bottom inset when keyboard opens so WebView shrinks above the keyboard.
+            val bottomInset = if (imeVisible) imeInsets.bottom else 0
 
-            if (container.paddingLeft != systemBars.left ||
-                container.paddingTop != systemBars.top ||
-                container.paddingRight != systemBars.right ||
+            if (container.paddingLeft != 0 ||
+                container.paddingTop != 0 ||
+                container.paddingRight != 0 ||
                 container.paddingBottom != bottomInset
             ) {
-                container.setPadding(
-                    systemBars.left,
-                    systemBars.top,
-                    systemBars.right,
-                    bottomInset
-                )
+                container.setPadding(0, 0, 0, bottomInset)
             }
 
             val density = resources.displayMetrics.density.coerceAtLeast(1f)
-            val imeVisible =
-                insets.isVisible(WindowInsetsCompat.Type.ime()) || imeInsets.bottom > systemBars.bottom
-            val imeOnlyPx = if (imeVisible) (imeInsets.bottom - systemBars.bottom).coerceAtLeast(0) else 0
-            val imeCssPx = (imeOnlyPx / density).toInt()
+            val imeCssPx = if (imeVisible) (imeInsets.bottom / density).toInt() else 0
             if (imeCssPx != lastImeBottomCssPx) {
                 lastImeBottomCssPx = imeCssPx
                 notifyWebKeyboardHeight(imeCssPx)
@@ -283,22 +289,15 @@ class MainActivity : AppCompatActivity() {
             if (screenHeight <= 0) return@OnGlobalLayoutListener
 
             val obscuredBottomPx = (screenHeight - visibleRect.bottom).coerceAtLeast(0)
-            val sysBottom = rootInsets?.getInsets(WindowInsetsCompat.Type.systemBars())?.bottom ?: 0
             val isLikelyKeyboard = obscuredBottomPx > (screenHeight * 0.15f).toInt()
-            val targetBottom = if (isLikelyKeyboard) maxOf(sysBottom, obscuredBottomPx) else sysBottom
+            val targetBottom = if (isLikelyKeyboard) obscuredBottomPx else 0
 
             if (container.paddingBottom != targetBottom) {
-                container.setPadding(
-                    container.paddingLeft,
-                    container.paddingTop,
-                    container.paddingRight,
-                    targetBottom
-                )
+                container.setPadding(0, 0, 0, targetBottom)
             }
 
             val density = resources.displayMetrics.density.coerceAtLeast(1f)
-            val imeCssPx =
-                if (isLikelyKeyboard) ((targetBottom - sysBottom).coerceAtLeast(0) / density).toInt() else 0
+            val imeCssPx = if (isLikelyKeyboard) (targetBottom / density).toInt() else 0
             if (imeCssPx != lastImeBottomCssPx) {
                 lastImeBottomCssPx = imeCssPx
                 notifyWebKeyboardHeight(imeCssPx)
@@ -527,7 +526,7 @@ class MainActivity : AppCompatActivity() {
                         ?: fallbackErr.errorMessage?.toString()?.trim()?.takeIf { it.isNotEmpty() }
                     val suffix = if (reason != null) " ($reason)" else ""
                     dispatchJsGoogleError(
-                        "Google Sign-In could not verify this APK. Add the Debug SHA-1 from GitHub Actions Summary in Firebase Console for com.nova.assistant, and ensure a Google account is signed in on this phone.$suffix"
+                        "Google Sign-In could not verify this APK. Add the Debug SHA-1 from GitHub Actions Summary in Firebase Console for com.nova.pro.assistant, and ensure a Google account is signed in on this phone.$suffix"
                     )
                 } catch (fallbackErr: Exception) {
                     val detail = (fallbackErr as? GetCredentialException)
@@ -699,8 +698,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun applySystemBarTheme(isDark: Boolean) {
         val bgColor = if (isDark) Color.parseColor("#030912") else Color.parseColor("#FAFAF9")
-        window.statusBarColor = bgColor
-        window.navigationBarColor = bgColor
+        @Suppress("DEPRECATION")
+        window.statusBarColor = Color.TRANSPARENT
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = Color.TRANSPARENT
         if (::rootContainer.isInitialized) {
             rootContainer.setBackgroundColor(bgColor)
         }
