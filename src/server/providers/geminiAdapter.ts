@@ -186,9 +186,9 @@ export class GeminiProviderAdapter implements ProviderAdapter {
 
     // Gemini 4 Hydrogen supports LOW, MEDIUM, HIGH, XHIGH (never MINIMAL or deprecated sampling params)
     const level =
-      params.reasoningMode === 'thinking'
+      params.reasoningMode === 'thinking' || params.reasoningMode === 'pro'
         ? ThinkingLevel.HIGH
-        : params.reasoningMode === 'balanced'
+        : params.reasoningMode === 'balanced' || params.reasoningMode === 'emotional'
         ? ThinkingLevel.MEDIUM
         : ThinkingLevel.LOW;
 

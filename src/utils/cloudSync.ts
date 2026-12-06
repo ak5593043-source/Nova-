@@ -199,7 +199,7 @@ export function buildCloudUserProfileFields(
     ? settings.language
     : 'auto';
   const validRouting = settings.routingMode === 'manual' ? 'manual' : 'auto';
-  const validReasoning = ['fast', 'balanced', 'thinking'].includes(settings.reasoningMode)
+  const validReasoning = ['fast', 'balanced', 'thinking', 'emotional', 'pro'].includes(settings.reasoningMode)
     ? settings.reasoningMode
     : 'balanced';
   const validProvider = ['auto', 'groq', 'openrouter', 'gemini', 'nvidia', 'mistral', 'pollinations'].includes(
@@ -221,7 +221,7 @@ export function buildCloudUserProfileFields(
   const validVoice = ['nova-studio', 'nova-expressive', 'nova-calm'].includes(settings.voiceTone || '')
     ? settings.voiceTone!
     : 'nova-studio';
-  const validEmotional = ['empathetic', 'cheerful', 'calm', 'poetic'].includes(
+  const validEmotional = ['empathetic', 'happy', 'calm', 'curious', 'focused', 'excited', 'cheerful', 'poetic'].includes(
     settings.emotionalTone || ''
   )
     ? settings.emotionalTone!
@@ -258,7 +258,7 @@ export function buildCloudUserProfileFields(
     uid: user.uid,
     displayName: String(user.displayName || 'NOVA User').slice(0, 120),
     email: String(user.email || '').slice(0, 254),
-    photoURL: String(user.photoURL || '').slice(0, 500),
+    photoURL: String(user.photoURL || '').slice(0, 1000),
     theme: validTheme,
     accentColor: resolveAccentColor(settings.accentColor),
     language: validLang,
@@ -285,8 +285,7 @@ export function buildCloudUserProfileFields(
     emotionalMode: Boolean(settings.emotionalMode),
     emotionalTone: validEmotional,
     addressUserAs: settings.addressUserAs === 'sir' ? 'sir' : 'name',
-    appMode: settings.appMode === 'conversation' ? 'conversation' : 'chat',
-    offlineMode: Boolean(settings.offlineMode),
+    offlineMode: false,
     chatLockPinHash: String(settings.chatLockPinHash || '').slice(0, 64),
     chatLockSecurityQuestion: String(settings.chatLockSecurityQuestion || '').slice(0, 200),
     chatLockSecurityAnswerHash: String(settings.chatLockSecurityAnswerHash || '').slice(0, 64),

@@ -73,6 +73,7 @@ import {
   getElevenLabsStatus,
   resetElevenLabsCooldown,
   lookupElevenLabsVoices,
+  resolveAccountElevenLabsVoiceId,
   type ElevenLabsErrorReason,
 } from './src/server/elevenLabsTts.ts';
 import {
@@ -963,15 +964,23 @@ app.post('/api/tts', async (req: Request, res: Response) => {
 
     let elevenLabsFallbackReason: ElevenLabsErrorReason | undefined;
 
-    // PRIORITY #1: ElevenLabs Studio Voices (Jarvis Male -> Guddu, NOVA Female -> Tara) when ELEVENLABS_API_KEY is configured
+    // PRIORITY #1: ElevenLabs Studio Voices (NOVA -> Tara, Jarvis -> Guddu) when ELEVENLABS_API_KEY is configured
     if (elevenLabsVoice) {
       if (!hasElevenLabsKey) {
         elevenLabsFallbackReason = 'missing_api_key';
       } else {
-        const candidateVoiceIds = [
+        // Discover the user's own ElevenLabs "Tara" (or "Guddu") voice ID first so My Voices library works on any plan
+        const preferredName = characterId === 'jarvis-male' ? 'guddu' : 'tara';
+        const accountVoice = await resolveAccountElevenLabsVoiceId(preferredName);
+        const rawCandidates = [
+          ...(accountVoice?.voiceId ? [accountVoice.voiceId] : []),
           elevenLabsVoice.voiceId,
           ...getElevenLabsAlternateVoiceIds(characterId, elevenLabsVoice.voiceId),
         ];
+        const candidateVoiceIds = Array.from(new Set(rawCandidates.filter(Boolean)));
+        const resolvedVoiceLabel = accountVoice?.voiceName
+          ? `NOVA · ${accountVoice.voiceName} (ElevenLabs)`
+          : elevenLabsVoice.voiceLabel;
 
         for (let i = 0; i < candidateVoiceIds.length; i++) {
           const candidateId = candidateVoiceIds[i];
@@ -987,7 +996,7 @@ app.post('/api/tts', async (req: Request, res: Response) => {
             if (cacheKey) {
               setCachedTtsEntry(cacheKey, {
                 audioBase64,
-                voice: elevenLabsVoice.voiceLabel,
+                voice: resolvedVoiceLabel,
                 provider: 'elevenlabs',
                 modelUsed: elResult.modelUsed,
                 detectedLanguage: detectedLang,
@@ -998,7 +1007,7 @@ app.post('/api/tts', async (req: Request, res: Response) => {
               success: true,
               audioBase64,
               format: 'audio/mpeg',
-              voice: elevenLabsVoice.voiceLabel,
+              voice: resolvedVoiceLabel,
               voiceIdUsed: candidateId,
               provider: 'elevenlabs',
               modelUsed: elResult.modelUsed,
@@ -1221,7 +1230,14 @@ app.post('/api/chat', async (req: Request, res: Response) => {
   try {
     const safeRoutingMode: RoutingMode = routingMode === 'manual' ? 'manual' : 'auto';
     const safeReasoningMode: ReasoningMode =
-      reasoningMode === 'fast' || reasoningMode === 'thinking' ? reasoningMode : 'balanced';
+      reasoningMode === 'fast' ||
+      reasoningMode === 'thinking' ||
+      reasoningMode === 'emotional' ||
+      reasoningMode === 'pro'
+        ? reasoningMode
+        : 'balanced';
+    const effectiveEmotionalMode =
+      Boolean(emotionalMode) || safeReasoningMode === 'emotional';
     const safePreferredProvider: ProviderId | 'auto' =
       preferredProvider === 'groq' ||
       preferredProvider === 'gemini' ||
@@ -1562,17 +1578,25 @@ ${cleanMemLines.join('\n')}
       systemPrompt += `\n\n${capabilityDirectives}`;
     }
 
-    // Thinking Mode / Fast Mode guidance (auto-elevates rigor for hard study/research/logic turns)
-    if (route.effectiveReasoningMode === 'thinking' || capabilityProfile.needsAdvancedThinking) {
+    // Mode-specific intelligence directives across all 5 NOVA 2.1 Pro modes
+    if (route.effectiveReasoningMode === 'pro') {
+      systemPrompt += `\n\nNOVA 2.1 PRO FLAGSHIP MODE ACTIVE:
+- Deliver your highest-caliber flagship intelligence: deeply insightful, thoroughly verified, multi-angle, and immediately actionable.
+- Structure complex explanations with crystal-clear sections, concrete real-world examples, edge-case checks, and an executive takeaway — zero shortcuts or shallow filler.
+- Never expose raw <think> scratchpad tags.`;
+    } else if (route.effectiveReasoningMode === 'thinking' || capabilityProfile.needsAdvancedThinking) {
       systemPrompt += `\n\nADVANCED THINKING MODE ACTIVE:
-- Apply deep analytical rigor. Double-check calculations, edge cases, logic, and trade-offs before answering.
+- Apply deep analytical rigor. Break down the problem step by step and double-check calculations, edge cases, logic, and trade-offs before answering.
 - Present clear, well-organized reasoning concluding with a crisp final answer. Never expose raw <think> scratchpad tags.`;
     } else if (route.effectiveReasoningMode === 'fast') {
       systemPrompt += `\n\nFAST MODE ACTIVE:
-- Give a warm, crisp, natural reply directly with zero fluff.`;
+- Give a crisp, direct, accurate answer immediately with zero fluff or preamble.`;
+    } else if (route.effectiveReasoningMode === 'balanced') {
+      systemPrompt += `\n\nBALANCED MODE ACTIVE:
+- Provide a well-paced, clear, helpful response balancing speed, clarity, and practical depth.`;
     }
 
-    if (emotionalMode) {
+    if (effectiveEmotionalMode) {
       const toneGuide: Record<string, string> = {
         empathetic: isMaleCharacter
           ? 'Speak from the heart like a deeply loyal, emotionally expressive best friend who truly feels what the user is going through — warm, genuine, supportive, and deeply human, never robotic.'
@@ -1599,7 +1623,7 @@ ${cleanMemLines.join('\n')}
           'Be soulful, deeply expressive, reflective, and gracefully emotional while staying clear.',
       };
       const selectedTone = toneGuide[String(emotionalTone)] || toneGuide.empathetic;
-      systemPrompt += `\n\nEMOTIONAL COMPANION MODE ACTIVE (${isMaleCharacter ? 'Jarvis · Male' : 'NOVA · Female'} · Mood: ${String(emotionalTone || 'empathetic')}):
+      systemPrompt += `\n\nEMOTIONAL COMPANION MODE ACTIVE (NOVA 2.1 Pro · Emotional · Mood: ${String(emotionalTone || 'empathetic')}):
 - ${selectedTone}
 - Talk with genuine human emotion, heart, and warmth — sense the user's underlying feeling (sadness, excitement, stress, joy) and respond authentically. Still NEVER spam unsolicited "paani piya?" or "khana khaya?" reminders on unrelated chats.
 - Keep casual chats natural and conversational (skip stiff bullet lists unless asked for structured notes or code).`;
@@ -1963,14 +1987,18 @@ ${
         !route.mathAnalysis.isMath &&
         !capabilityProfile.isDeepResearch &&
         !queryUnderstanding.shouldAutoDeepResearch &&
-        route.effectiveReasoningMode !== 'thinking';
+        route.effectiveReasoningMode !== 'thinking' &&
+        route.effectiveReasoningMode !== 'pro';
       const resolvedMaxTokens = isCompactVoiceTurn
-        ? 340
-        : route.effectiveReasoningMode === 'thinking' ||
+        ? 380
+        : route.effectiveReasoningMode === 'pro' ||
+          route.effectiveReasoningMode === 'thinking' ||
           capabilityProfile.isDeepResearch ||
           queryUnderstanding.shouldAutoDeepResearch ||
           queryUnderstanding.intent === 'educational'
         ? 8192
+        : route.effectiveReasoningMode === 'fast'
+        ? 2048
         : capabilityProfile.needsAdvancedThinking
         ? 6144
         : 4096;
@@ -2057,8 +2085,14 @@ ${
 
     const modelBadge = route.category === 'vision'
       ? `${finalOutcome.model} (Vision)`
+      : route.effectiveReasoningMode === 'pro'
+      ? `${finalOutcome.model} (NOVA 2.1 Pro)`
       : route.effectiveReasoningMode === 'thinking'
       ? `${finalOutcome.model} (Thinking)`
+      : route.effectiveReasoningMode === 'emotional'
+      ? `${finalOutcome.model} (Emotional)`
+      : route.effectiveReasoningMode === 'fast'
+      ? `${finalOutcome.model} (Fast)`
       : finalOutcome.model;
 
     const derivedTopicTitle = deriveConversationTopicTitle(

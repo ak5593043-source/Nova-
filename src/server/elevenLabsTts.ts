@@ -42,25 +42,104 @@ const ELEVENLABS_API_BASE = 'https://api.elevenlabs.io/v1/text-to-speech';
 const COOLDOWN_MS = 30_000;
 
 const VOICE_PLAN_SKIP_TTL_MS = 5 * 60_000;
+const ACCOUNT_VOICES_CACHE_TTL_MS = 10 * 60_000;
 
 let cooldownUntilMs = 0;
 let lastCooldownReason: ElevenLabsErrorReason | null = null;
 const voicePlanSkipUntil = new Map<string, number>();
 
+interface AccountVoiceCacheEntry {
+  fetchedAt: number;
+  voices: Array<{ voice_id: string; name: string; category?: string; labels?: Record<string, string> }>;
+}
+let accountVoicesCache: AccountVoiceCacheEntry | null = null;
+
 export function resetElevenLabsCooldown(): void {
   cooldownUntilMs = 0;
   lastCooldownReason = null;
   voicePlanSkipUntil.clear();
+  accountVoicesCache = null;
+}
+
+/**
+ * Discovers a voice by name (e.g. "Tara") inside the caller's own ElevenLabs account
+ * via GET /v1/voices (cached for 10 minutes). This guarantees Tara works even when
+ * the user added Tara to their personal ElevenLabs My Voices library with a custom ID
+ * or on free/starter tiers where shared library IDs return 402 voice_plan_required.
+ */
+export async function resolveAccountElevenLabsVoiceId(
+  preferredName = 'tara',
+  options?: { apiKey?: string; fetchImpl?: typeof fetch; bypassCache?: boolean }
+): Promise<{ voiceId: string; voiceName: string } | null> {
+  const apiKey = (options?.apiKey ?? process.env.ELEVENLABS_API_KEY ?? '').trim();
+  if (!apiKey) return null;
+
+  const target = preferredName.trim().toLowerCase();
+  if (!target) return null;
+
+  const now = Date.now();
+  const fetchFn = options?.fetchImpl ?? fetch;
+
+  let voices: Array<{ voice_id: string; name: string; category?: string; labels?: Record<string, string> }> = [];
+  if (
+    !options?.bypassCache &&
+    accountVoicesCache &&
+    now - accountVoicesCache.fetchedAt < ACCOUNT_VOICES_CACHE_TTL_MS
+  ) {
+    voices = accountVoicesCache.voices;
+  } else {
+    try {
+      const res = await fetchFn('https://api.elevenlabs.io/v1/voices', {
+        headers: { 'xi-api-key': apiKey, Accept: 'application/json' },
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!res.ok) return null;
+      const data: any = await res.json();
+      const rawList = Array.isArray(data?.voices) ? data.voices : [];
+      voices = rawList
+        .filter((v: any) => v?.voice_id && v?.name)
+        .map((v: any) => ({
+          voice_id: String(v.voice_id),
+          name: String(v.name),
+          category: v.category ? String(v.category) : undefined,
+          labels: v.labels && typeof v.labels === 'object' ? v.labels : undefined,
+        }));
+      accountVoicesCache = { fetchedAt: now, voices };
+    } catch {
+      return null;
+    }
+  }
+
+  // Exact name match first (e.g. "Tara" or "Tara - Expressive"), then substring match
+  const exact = voices.find((v) => v.name.trim().toLowerCase() === target);
+  if (exact) {
+    return { voiceId: exact.voice_id, voiceName: exact.name };
+  }
+  const startsWith = voices.find((v) => v.name.trim().toLowerCase().startsWith(target));
+  if (startsWith) {
+    return { voiceId: startsWith.voice_id, voiceName: startsWith.name };
+  }
+  const contains = voices.find((v) => v.name.toLowerCase().includes(target));
+  if (contains) {
+    return { voiceId: contains.voice_id, voiceName: contains.name };
+  }
+  return null;
 }
 
 export function getElevenLabsStatus() {
   const configured = Boolean(process.env.ELEVENLABS_API_KEY?.trim());
   const inCooldown = Date.now() < cooldownUntilMs;
+  const cachedTara = accountVoicesCache?.voices.find((v) =>
+    v.name.toLowerCase().includes('tara')
+  );
   return {
     elevenLabsConfigured: configured,
-    voiceName: 'Tara',
-    voiceId: ELEVENLABS_TARA_VOICE_ID,
-    femaleVoice: { name: 'Tara', voiceId: ELEVENLABS_TARA_VOICE_ID },
+    voiceName: cachedTara?.name || 'Tara',
+    voiceId: cachedTara?.voice_id || ELEVENLABS_TARA_VOICE_ID,
+    femaleVoice: {
+      name: cachedTara?.name || 'Tara',
+      voiceId: cachedTara?.voice_id || ELEVENLABS_TARA_VOICE_ID,
+    },
     maleVoice: { name: 'Guddu', voiceId: ELEVENLABS_GUDDU_VOICE_ID },
     primaryModel: ELEVENLABS_PRIMARY_MODEL,
     fastModel: ELEVENLABS_FAST_MODEL,
@@ -189,45 +268,27 @@ export function classifyElevenLabsError(
   return 'bad_response';
 }
 
-function getVoiceSettingsForTone(voiceTone?: string, emotion?: string) {
-  const emo = (emotion || '').toLowerCase();
-
-  // Base expressive emotional presets with calmer, slightly slower natural human cadence
-  let stability = 0.36;
-  let similarity_boost = 0.84;
-  let style = 0.54;
-  let speed = 0.89;
-
+function getVoiceSettingsForTone(voiceTone?: string) {
   if (voiceTone === 'nova-expressive') {
-    stability = 0.31;
-    similarity_boost = 0.85;
-    style = 0.62;
-    speed = 0.92;
-  } else if (voiceTone === 'nova-calm') {
-    stability = 0.44;
-    similarity_boost = 0.82;
-    style = 0.42;
-    speed = 0.86;
+    return {
+      stability: 0.34,
+      similarity_boost: 0.85,
+      style: 0.48,
+      use_speaker_boost: true,
+    };
   }
-
-  // Modulate feelings dynamically according to live conversation emotion
-  if (emo === 'empathetic' || emo === 'sad') {
-    stability = Math.min(stability, 0.33);
-    style = Math.max(style, 0.58);
-    speed = Math.min(speed, 0.86);
-  } else if (emo === 'happy' || emo === 'excited') {
-    stability = Math.min(stability, 0.3);
-    style = Math.max(style, 0.64);
-    speed = Math.min(0.93, speed + 0.03);
-  } else if (emo === 'calm') {
-    speed = Math.min(speed, 0.86);
+  if (voiceTone === 'nova-calm') {
+    return {
+      stability: 0.46,
+      similarity_boost: 0.82,
+      style: 0.28,
+      use_speaker_boost: true,
+    };
   }
-
   return {
-    stability,
-    similarity_boost,
-    style,
-    speed,
+    stability: 0.4,
+    similarity_boost: 0.84,
+    style: 0.36,
     use_speaker_boost: true,
   };
 }
@@ -273,7 +334,7 @@ export async function synthesizeElevenLabsSpeech(
     return { ok: false, reason: 'bad_response' };
   }
 
-  const voiceSettings = getVoiceSettingsForTone(options.voiceTone, options.emotion);
+  const voiceSettings = getVoiceSettingsForTone(options.voiceTone);
   const modelsToTry = fastMode
     ? [ELEVENLABS_FAST_MODEL, ELEVENLABS_PRIMARY_MODEL]
     : [ELEVENLABS_PRIMARY_MODEL, ELEVENLABS_FAST_MODEL];

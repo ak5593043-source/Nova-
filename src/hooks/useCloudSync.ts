@@ -129,9 +129,10 @@ export function useCloudSync({
   const [cloudChatCount, setCloudChatCount] = useState<number>(0);
   const [accountUsage, setAccountUsage] = useState<AccountUsageInfo | null>(null);
 
-  const effectiveOnline = isOnline && !Boolean(settings.offlineMode);
+  // Strictly automatic online detection — never blocked by legacy manual offlineMode flags
+  const effectiveOnline = isOnline;
 
-  // Cleanly pause/resume Firestore background transport when offline or in manual Offline Mode
+  // Cleanly pause/resume Firestore background transport when internet drops/returns
   useEffect(() => {
     void setFirestoreNetworkEnabled(effectiveOnline);
   }, [effectiveOnline]);
@@ -271,12 +272,6 @@ export function useCloudSync({
                 ...(data.emotionalTone ? { emotionalTone: data.emotionalTone } : {}),
                 ...(data.addressUserAs === 'sir' || data.addressUserAs === 'name'
                   ? { addressUserAs: data.addressUserAs }
-                  : {}),
-                ...(data.appMode === 'chat' || data.appMode === 'conversation'
-                  ? { appMode: data.appMode }
-                  : {}),
-                ...(typeof data.offlineMode === 'boolean'
-                  ? { offlineMode: data.offlineMode }
                   : {}),
                 ...(typeof data.chatLockPinHash === 'string' && data.chatLockPinHash
                   ? { chatLockPinHash: data.chatLockPinHash }
@@ -570,12 +565,6 @@ export function useCloudSync({
             ...(data.emotionalTone ? { emotionalTone: data.emotionalTone } : {}),
             ...(data.addressUserAs === 'sir' || data.addressUserAs === 'name'
               ? { addressUserAs: data.addressUserAs }
-              : {}),
-            ...(data.appMode === 'chat' || data.appMode === 'conversation'
-              ? { appMode: data.appMode }
-              : {}),
-            ...(typeof data.offlineMode === 'boolean'
-              ? { offlineMode: data.offlineMode }
               : {}),
             ...(typeof data.chatLockPinHash === 'string' && data.chatLockPinHash
               ? { chatLockPinHash: data.chatLockPinHash }
@@ -906,13 +895,19 @@ export function useCloudSync({
     setAuthBusy(true);
     setSyncError(null);
     try {
+      await setFirestoreNetworkEnabled(true);
       await signInWithGoogleSmart();
     } catch (err: any) {
-      if (err?.code === 'auth/popup-closed-by-user' || err?.code === 'auth/cancelled-popup-request') {
+      const code = String(err?.code || '');
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
         setSyncError(null);
-      } else if (err?.code === 'auth/popup-blocked') {
+      } else if (code === 'auth/popup-blocked') {
         setSyncError('Sign-in popup was blocked by your browser. Please allow popups and try again.');
-      } else if (err?.code === 'auth/network-request-failed') {
+      } else if (code === 'auth/unauthorized-domain') {
+        setSyncError('This domain is not authorized in Firebase Console → Authentication → Settings → Authorized domains.');
+      } else if (code === 'auth/operation-not-allowed') {
+        setSyncError('Google Sign-In is not enabled in Firebase Authentication settings.');
+      } else if (code === 'auth/network-request-failed') {
         setSyncError('Network error while signing in. Check your connection and try again.');
       } else {
         setSyncError(err?.message || 'Google sign-in failed. Please try again.');
@@ -949,12 +944,16 @@ export function useCloudSync({
       saveCachedUserProfile(null);
       window.NovaAndroidBridge?.signOutNative?.();
       await firebaseSignOut(auth);
+      await setFirestoreNetworkEnabled(true);
       await signInWithGoogleSmart();
     } catch (err: any) {
-      if (err?.code === 'auth/popup-closed-by-user' || err?.code === 'auth/cancelled-popup-request') {
+      const code = String(err?.code || '');
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
         setSyncError(null);
-      } else if (err?.code === 'auth/popup-blocked') {
+      } else if (code === 'auth/popup-blocked') {
         setSyncError('Sign-in popup was blocked by your browser. Please allow popups and try again.');
+      } else if (code === 'auth/unauthorized-domain') {
+        setSyncError('This domain is not authorized in Firebase Console → Authentication → Settings → Authorized domains.');
       } else {
         setSyncError(err?.message || 'Could not switch accounts right now.');
       }

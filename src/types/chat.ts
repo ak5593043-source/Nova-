@@ -134,9 +134,7 @@ export type ProviderId =
   | 'openrouter'
   | 'sambanova';
 
-export type ReasoningMode = 'fast' | 'balanced' | 'thinking';
-
-export type AppMode = 'chat' | 'conversation';
+export type ReasoningMode = 'fast' | 'balanced' | 'thinking' | 'emotional' | 'pro';
 
 export type RoutingMode = 'auto' | 'manual';
 
@@ -189,8 +187,6 @@ export interface UserSettings {
   memoryEnabled: boolean;
   reducedMotion: boolean;
   showProviderSwitchNotice: boolean;
-  // Dual workspace mode: ultra-minimal Chat Mode vs full-featured Conversation Mode
-  appMode?: AppMode;
   // Manual Offline Mode toggle (auto-activates whenever internet drops as well)
   offlineMode?: boolean;
   // Normal Mode (false) vs Emotional Mode (true)
@@ -207,7 +203,6 @@ export interface UserSettings {
 export const DEFAULT_SETTINGS: UserSettings = {
   theme: 'dark',
   accentColor: 'ocean',
-  appMode: 'chat',
   offlineMode: false,
   activeCharacter: 'jarvis-female',
   maleVoiceURI: 'elevenlabs:EYuRJHRGEiUhUtCLc33A',
@@ -223,7 +218,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   voiceURI: 'elevenlabs:RDWdsTU6N02BFftbIEAp',
   selectedVoiceId: 'elevenlabs:RDWdsTU6N02BFftbIEAp',
   voiceTone: 'nova-studio',
-  voiceRate: 0.92,
+  voiceRate: 1.0,
   voicePitch: 1.0,
   voiceVolume: 1.0,
   preferNeuralVoice: true,

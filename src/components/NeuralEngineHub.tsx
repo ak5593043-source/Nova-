@@ -18,7 +18,6 @@ import {
 } from 'lucide-react';
 import type { CharacterId } from '../types/character.ts';
 import { CHARACTER_PROFILES } from '../types/character.ts';
-import { getCharacterPortraitUrl } from './character/characterAssets.ts';
 
 export interface HubProviderEntry {
   id: string;
@@ -54,7 +53,7 @@ interface NeuralEngineHubProps {
   testingProviders: Record<string, boolean>;
   testingAllProviders: boolean;
   routingMode?: 'auto' | 'manual';
-  reasoningMode?: 'fast' | 'balanced' | 'thinking';
+  reasoningMode?: 'fast' | 'balanced' | 'thinking' | 'emotional' | 'pro';
   activeModelLabel?: string;
   activeCharacter?: CharacterId;
   theme?: 'light' | 'dark';
@@ -211,7 +210,6 @@ export const NeuralEngineHub: React.FC<NeuralEngineHubProps> = ({
 
   const isDark = theme === 'dark';
   const charProfile = CHARACTER_PROFILES[activeCharacter];
-  const portraitUrl = getCharacterPortraitUrl(activeCharacter);
 
   const providerMap = useMemo(() => {
     const map = new Map<string, HubProviderEntry>();
@@ -317,7 +315,11 @@ export const NeuralEngineHub: React.FC<NeuralEngineHubProps> = ({
       ? 'Fast'
       : reasoningMode === 'thinking'
         ? 'Thinking'
-        : 'Balanced';
+        : reasoningMode === 'emotional'
+          ? 'Emotional'
+          : reasoningMode === 'pro'
+            ? 'NOVA 2.1 Pro'
+            : 'Balanced';
 
   return (
     <div
@@ -574,29 +576,23 @@ export const NeuralEngineHub: React.FC<NeuralEngineHubProps> = ({
               </span>
             </div>
 
-            {/* Detailed Ethereal Portrait Floating Seamlessly on Surface */}
+            {/* Geometric NOVA 2.1 Pro Neural Core Emblem (Character-Free) */}
             <div className="relative z-10 flex h-[222px] items-center justify-center px-1">
               <div
-                className="relative h-[206px] w-[206px] sm:h-[222px] sm:w-[222px] flex items-center justify-center"
+                className="relative flex h-[164px] w-[164px] sm:h-[184px] sm:w-[184px] flex-col items-center justify-center rounded-full border border-cyan-400/35 bg-gradient-to-br from-cyan-500/15 via-sky-500/10 to-violet-500/15 shadow-[0_0_40px_rgba(34,211,238,0.22)]"
                 style={{
                   animation: reducedMotion ? 'none' : 'novaFloatCore 5.8s ease-in-out infinite',
                 }}
               >
-                <img
-                  src={portraitUrl}
-                  alt={`${charProfile.name} Ethereal Neural Core`}
-                  className="h-full w-full object-contain select-none pointer-events-none"
-                  style={{
-                    mixBlendMode: isDark ? 'screen' : 'multiply',
-                    maskImage:
-                      'radial-gradient(circle at 50% 48%, rgba(0,0,0,1) 50%, rgba(0,0,0,0.52) 72%, rgba(0,0,0,0) 94%)',
-                    WebkitMaskImage:
-                      'radial-gradient(circle at 50% 48%, rgba(0,0,0,1) 50%, rgba(0,0,0,0.52) 72%, rgba(0,0,0,0) 94%)',
-                    filter: isDark
-                      ? `drop-shadow(0 0 18px ${selectedAccent}44) brightness(1.06) contrast(1.06)`
-                      : `invert(1) hue-rotate(185deg) saturate(1.38) contrast(1.06) drop-shadow(0 0 12px ${selectedAccent}30)`,
-                  }}
-                />
+                <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-cyan-500/20 text-cyan-600 dark:text-cyan-300 shadow-[0_0_24px_rgba(34,211,238,0.3)]">
+                  <Cpu className="h-8 w-8" />
+                </div>
+                <span className="mt-3 text-[12px] font-bold tracking-[0.14em] uppercase text-[#0F172A] dark:text-white">
+                  NOVA 2.1 Pro
+                </span>
+                <span className="mt-0.5 text-[10px] font-medium text-[#64748B] dark:text-cyan-200/80">
+                  {reasoningLabel} Engine
+                </span>
               </div>
             </div>
 

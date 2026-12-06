@@ -26,7 +26,7 @@ export interface ProviderConnectionTestResult {
   testedAt: number;
 }
 
-export type ReasoningMode = 'fast' | 'balanced' | 'thinking';
+export type ReasoningMode = 'fast' | 'balanced' | 'thinking' | 'emotional' | 'pro';
 
 export type RoutingMode = 'auto' | 'manual';
 

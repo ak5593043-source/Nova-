@@ -290,7 +290,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
 
   const hasTypedOrAttached = displayValue.trim().length > 0 || attachedFiles.length > 0;
   const canSend = hasTypedOrAttached && !isStreaming && !isUploadingFile;
-  const isThinkingActive = reasoningMode === 'thinking';
+  const isThinkingActive = reasoningMode === 'thinking' || reasoningMode === 'pro';
 
   return (
     <div className="pointer-events-none absolute bottom-0 left-0 right-0 z-30 w-full px-2 sm:px-4 pb-[max(0.85rem,calc(env(safe-area-inset-bottom)+0.55rem))] sm:pb-6 pt-1.5">

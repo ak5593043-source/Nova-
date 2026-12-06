@@ -19,8 +19,6 @@ import {
   Loader2,
   LogIn,
   Brain,
-  WifiOff,
-  Wifi,
 } from 'lucide-react';
 import { Conversation, ThemeMode } from '../types/chat.ts';
 import {
@@ -29,10 +27,7 @@ import {
   type SidebarViewTab,
 } from '../utils/chatVault.ts';
 import type { CloudSyncState } from '../hooks/useCloudSync.ts';
-import type { CharacterId } from '../types/character.ts';
-import type { OfflineModelState } from '../utils/offlineAiEngine.ts';
 import { PWAInstallButton } from './PWAInstallButton.tsx';
-import { triggerHaptic, HAPTIC_PATTERNS } from '../utils/haptics.ts';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -56,12 +51,7 @@ interface SidebarProps {
     photoURL?: string | null;
   } | null;
   cloudSyncState?: CloudSyncState;
-  activeCharacter?: CharacterId;
-  onSwitchCharacter?: (next: CharacterId) => void;
-  offlineMode?: boolean;
   isOnline?: boolean;
-  offlineModelState?: OfflineModelState;
-  onToggleOfflineMode?: () => void;
 }
 
 /**
@@ -88,12 +78,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onClearAllConversations,
   cloudUser,
   cloudSyncState = 'signed-out',
-  activeCharacter = 'jarvis-male',
-  onSwitchCharacter,
-  offlineMode = false,
-  isOnline = true,
-  offlineModelState,
-  onToggleOfflineMode,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTab, setActiveTab] = useState<SidebarViewTab>('active');
@@ -143,8 +127,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="flex items-center justify-between px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-3">
           <div className="flex items-center gap-2">
             <span className="h-2.5 w-2.5 rounded-full bg-cyan-400 shadow-[0_0_10px_rgba(34,211,238,0.85)]" />
-            <span className="text-sm font-bold tracking-[0.22em] text-[#18181B] dark:text-[#F4F4F5] select-none">
-              {activeCharacter === 'jarvis-male' ? 'JARVIS' : 'NOVA'}
+            <span className="text-sm font-bold tracking-[0.14em] text-[#18181B] dark:text-[#F4F4F5] select-none">
+              NOVA 2.1 Pro
             </span>
           </div>
           <button
@@ -157,7 +141,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
         </div>
 
-        {/* New Chat + Quick Companion Switch */}
+        {/* New Chat Button */}
         <div className="px-3 pb-2.5 space-y-2">
           <button
             type="button"
@@ -170,73 +154,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <Plus className="h-4 w-4" />
             <span>New Chat</span>
           </button>
-
-          {onSwitchCharacter && (
-            <div className="grid grid-cols-2 gap-1 rounded-xl bg-[#E7E5E4]/80 dark:bg-[#0B1420] p-1 border border-transparent dark:border-cyan-500/12">
-              <button
-                type="button"
-                onClick={() => {
-                  triggerHaptic(HAPTIC_PATTERNS.sendOrb);
-                  onSwitchCharacter('jarvis-male');
-                }}
-                className={`rounded-lg py-1.5 text-[11.5px] font-semibold transition-all cursor-pointer ${
-                  activeCharacter === 'jarvis-male'
-                    ? 'bg-white dark:bg-[#18B6E8] text-[#0F172A] dark:text-[#020617] shadow-xs'
-                    : 'text-[#52525B] dark:text-slate-400 hover:text-[#18181B] dark:hover:text-white'
-                }`}
-              >
-                Jarvis · Male
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  triggerHaptic(HAPTIC_PATTERNS.sendOrb);
-                  onSwitchCharacter('jarvis-female');
-                }}
-                className={`rounded-lg py-1.5 text-[11.5px] font-semibold transition-all cursor-pointer ${
-                  activeCharacter === 'jarvis-female'
-                    ? 'bg-white dark:bg-[#5CE1E6] text-[#0F172A] dark:text-[#020617] shadow-xs'
-                    : 'text-[#52525B] dark:text-slate-400 hover:text-[#18181B] dark:hover:text-white'
-                }`}
-              >
-                NOVA · Female
-              </button>
-            </div>
-          )}
-
-          {onToggleOfflineMode && (
-            <button
-              type="button"
-              data-testid="sidebar-offline-toggle"
-              onClick={() => {
-                triggerHaptic(HAPTIC_PATTERNS.sendOrb);
-                onToggleOfflineMode();
-              }}
-              className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-all cursor-pointer ${
-                offlineMode || !isOnline
-                  ? 'border-amber-500/40 bg-amber-500/12 text-amber-700 dark:text-amber-300'
-                  : 'border-[#E7E5E4] dark:border-cyan-500/15 bg-white dark:bg-[#0B1420] text-[#18181B] dark:text-[#F4F4F5] hover:border-cyan-500/40'
-              }`}
-            >
-              <span className="flex items-center gap-2 min-w-0">
-                {offlineMode || !isOnline ? (
-                  <WifiOff className="h-3.5 w-3.5 shrink-0" />
-                ) : (
-                  <Wifi className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
-                )}
-                <span className="truncate">
-                  {offlineMode || !isOnline ? 'Offline AI Mode · ON' : 'Offline AI Mode'}
-                </span>
-              </span>
-              <span className="text-[10.5px] opacity-80 shrink-0">
-                {offlineModelState?.status === 'ready' || offlineModelState?.status === 'cached'
-                  ? offlineModelState.activeModelShortName || 'Offline Ready'
-                  : offlineModelState?.status === 'downloading'
-                  ? `${offlineModelState.progress}%`
-                  : 'Off'}
-              </span>
-            </button>
-          )}
         </div>
 
         {/* Search Input */}

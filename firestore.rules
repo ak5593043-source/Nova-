@@ -12,10 +12,6 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
-    }
-
     function isOwner(userId) {
       return isSignedIn() && request.auth.uid == userId;
     }
@@ -52,7 +48,7 @@ service cloud.firestore {
     }
 
     function isValidReasoningMode(val) {
-      return val is string && val.size() <= 16 && val in ['fast', 'balanced', 'thinking'];
+      return val is string && val.size() <= 16 && val in ['fast', 'balanced', 'thinking', 'emotional', 'pro'];
     }
 
     function isValidProvider(val) {
@@ -84,7 +80,7 @@ service cloud.firestore {
     }
 
     function isValidEmotionalTone(val) {
-      return val is string && val.size() <= 20 && val in ['empathetic', 'cheerful', 'calm', 'poetic'];
+      return val is string && val.size() <= 20 && val in ['empathetic', 'happy', 'calm', 'curious', 'focused', 'excited', 'cheerful', 'poetic'];
     }
 
     function isValidAddressUserAs(val) {
@@ -132,7 +128,7 @@ service cloud.firestore {
         && data.uid == userId
         && data.displayName is string && data.displayName.size() <= 120
         && data.email is string && data.email.size() <= 254
-        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 1000))
         && isValidTheme(data.theme)
         && isValidAccentColor(data.accentColor)
         && (!('language' in data) || isValidLanguage(data.language))
@@ -227,14 +223,14 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
       allow list: if false;
 
-      allow create: if isVerifiedUser()
+      allow create: if isSignedIn()
         && isValidId(userId)
         && isOwner(userId)
         && isValidUserProfile(incoming(), userId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if isVerifiedUser()
+      allow update: if isSignedIn()
         && isValidId(userId)
         && isOwner(userId)
         && isValidUserProfile(incoming(), userId)
@@ -259,7 +255,7 @@ service cloud.firestore {
           ])
         );
 
-      allow delete: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
+      allow delete: if isSignedIn() && isValidId(userId) && isOwner(userId);
 
       // 7. Private Cloud-Synced Conversations (/users/{userId}/conversations/{conversationId})
       match /conversations/{conversationId} {
@@ -275,7 +271,7 @@ service cloud.firestore {
           && resource.data.userId == request.auth.uid;
 
         // Master Gate: parent /users/{userId} must exist before creating conversations
-        allow create: if isVerifiedUser()
+        allow create: if isSignedIn()
           && isValidId(userId)
           && isValidId(conversationId)
           && isOwner(userId)
@@ -284,7 +280,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && exists(/databases/$(database)/documents/users/$(userId));
 
-        allow update: if isVerifiedUser()
+        allow update: if isSignedIn()
           && isValidId(userId)
           && isValidId(conversationId)
           && isOwner(userId)
@@ -302,7 +298,7 @@ service cloud.firestore {
           )
           && exists(/databases/$(database)/documents/users/$(userId));
 
-        allow delete: if isVerifiedUser()
+        allow delete: if isSignedIn()
           && isValidId(userId)
           && isValidId(conversationId)
           && isOwner(userId)
@@ -321,7 +317,7 @@ service cloud.firestore {
           && isOwner(userId)
           && resource.data.userId == request.auth.uid;
 
-        allow create: if isVerifiedUser()
+        allow create: if isSignedIn()
           && isValidId(userId)
           && isValidId(memoryId)
           && isOwner(userId)
@@ -330,7 +326,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && exists(/databases/$(database)/documents/users/$(userId));
 
-        allow update: if isVerifiedUser()
+        allow update: if isSignedIn()
           && isValidId(userId)
           && isValidId(memoryId)
           && isOwner(userId)
@@ -348,7 +344,7 @@ service cloud.firestore {
           )
           && exists(/databases/$(database)/documents/users/$(userId));
 
-        allow delete: if isVerifiedUser()
+        allow delete: if isSignedIn()
           && isValidId(userId)
           && isValidId(memoryId)
           && isOwner(userId)

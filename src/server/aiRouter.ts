@@ -202,6 +202,8 @@ export function routeChatRequest(input: SmartRouteInput): SmartRouteDecision {
   const isFastVoiceConversation =
     isVoiceMode &&
     reasoningMode !== 'thinking' &&
+    reasoningMode !== 'pro' &&
+    reasoningMode !== 'emotional' &&
     !codingAnalysis.isCoding &&
     !mathAnalysis.isMath &&
     !isExplicitComplexTask &&
@@ -216,6 +218,8 @@ export function routeChatRequest(input: SmartRouteInput): SmartRouteDecision {
     category = 'simple';
   } else if (
     reasoningMode !== 'thinking' &&
+    reasoningMode !== 'pro' &&
+    reasoningMode !== 'emotional' &&
     !isDeepResearch &&
     !isLongContext &&
     SIMPLE_PROMPT_RE.test(lastUserText)
@@ -225,13 +229,17 @@ export function routeChatRequest(input: SmartRouteInput): SmartRouteDecision {
     category = 'complex';
   }
 
-  // 4. Determine effective reasoning mode
+  // 4. Determine effective reasoning mode (respects all 5 NOVA 2.1 Pro modes end-to-end)
   const effectiveReasoningMode: ReasoningMode =
-    isFastVoiceConversation
-      ? 'fast'
+    reasoningMode === 'pro'
+      ? 'pro'
+      : reasoningMode === 'emotional'
+      ? 'emotional'
       : reasoningMode === 'thinking'
       ? 'thinking'
       : reasoningMode === 'fast'
+      ? 'fast'
+      : isFastVoiceConversation
       ? 'fast'
       : isDeepResearch ||
         category === 'math_science' ||
@@ -243,22 +251,25 @@ export function routeChatRequest(input: SmartRouteInput): SmartRouteDecision {
       : 'balanced';
 
   const tier: 'voice' | 'fast' | 'balanced' | 'reasoning' =
-    isFastVoiceConversation
-      ? 'voice'
-      : effectiveReasoningMode === 'thinking'
+    effectiveReasoningMode === 'pro' || effectiveReasoningMode === 'thinking'
       ? 'reasoning'
+      : effectiveReasoningMode === 'emotional'
+      ? 'balanced'
+      : isFastVoiceConversation
+      ? 'voice'
       : effectiveReasoningMode === 'fast'
       ? 'fast'
       : 'balanced';
 
   // 5. Smart Single-Target Primary Provider Selection
-  //    - Groq: fast everyday, voice, casual, standard balanced chats
-  //    - Gemini: complex reasoning, deep research synthesis, long context (>12K chars)
+  //    - Fast / Balanced / Emotional / Voice: Groq flagship first (ultra-low latency + expressive)
+  //    - Thinking / Pro / Deep Research / Long Context: Gemini flagship reasoning first
   const shouldPreferGeminiForTask =
     !isFastVoiceConversation &&
     (isDeepResearch ||
       isLongContext ||
-      effectiveReasoningMode === 'thinking');
+      effectiveReasoningMode === 'thinking' ||
+      effectiveReasoningMode === 'pro');
 
   const explicitProvider =
     preferredProvider && preferredProvider !== 'auto'
@@ -286,34 +297,48 @@ export function routeChatRequest(input: SmartRouteInput): SmartRouteDecision {
         : 'groq';
     candidates = buildCandidatesForTier(tier, primaryProvider);
 
-    const reasonMap: Record<RouteTaskCategory, string> = {
-      simple: isFastVoiceConversation
-        ? 'Voice mode → Ultra-Fast Groq Instant (auto-failover: Gemini → Mistral → Pollinations)'
-        : 'Fast everyday query → Groq (auto-failover: Gemini → Mistral → Pollinations)',
-      complex: isDeepResearch
-        ? 'Deep research synthesis → Gemini Reasoning (auto-failover: Groq → Mistral → Pollinations)'
-        : isLongContext
-        ? 'Long-context conversation → Gemini 1M Context (auto-failover: Groq → Mistral → Pollinations)'
-        : effectiveReasoningMode === 'thinking'
-        ? 'Complex reasoning → Gemini (auto-failover: Groq → Mistral → Pollinations)'
-        : 'Everyday balanced chat → Groq (auto-failover: Gemini → Mistral → Pollinations)',
-      math_science:
-        'Math & Science reasoning → Gemini (auto-failover: Groq → Mistral → Pollinations)',
-      coding: codingAnalysis.isHardCoding
-        ? 'Complex coding → Gemini Reasoning (auto-failover: Groq → Mistral → Pollinations)'
-        : 'Fast coding → Groq (auto-failover: Gemini → Mistral → Pollinations)',
-      vision: 'Vision understanding → Gemini Multimodal (auto-failover: Groq → Mistral)',
-      image_gen: 'Image generation → Free SD 3.5 Turbo (auto-failover: Z-Image Turbo → AI Horde)',
-    };
-    routingReason = reasonMap[category];
+    if (effectiveReasoningMode === 'pro') {
+      routingReason =
+        'NOVA 2.1 Pro Flagship Mode → Gemini Pro Intelligence (auto-failover: Groq 120B → Mistral → Pollinations)';
+    } else if (effectiveReasoningMode === 'emotional') {
+      routingReason =
+        'Emotional Companion Mode → Expressive High-EQ Engine (auto-failover: Gemini → Mistral → Pollinations)';
+    } else {
+      const reasonMap: Record<RouteTaskCategory, string> = {
+        simple: isFastVoiceConversation
+          ? 'Voice mode → Ultra-Fast Groq Instant (auto-failover: Gemini → Mistral → Pollinations)'
+          : 'Fast everyday query → Groq (auto-failover: Gemini → Mistral → Pollinations)',
+        complex: isDeepResearch
+          ? 'Deep research synthesis → Gemini Reasoning (auto-failover: Groq → Mistral → Pollinations)'
+          : isLongContext
+          ? 'Long-context conversation → Gemini 1M Context (auto-failover: Groq → Mistral → Pollinations)'
+          : effectiveReasoningMode === 'thinking'
+          ? 'Complex reasoning → Gemini (auto-failover: Groq → Mistral → Pollinations)'
+          : 'Everyday balanced chat → Groq (auto-failover: Gemini → Mistral → Pollinations)',
+        math_science:
+          'Math & Science reasoning → Gemini (auto-failover: Groq → Mistral → Pollinations)',
+        coding: codingAnalysis.isHardCoding
+          ? 'Complex coding → Gemini Reasoning (auto-failover: Groq → Mistral → Pollinations)'
+          : 'Fast coding → Groq (auto-failover: Gemini → Mistral → Pollinations)',
+        vision: 'Vision understanding → Gemini Multimodal (auto-failover: Groq → Mistral)',
+        image_gen: 'Image generation → Free SD 3.5 Turbo (auto-failover: Z-Image Turbo → AI Horde)',
+      };
+      routingReason = reasonMap[category];
+    }
   }
 
   const recommendedTemperature = codingAnalysis.isCoding
     ? Math.min(codingAnalysis.recommendedTemperature, 0.25)
     : mathAnalysis.isMath
     ? mathAnalysis.recommendedTemperature
+    : effectiveReasoningMode === 'emotional'
+    ? 0.84
+    : effectiveReasoningMode === 'pro'
+    ? 0.42
     : effectiveReasoningMode === 'thinking' || isDeepResearch
-    ? 0.35
+    ? 0.32
+    : effectiveReasoningMode === 'fast'
+    ? 0.55
     : 0.7;
 
   return {

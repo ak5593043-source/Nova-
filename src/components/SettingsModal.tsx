@@ -37,6 +37,7 @@ import {
   Sliders,
   WifiOff,
   Download,
+  Crown,
 } from 'lucide-react';
 import {
   UserSettings,
@@ -943,12 +944,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onRefresh={() => void fetchProviderStatus()}
                 />
 
-                {/* Offline AI & On-Device Model Manager (Qwen 2.5 0.5B + Offline TTS) */}
+                {/* Automatic Offline AI & On-Device Model Manager (Activates automatically when internet is unavailable) */}
                 <OfflineAiSettingsSection
-                  offlineMode={Boolean(localSettings.offlineMode)}
-                  onToggleOfflineMode={(next) =>
-                    setLocalSettings((prev) => ({ ...prev, offlineMode: next }))
-                  }
+                  isOnline={isOnline}
                   activeCharacter={resolveCharacterId(localSettings.activeCharacter)}
                   addressUserAs={localSettings.addressUserAs || 'name'}
                 />
@@ -1052,16 +1050,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {/* Reasoning Mode: Fast / Balanced / Thinking */}
                   <div>
                     <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#71717A] dark:text-[#9CA3AF] mb-1.5">
-                      Reasoning &amp; Speed Mode
+                      NOVA 2.1 Pro Intelligence Mode
                     </label>
-                    <div className="grid grid-cols-3 gap-2">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                       {(
                         [
                           {
                             id: 'fast' as ReasoningMode,
                             label: 'Fast',
                             icon: Zap,
-                            desc: 'Quick replies',
+                            desc: 'Instant quick replies',
                             iconBg: 'bg-amber-500/15 text-amber-600 dark:text-amber-300',
                             activeCls: 'border-amber-400 dark:border-amber-500/70 bg-amber-500/10 dark:bg-amber-500/15',
                           },
@@ -1081,6 +1079,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             iconBg: 'bg-violet-500/15 text-violet-600 dark:text-violet-300',
                             activeCls: 'border-violet-400 dark:border-violet-500/70 bg-violet-500/10 dark:bg-violet-500/15',
                           },
+                          {
+                            id: 'emotional' as ReasoningMode,
+                            label: 'Emotional',
+                            icon: Heart,
+                            desc: 'Warm human companion',
+                            iconBg: 'bg-rose-500/15 text-rose-600 dark:text-rose-300',
+                            activeCls: 'border-rose-400 dark:border-rose-500/70 bg-rose-500/10 dark:bg-rose-500/15',
+                          },
+                          {
+                            id: 'pro' as ReasoningMode,
+                            label: 'Pro',
+                            icon: Crown,
+                            desc: 'NOVA 2.1 Pro flagship',
+                            iconBg: 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300',
+                            activeCls: 'border-cyan-400 dark:border-cyan-500/70 bg-cyan-500/10 dark:bg-cyan-500/15',
+                          },
                         ]
                       ).map((mode) => {
                         const ModeIcon = mode.icon;
@@ -1090,7 +1104,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             key={mode.id}
                             type="button"
                             data-testid={`reasoning-mode-${mode.id}`}
-                            onClick={() => setLocalSettings((prev) => ({ ...prev, reasoningMode: mode.id }))}
+                            onClick={() =>
+                              setLocalSettings((prev) => ({
+                                ...prev,
+                                reasoningMode: mode.id,
+                                emotionalMode: mode.id === 'emotional',
+                              }))
+                            }
                             className={`flex flex-col items-start rounded-xl border p-2.5 text-left transition-all cursor-pointer ${
                               selected
                                 ? mode.activeCls
@@ -2750,15 +2770,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 };
 
 interface OfflineAiSettingsSectionProps {
-  offlineMode: boolean;
-  onToggleOfflineMode: (next: boolean) => void;
+  isOnline?: boolean;
   activeCharacter: CharacterId;
   addressUserAs: 'name' | 'sir';
 }
 
 const OfflineAiSettingsSection: React.FC<OfflineAiSettingsSectionProps> = ({
-  offlineMode,
-  onToggleOfflineMode,
+  isOnline = true,
   activeCharacter,
   addressUserAs,
 }) => {
@@ -2865,39 +2883,27 @@ const OfflineAiSettingsSection: React.FC<OfflineAiSettingsSectionProps> = ({
     >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <WifiOff className="h-4 w-4 text-amber-500 shrink-0" />
             <h4 className="text-sm font-semibold text-[#18181B] dark:text-white">
-              Offline AI Engines &amp; On-Device Voice
+              Automatic Offline AI Engines
             </h4>
+            <span
+              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                isOnline
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+              }`}
+            >
+              {isOnline ? 'Online · Auto-Standby' : 'Offline Active'}
+            </span>
           </div>
           <p className="mt-1 text-xs text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
-            100% free open-source offline AI models. Download any 1 or all 3 once on Wi-Fi and chat
-            or ask questions anytime with zero internet ({downloadedCount}/3 downloaded).
+            NOVA runs Online automatically when internet is available and switches automatically to
+            these 100% free downloaded on-device models whenever internet drops ({downloadedCount}/3
+            downloaded).
           </p>
         </div>
-
-        <button
-          type="button"
-          role="switch"
-          aria-checked={offlineMode}
-          onClick={() => {
-            triggerHaptic(HAPTIC_PATTERNS.sendOrb);
-            onToggleOfflineMode(!offlineMode);
-          }}
-          className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-            offlineMode
-              ? 'bg-amber-500'
-              : 'bg-black/15 dark:bg-white/15'
-          }`}
-          title={offlineMode ? 'Turn off Offline Mode' : 'Turn on Offline Mode'}
-        >
-          <span
-            className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${
-              offlineMode ? 'translate-x-6' : 'translate-x-1'
-            }`}
-          />
-        </button>
       </div>
 
       {/* 3 Free Downloadable On-Device Offline AI Engines */}

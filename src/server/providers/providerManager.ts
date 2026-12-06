@@ -474,8 +474,14 @@ export class AIProviderManager {
         req.onStatus?.(
           isFailover
             ? 'Switching backup engine...'
+            : req.reasoningMode === 'pro'
+            ? 'NOVA 2.1 Pro analyzing...'
             : req.reasoningMode === 'thinking'
             ? 'Thinking deeply...'
+            : req.reasoningMode === 'emotional'
+            ? 'Connecting emotionally...'
+            : req.reasoningMode === 'fast'
+            ? 'Answering fast...'
             : 'Preparing answer...'
         );
 

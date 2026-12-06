@@ -26,7 +26,7 @@
         "photoURL": {
           "type": "string",
           "description": "Optional user profile photo URL.",
-          "maxLength": 500
+          "maxLength": 1000
         },
         "theme": {
           "type": "string",
@@ -72,8 +72,8 @@
         },
         "reasoningMode": {
           "type": "string",
-          "enum": ["fast", "balanced", "thinking"],
-          "description": "Preferred AI speed vs advanced thinking mode.",
+          "enum": ["fast", "balanced", "thinking", "emotional", "pro"],
+          "description": "Preferred NOVA 2.1 Pro intelligence mode (fast, balanced, thinking, emotional, or pro).",
           "maxLength": 16
         },
         "preferredProvider": {
@@ -165,7 +165,7 @@
         },
         "emotionalTone": {
           "type": "string",
-          "enum": ["empathetic", "cheerful", "calm", "poetic"],
+          "enum": ["empathetic", "happy", "calm", "curious", "focused", "excited", "cheerful", "poetic"],
           "description": "Emotional Mode tone style.",
           "maxLength": 20
         },

@@ -100,6 +100,7 @@ export function classifyQuestion(input: ClassifyQuestionInput): QuestionClassifi
   // 2. SIMPLE — instant primary Groq model only (zero Council overhead)
   if (
     reasoningMode !== 'thinking' &&
+    reasoningMode !== 'pro' &&
     webSearchMode === 'none' &&
     (SIMPLE_GREETING_RE.test(lastUserText) ||
       TRIVIAL_ARITHMETIC_RE.test(lastUserText) ||
@@ -119,7 +120,7 @@ export function classifyQuestion(input: ClassifyQuestionInput): QuestionClassifi
 
   const codingAnalysis = analyzeCodingTask(messages);
   const mathAnalysis = analyzeMathTask(messages);
-  const isThinkingForced = reasoningMode === 'thinking';
+  const isThinkingForced = reasoningMode === 'thinking' || reasoningMode === 'pro';
   const isExpertSignal = EXPERT_COMPLEXITY_RE.test(lastUserText) || isThinkingForced;
   const isComplexSignal =
     COMPLEX_GENERAL_RE.test(lastUserText) || wordCount >= 28 || lastUserText.includes('\n');
