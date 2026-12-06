@@ -110,9 +110,9 @@ jobs:
           fi
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
-          BUILD_CONFIG_FILE="app/build/generated/source/buildConfig/debug/com/nova/assistant/BuildConfig.java"
+          BUILD_CONFIG_FILE="app/build/generated/source/buildConfig/debug/com/nova/pro/assistant/BuildConfig.java"
           if [ ! -f "$BUILD_CONFIG_FILE" ]; then
-            echo "::error::Missing generated BuildConfig.java"
+            echo "::error::Missing generated BuildConfig.java at $BUILD_CONFIG_FILE"
             exit 1
           fi
           if grep -qE 'GOOGLE_WEB_CLIENT_ID = ""' "$BUILD_CONFIG_FILE"; then
