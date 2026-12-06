@@ -67,6 +67,7 @@ export function useSpeech(options?: {
   pitch?: number;
   volume?: number;
   preferNeuralVoice?: boolean;
+  autoVoicePrecision?: boolean;
   isOnline?: boolean;
   offlineMode?: boolean;
   onTranscriptComplete?: (transcript: string) => void;
@@ -156,6 +157,8 @@ export function useSpeech(options?: {
   volumeRef.current = volume;
   const preferNeuralRef = useRef(preferNeural);
   preferNeuralRef.current = preferNeural;
+  const autoVoicePrecisionRef = useRef<boolean>(options?.autoVoicePrecision !== false);
+  autoVoicePrecisionRef.current = options?.autoVoicePrecision !== false;
   const voiceURIRef = useRef(options?.voiceURI);
   voiceURIRef.current = options?.voiceURI;
   const voiceToneRef = useRef(options?.voiceTone);
@@ -1189,6 +1192,7 @@ export function useSpeech(options?: {
             audioBase64: base64,
             mimeType: mimeType || 'audio/webm',
             language: languageRef.current,
+            autoPrecision: autoVoicePrecisionRef.current,
           }),
         });
 
@@ -1297,10 +1301,11 @@ export function useSpeech(options?: {
     lastSpeechAtRef.current = Date.now();
 
     try {
-      // Crystal-clear mobile voice capture (32 kbps mono + echo/noise cancellation + AGC)
+      // Crystal-clear mobile voice capture (16kHz speech-optimized mono + echo/noise cancellation + AGC)
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
           channelCount: 1,
+          sampleRate: { ideal: 16000 },
           echoCancellation: true,
           noiseSuppression: true,
           autoGainControl: true,

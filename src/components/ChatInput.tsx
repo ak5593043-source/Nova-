@@ -220,7 +220,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
     const el = textareaRef.current;
     if (el) {
       el.style.height = 'auto';
-      const maxH = 164;
+      const maxH = 188;
       el.style.height = `${Math.min(el.scrollHeight, maxH)}px`;
     }
   }, [input, interimTranscript]);
@@ -293,8 +293,11 @@ export const ChatInput: React.FC<ChatInputProps> = ({
   const isThinkingActive = reasoningMode === 'thinking' || reasoningMode === 'pro';
 
   return (
-    <div className="pointer-events-none absolute bottom-0 left-0 right-0 z-30 w-full px-2 sm:px-4 pb-[max(0.85rem,calc(env(safe-area-inset-bottom)+0.55rem))] sm:pb-6 pt-1.5">
-      <div className="mx-auto max-w-[760px]">
+    <div
+      style={{ paddingBottom: 'max(0.75rem, calc(env(safe-area-inset-bottom) + 0.45rem))' }}
+      className="pointer-events-none shrink-0 relative z-30 w-full px-1.5 sm:px-4 pt-1.5"
+    >
+      <div className="mx-auto w-full max-w-[960px]">
         {/* Upload error notice */}
         {uploadError && (
           <div className="pointer-events-auto mb-2 flex items-center justify-between rounded-full bg-red-50/90 dark:bg-red-950/75 backdrop-blur-xl border border-red-200 dark:border-red-900/60 px-4 py-1.5 text-xs text-red-700 dark:text-red-300 shadow-sm">
@@ -394,8 +397,8 @@ export const ChatInput: React.FC<ChatInputProps> = ({
         )}
 
         {/* Glowing Transparent Liquid-Glass Composer Pill + Separate Right Glowing Orb */}
-        <div className="pointer-events-auto relative flex items-end gap-2">
-          {/* Wider, Roomier Transparent Glowing Liquid-Glass Writing Bar: [+] Input [Mic] */}
+        <div className="pointer-events-auto relative flex items-end gap-1.5 sm:gap-2">
+          {/* Wider, Longer Transparent Glowing Liquid-Glass Writing Bar: [+] Input [Mic] */}
           <div
             data-testid="chat-composer"
             onClick={(e) => {
@@ -405,7 +408,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
                 focusComposerAndOpenKeyboard.current({ fromNative: false, trustedGesture: true });
               }
             }}
-            className="nova-composer-raised backdrop-blur-xl relative flex flex-1 min-w-0 min-h-[56px] items-end gap-1 rounded-[28px] px-2 py-[7px] transition-all duration-200"
+            className="nova-composer-raised backdrop-blur-xl relative flex flex-1 min-w-0 min-h-[60px] items-end gap-1 rounded-[30px] px-2.5 py-[8px] transition-all duration-200"
           >
             <input
               ref={fileInputRef}
@@ -544,7 +547,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
               }
               disabled={disabled}
               aria-label="Type a message"
-              className="flex-1 min-w-0 resize-none bg-transparent px-2.5 py-[10px] text-[15.5px] text-[#18181B] dark:text-white placeholder-[#71717A] dark:placeholder-white/55 focus:outline-none leading-[22px] max-h-[164px]"
+              className="flex-1 min-w-0 resize-none bg-transparent px-3 py-[11px] text-[15.5px] text-[#18181B] dark:text-white placeholder-[#71717A] dark:placeholder-white/55 focus:outline-none leading-[22px] max-h-[188px]"
             />
 
             {/* Right Inside Bar: Voice Dictation Mic */}

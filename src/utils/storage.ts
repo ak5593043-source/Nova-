@@ -117,8 +117,17 @@ export function loadSettings(accountId?: string | null): UserSettings {
     if (merged.routingMode !== 'auto' && merged.routingMode !== 'manual') {
       merged.routingMode = 'auto';
     }
-    if (merged.reasoningMode !== 'fast' && merged.reasoningMode !== 'balanced' && merged.reasoningMode !== 'thinking') {
+    if (
+      merged.reasoningMode !== 'fast' &&
+      merged.reasoningMode !== 'balanced' &&
+      merged.reasoningMode !== 'thinking' &&
+      merged.reasoningMode !== 'emotional' &&
+      merged.reasoningMode !== 'pro'
+    ) {
       merged.reasoningMode = 'balanced';
+    }
+    if (typeof merged.autoVoicePrecision !== 'boolean') {
+      merged.autoVoicePrecision = true;
     }
 
     // Normalize & migrate legacy string[] memories into Smart Memory 2.0 items

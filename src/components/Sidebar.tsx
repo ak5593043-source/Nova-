@@ -27,7 +27,6 @@ import {
   type SidebarViewTab,
 } from '../utils/chatVault.ts';
 import type { CloudSyncState } from '../hooks/useCloudSync.ts';
-import { PWAInstallButton } from './PWAInstallButton.tsx';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -357,9 +356,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
         </div>
 
-        {/* Clean Footer: Phone Install + Smart Memory + Account + Theme + Settings */}
+        {/* Clean Footer: Smart Memory + Account + Theme + Settings */}
         <div className="border-t border-[#E7E5E4] dark:border-cyan-500/15 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] space-y-2">
-          <PWAInstallButton compact />
 
           <button
             type="button"

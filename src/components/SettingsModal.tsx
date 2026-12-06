@@ -74,7 +74,6 @@ import { upsertSmartMemory, normalizeSmartMemories } from '../utils/smartMemory.
 import type { CloudSyncState, AccountUsageInfo } from '../hooks/useCloudSync.ts';
 import type { CharacterId } from '../types/character.ts';
 import { CHARACTER_PROFILES, resolveCharacterId } from '../types/character.ts';
-import { PWAInstallButton } from './PWAInstallButton.tsx';
 import {
   offlineAiController,
   OFFLINE_ENGINE_CATALOG,
@@ -1584,6 +1583,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* ACCOUNT & CLOUD SYNC TAB */}
           {activeTab === 'account' && (
             <div data-testid="account-sync-panel" className="space-y-5">
+              {cloudSyncError && (
+                <div
+                  data-testid="account-sync-error"
+                  className="flex items-start gap-2.5 rounded-2xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 p-3.5 text-xs text-red-700 dark:text-red-300"
+                >
+                  <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                  <span className="leading-relaxed break-words">{cloudSyncError}</span>
+                </div>
+              )}
               {cloudUser ? (
                 <div className="space-y-4">
                   <div className="flex items-center justify-between gap-4 flex-wrap">
@@ -1733,13 +1741,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     )}
                     <span>Sign in with Google</span>
                   </button>
-                </div>
-              )}
-
-              {cloudSyncError && (
-                <div className="flex items-start gap-2.5 rounded-2xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 p-3.5 text-xs text-red-700 dark:text-red-300">
-                  <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-                  <span>{cloudSyncError}</span>
                 </div>
               )}
             </div>
@@ -1972,9 +1973,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               <div className="flex items-center justify-between border-t border-black/[0.07] dark:border-white/[0.08] pt-4">
                 <div>
+                  <div className="text-sm font-medium">Auto Voice Precision</div>
+                  <div className="text-xs text-[#71717A] dark:text-[#9CA3AF]">
+                    Automatically repairs misheard Hindi, Hinglish &amp; English speech errors before replying
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  data-testid="auto-voice-precision-toggle"
+                  checked={localSettings.autoVoicePrecision !== false}
+                  onChange={(e) =>
+                    setLocalSettings({ ...localSettings, autoVoicePrecision: e.target.checked })
+                  }
+                  className="h-4 w-4 cursor-pointer"
+                  style={{ accentColor: 'var(--nova-accent)' }}
+                />
+              </div>
+
+              <div className="flex items-center justify-between border-t border-black/[0.07] dark:border-white/[0.08] pt-4">
+                <div>
                   <div className="text-sm font-medium">Auto-Speak Replies</div>
                   <div className="text-xs text-[#71717A] dark:text-[#9CA3AF]">
-                    Automatically read replies aloud with live lip-sync in text chat
+                    Automatically read replies aloud in text chat
                   </div>
                 </div>
                 <input
@@ -2727,20 +2747,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div className="space-y-5">
               <div className="py-1">
                 <p className="text-xs font-bold uppercase tracking-[0.24em] bg-gradient-to-r from-sky-600 via-violet-600 to-rose-500 dark:from-sky-400 dark:via-violet-400 dark:to-rose-400 bg-clip-text text-transparent">
-                  NOVA · JARVIS PREMIUM
+                  NOVA 2.1 PRO
                 </p>
-                <h3 className="mt-1 text-lg font-semibold">Living 3D AI Companion</h3>
+                <h3 className="mt-1 text-lg font-semibold">Personal AI Assistant</h3>
                 <p className="mt-2 text-sm text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
                   Created and developed by <strong className="text-[#18181B] dark:text-white">Jagjit (जगजीत)</strong>.
-                  Featuring two original living 3D AI characters (Jarvis Male &amp; NOVA Female) with automatic
-                  expressive animations, real-time lip-sync, natural Hindi/Hinglish/English voice switching,
-                  shared Smart Memory 2.0, 100% free Multi-AI Council (Groq, Google Gemini, Mistral AI, Pollinations AI),
-                  Vault Lock, live web search, KaTeX math, PDF creation, and private Firebase Cloud Sync.
+                  Powered by NOVA 2.1 Pro with Fast, Balanced, Thinking, Emotional, and Pro modes,
+                  ElevenLabs Tara natural voice with Auto Voice Precision, automatic Online ↔ Offline AI
+                  switching, shared Smart Memory 2.0, Vault Lock, live web search, KaTeX math, PDF
+                  creation, and private Firebase Cloud Sync.
                 </p>
-              </div>
-
-              <div className="border-t border-black/[0.07] dark:border-white/[0.08] pt-4">
-                <PWAInstallButton />
               </div>
             </div>
           )}
@@ -2899,9 +2915,10 @@ const OfflineAiSettingsSection: React.FC<OfflineAiSettingsSectionProps> = ({
             </span>
           </div>
           <p className="mt-1 text-xs text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
-            NOVA runs Online automatically when internet is available and switches automatically to
-            these 100% free downloaded on-device models whenever internet drops ({downloadedCount}/3
-            downloaded).
+            NOVA runs Online automatically when internet is available and switches to your downloaded
+            model when internet drops ({downloadedCount}/3 downloaded). Downloaded engines stay on
+            storage using <strong>0 MB RAM</strong> while you are online. For smooth, lag-free
+            phone performance, use <strong>Qwen 2.5 · 0.5B Fast (~380 MB)</strong>.
           </p>
         </div>
       </div>
@@ -2920,14 +2937,32 @@ const OfflineAiSettingsSection: React.FC<OfflineAiSettingsSectionProps> = ({
           const isBusy = mState.status === 'downloading' || mState.status === 'loading';
           const isReady = mState.status === 'ready';
           const isCached = mState.status === 'cached';
+          const isBestForPhones = spec.id === 'onnx-community/Qwen2.5-0.5B-Instruct';
 
           const statusLine = isReady
-            ? `Active & Loaded · ${mState.device === 'webgpu' ? 'WebGPU' : 'CPU WASM'}`
+            ? `Loaded in RAM · ${mState.device === 'webgpu' ? 'WebGPU' : 'Mobile-Safe WASM'}`
             : isBusy
               ? `${mState.file ? `Downloading ${mState.file}` : 'Preparing engine'} (${mState.progress}%)`
               : isCached
-                ? 'Downloaded on device · Ready offline'
+                ? isOnline
+                  ? 'Saved on device · Ready offline (0 MB RAM used online)'
+                  : 'Downloaded on device · Ready offline'
                 : `Free one-time download · ${spec.sizeLabel}`;
+
+          const primaryButtonLabel = isBusy
+            ? `${mState.progress}%`
+            : isReady && isSelected
+              ? 'Active in RAM'
+              : isCached && isOnline && isSelected
+                ? 'Ready for Offline'
+                : isCached && isOnline
+                  ? 'Set as Default'
+                  : isCached || isReady
+                    ? 'Load & Use'
+                    : `Download (${spec.sizeLabel})`;
+
+          const primaryButtonDisabled =
+            anyEngineBusy || (isReady && isSelected) || (isCached && isOnline && isSelected);
 
           return (
             <div
@@ -2945,8 +2980,14 @@ const OfflineAiSettingsSection: React.FC<OfflineAiSettingsSectionProps> = ({
                     <p className="text-xs font-semibold text-[#18181B] dark:text-white">
                       {spec.name}
                     </p>
-                    <span className="text-[10.5px] font-semibold text-sky-700 dark:text-cyan-300">
-                      {spec.tag}
+                    <span
+                      className={`text-[10.5px] font-semibold ${
+                        isBestForPhones
+                          ? 'text-emerald-700 dark:text-emerald-300'
+                          : 'text-sky-700 dark:text-cyan-300'
+                      }`}
+                    >
+                      {isBestForPhones ? 'Best for Phones · Zero Lag' : spec.tag}
                     </span>
                   </div>
                   <p className="text-[11px] text-[#52525B] dark:text-[#A1A1AA] mt-0.5 leading-snug">
@@ -2979,34 +3020,47 @@ const OfflineAiSettingsSection: React.FC<OfflineAiSettingsSectionProps> = ({
               <div className="flex items-center gap-2 flex-wrap pt-0.5">
                 <button
                   type="button"
-                  disabled={anyEngineBusy || (isReady && isSelected)}
+                  disabled={primaryButtonDisabled}
                   onClick={() => {
                     triggerHaptic(HAPTIC_PATTERNS.sendOrb);
-                    void offlineAiController.downloadOrLoadModel(spec.id);
+                    if (isCached && isOnline) {
+                      // Select without loading ~1GB into phone RAM while online
+                      offlineAiController.selectModel(spec.id);
+                      return;
+                    }
+                    void offlineAiController.downloadOrLoadModel(spec.id, {
+                      keepInRam: !isOnline,
+                    });
                   }}
                   className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60 disabled:cursor-default ${
-                    isReady && isSelected
+                    (isReady && isSelected) || (isCached && isOnline && isSelected)
                       ? 'bg-emerald-600 text-white'
                       : 'bg-[#18181B] text-white dark:bg-white dark:text-[#09090B] hover:opacity-90'
                   }`}
                 >
                   {isBusy ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : isReady && isSelected ? (
+                  ) : (isReady && isSelected) || (isCached && isOnline && isSelected) ? (
                     <Check className="h-3.5 w-3.5" />
                   ) : (
                     <Download className="h-3.5 w-3.5" />
                   )}
-                  <span>
-                    {isReady && isSelected
-                      ? 'Active & Ready'
-                      : isBusy
-                        ? `${mState.progress}%`
-                        : isCached || isReady
-                          ? 'Load & Use'
-                          : `Download (${spec.sizeLabel})`}
-                  </span>
+                  <span>{primaryButtonLabel}</span>
                 </button>
+
+                {isReady && !isBusy && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic(HAPTIC_PATTERNS.sendOrb);
+                      offlineAiController.unloadFromMemory();
+                    }}
+                    className="inline-flex items-center gap-1 rounded-xl border border-black/[0.1] dark:border-white/[0.12] px-2.5 py-2 text-xs font-medium text-[#3F3F46] dark:text-[#D4D4D8] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition-colors whitespace-nowrap cursor-pointer"
+                    title="Release RAM while keeping offline model saved on storage"
+                  >
+                    <span>Free RAM</span>
+                  </button>
+                )}
 
                 {(isCached || isReady) && !isBusy && (
                   <button

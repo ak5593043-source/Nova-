@@ -9,7 +9,6 @@ import { JarvisSphere } from './components/JarvisSphere.tsx';
 import { ChatPinModal, type ChatPinModalMode } from './components/ChatPinModal.tsx';
 import { SourcesDrawer } from './components/SourcesDrawer.tsx';
 import { useSpeech } from './hooks/useSpeech.ts';
-import { useCameraMood } from './hooks/useCameraMood.ts';
 import { useOnlineStatus } from './hooks/useOnlineStatus.ts';
 import { useCloudSync } from './hooks/useCloudSync.ts';
 import { getAuthHeaders } from './firebase.ts';
@@ -275,6 +274,10 @@ export default function App() {
 
   const prevOnlineRef = useRef<boolean>(isOnline);
   useEffect(() => {
+    if (isOnline) {
+      // Release any in-RAM offline neural weights when online so mobile RAM stays 100% free
+      offlineAiController.unloadFromMemory();
+    }
     if (prevOnlineRef.current === isOnline) return;
     prevOnlineRef.current = isOnline;
     setProviderNotice(
@@ -288,8 +291,55 @@ export default function App() {
   const activeCharacterVoiceURI =
     settings.femaleVoiceURI || 'elevenlabs:RDWdsTU6N02BFftbIEAp';
 
-  // Background real-time facial expression / mood sensing (active in Live Voice Mode only)
-  const { moodRef } = useCameraMood(sphereModeOpen && !effectiveOfflineMode);
+  // Mobile & Android Keyboard-Aware Viewport Height:
+  // Keeps the bottom ChatInput bar lifted cleanly right above the phone keyboard across
+  // Android APK WebView (WindowInsets IME), Android Chrome, and iOS Safari (visualViewport).
+  const [viewportHeightPx, setViewportHeightPx] = useState<number | null>(null);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let nativeImePx = 0;
+
+    const syncViewportHeight = () => {
+      const vv = window.visualViewport;
+      if (vv && vv.height > 120) {
+        // When Android WebView already resizes via WindowInsets padding, vv.height matches the visible area above IME
+        const targetHeight = Math.round(vv.height);
+        setViewportHeightPx(targetHeight);
+        if (window.scrollY !== 0) {
+          window.scrollTo(0, 0);
+        }
+        return;
+      }
+      if (nativeImePx > 0 && window.innerHeight > nativeImePx + 120) {
+        setViewportHeightPx(Math.round(window.innerHeight - nativeImePx));
+      } else {
+        setViewportHeightPx(null);
+      }
+    };
+
+    const vv = window.visualViewport;
+    vv?.addEventListener('resize', syncViewportHeight);
+    vv?.addEventListener('scroll', syncViewportHeight);
+    window.addEventListener('resize', syncViewportHeight);
+
+    const prevKeyboardCb = window.__onNovaKeyboardHeight;
+    window.__onNovaKeyboardHeight = (imePx: number) => {
+      nativeImePx = Math.max(0, Number(imePx) || 0);
+      syncViewportHeight();
+      prevKeyboardCb?.(imePx);
+    };
+
+    syncViewportHeight();
+
+    return () => {
+      vv?.removeEventListener('resize', syncViewportHeight);
+      vv?.removeEventListener('scroll', syncViewportHeight);
+      window.removeEventListener('resize', syncViewportHeight);
+      if (window.__onNovaKeyboardHeight) {
+        window.__onNovaKeyboardHeight = prevKeyboardCb;
+      }
+    };
+  }, []);
 
   // Live Voice Mode Mic state (tracks explicit user mute so mic stays off when muted)
   const [isMicMuted, setIsMicMuted] = useState(false);
@@ -357,6 +407,7 @@ export default function App() {
     pitch: settings.voicePitch,
     volume: settings.voiceVolume ?? 1.0,
     preferNeuralVoice: settings.preferNeuralVoice ?? true,
+    autoVoicePrecision: settings.autoVoicePrecision !== false,
     isOnline,
     offlineMode: effectiveOfflineMode,
     onTranscriptComplete: (text) => {
@@ -512,27 +563,10 @@ export default function App() {
         ? settingsRef.current.femaleVoiceURI || 'elevenlabs:RDWdsTU6N02BFftbIEAp'
         : settingsRef.current.maleVoiceURI || 'elevenlabs:EYuRJHRGEiUhUtCLc33A';
     const callName = settingsRef.current.addressUserAs === 'sir' ? 'Sir' : 'Jagjit';
-
-    const liveMood = moodRef.current;
-    const isMoodFresh = liveMood.updatedAt > 0 && Date.now() - liveMood.updatedAt < 45_000;
-    let greetingText: string;
-
-    if (isMoodFresh && liveMood.confidence >= 0.5 && (liveMood.mood === 'sad' || liveMood.mood === 'stressed')) {
-      greetingText =
-        charId === 'jarvis-female'
-          ? `${callName}, aaj tum thode udas lag rahe ho... sab theek hai na? Bolo kya hua, main sun rahi hoon.`
-          : `${callName}, aaj tum thode udas lag rahe ho... sab theek hai na? Bolo kya baat hai, main yahin hoon.`;
-    } else if (isMoodFresh && liveMood.confidence >= 0.5 && liveMood.mood === 'tired') {
-      greetingText =
-        charId === 'jarvis-female'
-          ? `Hey ${callName}, tum thode thake hue lag rahe ho... bolo, aaj kaisa raha din?`
-          : `Hey ${callName}, thode thake hue lag rahe ho yaar... bolo, aaj kya hua?`;
-    } else {
-      greetingText =
-        charId === 'jarvis-female'
-          ? `Hey ${callName}! Main NOVA hoon, dil se sun rahi hoon... bolo kya baat karni hai?`
-          : `Hey ${callName}! Main Jarvis hoon, bolo kya scene hai aaj?`;
-    }
+    const greetingText =
+      charId === 'jarvis-female'
+        ? `Hey ${callName}! Main NOVA hoon, dil se sun rahi hoon... bolo kya baat karni hai?`
+        : `Hey ${callName}! Main Jarvis hoon, bolo kya scene hai aaj?`;
 
     play(
       greetingText,
@@ -547,7 +581,7 @@ export default function App() {
       true,
       charId
     );
-  }, [play, moodRef, scheduleAutoMicListen]);
+  }, [play, scheduleAutoMicListen]);
 
   // Live Mic toggle: tap while listening -> Mute (stays OFF); tap while muted/speaking -> interrupt & listen
   const handleToggleLiveMic = useCallback(() => {
@@ -1596,17 +1630,6 @@ export default function App() {
             activeSendSettings.reasoningMode === 'emotional' || Boolean(activeSendSettings.emotionalMode),
           emotionalTone: activeSendSettings.emotionalTone || 'empathetic',
           addressUserAs: latestSettings.addressUserAs || 'name',
-          detectedUserMood:
-            isLiveVoiceChannel() &&
-            moodRef.current.updatedAt > 0 &&
-            Date.now() - moodRef.current.updatedAt < 90_000 &&
-            moodRef.current.confidence >= 0.45
-              ? {
-                  mood: moodRef.current.mood,
-                  confidence: moodRef.current.confidence,
-                  observation: moodRef.current.observation,
-                }
-              : undefined,
           forceImageGen: Boolean(options?.forceImageGen),
           imageAspectRatio: options?.imageAspectRatio,
         }),
@@ -2198,7 +2221,10 @@ export default function App() {
     : null;
 
   return (
-    <div className="flex h-[100dvh] w-full bg-[#FAFAF9] dark:bg-[#030912] text-[#18181B] dark:text-[#F4F4F5] overflow-hidden select-text transition-colors">
+    <div
+      style={viewportHeightPx ? { height: `${viewportHeightPx}px` } : undefined}
+      className="flex h-[100dvh] w-full bg-[#FAFAF9] dark:bg-[#030912] text-[#18181B] dark:text-[#F4F4F5] overflow-hidden select-text transition-colors"
+    >
       {/* ChatGPT-Style Three-Line Slide-Out Menu Drawer */}
       <Sidebar
         isOpen={sidebarOpen}
@@ -2253,7 +2279,7 @@ export default function App() {
         <div
           ref={chatContainerRef}
           onScroll={handleScroll}
-          className="relative z-10 flex-1 min-h-0 overflow-x-hidden overflow-y-auto flex flex-col pt-[68px] sm:pt-[84px] pb-36"
+          className="relative z-10 flex-1 min-h-0 overflow-x-hidden overflow-y-auto flex flex-col pt-[68px] sm:pt-[84px] pb-6"
         >
           {/* Automatic Offline Mode Indicator (Shown automatically only when internet is unavailable) */}
           {effectiveOfflineMode && (
@@ -2444,7 +2470,7 @@ export default function App() {
           <button
             onClick={() => scrollToBottom(true)}
             aria-label="Scroll to bottom"
-            className="nova-glass-surface absolute bottom-34 right-5 z-20 flex h-9 w-9 items-center justify-center rounded-full text-[#18181B] dark:text-white hover:scale-105 transition-transform cursor-pointer"
+            className="nova-glass-surface absolute bottom-24 right-5 z-20 flex h-9 w-9 items-center justify-center rounded-full text-[#18181B] dark:text-white hover:scale-105 transition-transform cursor-pointer"
           >
             <ArrowDown className="h-4 w-4" />
           </button>

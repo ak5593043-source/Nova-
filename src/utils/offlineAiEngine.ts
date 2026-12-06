@@ -526,6 +526,9 @@ class OfflineAiController {
     resolve: (text: string) => void;
     reject: (err: Error) => void;
   } | null = null;
+  private idleUnloadTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastProgressNotifyTs = 0;
+  private readonly IDLE_UNLOAD_MS = 3 * 60 * 1000;
 
   constructor() {
     for (const spec of OFFLINE_ENGINE_CATALOG) {
@@ -724,12 +727,67 @@ class OfflineAiController {
               ? 'loading'
               : 'downloading'
             : 'loading';
+        const nextFile =
+          typeof data.file === 'string' ? data.file.split('/').pop() || data.file : '';
+
+        // Secondary main-thread throttle to ensure mobile touch/scroll stays 60fps
+        const now = Date.now();
+        const unchanged =
+          cur.status === nextStatus && cur.progress === pct && cur.file === nextFile;
+        if (unchanged) return;
+        if (pct < 100 && cur.status === nextStatus && now - this.lastProgressNotifyTs < 220) {
+          this.models[modelId] = {
+            ...cur,
+            status: nextStatus,
+            progress: pct,
+            file: nextFile,
+            error: null,
+          };
+          return;
+        }
+        this.lastProgressNotifyTs = now;
         this.updateModelState(modelId, {
           status: nextStatus,
           progress: pct,
-          file: typeof data.file === 'string' ? data.file.split('/').pop() || data.file : '',
+          file: nextFile,
           error: null,
         });
+        return;
+      }
+
+      if (data.type === 'cached') {
+        // Model files were downloaded cleanly to Browser Cache API & worker RAM was freed immediately
+        this.models[modelId] = {
+          status: 'cached',
+          progress: 100,
+          file: '',
+          device: data.device === 'webgpu' ? 'webgpu' : 'wasm',
+          error: null,
+        };
+        this.persistCachedFlags();
+        this.notify();
+
+        const pending = this.loadResolvers.get(modelId) || [];
+        this.loadResolvers.delete(modelId);
+        pending.forEach((p) => p.resolve());
+
+        // Terminate idle worker right away so Android OS reclaims 100% of WASM download heap
+        this.terminateIdleWorkerIfSafe();
+        return;
+      }
+
+      if (data.type === 'unloaded') {
+        for (const spec of OFFLINE_ENGINE_CATALOG) {
+          if (this.models[spec.id]?.status === 'ready') {
+            this.models[spec.id] = {
+              ...this.models[spec.id],
+              status: 'cached',
+              progress: 100,
+            };
+          }
+        }
+        this.notify();
+        this.terminateIdleWorkerIfSafe();
         return;
       }
 
@@ -753,6 +811,7 @@ class OfflineAiController {
         };
         this.persistCachedFlags();
         this.notify();
+        this.scheduleIdleUnload();
 
         const pending = this.loadResolvers.get(modelId) || [];
         this.loadResolvers.delete(modelId);
@@ -779,6 +838,7 @@ class OfflineAiController {
       if (data.type === 'done' && this.activeGen && data.requestId === this.activeGen.requestId) {
         const gen = this.activeGen;
         this.activeGen = null;
+        this.scheduleIdleUnload();
         gen.resolve(typeof data.text === 'string' ? data.text : '');
         return;
       }
@@ -804,6 +864,7 @@ class OfflineAiController {
         }
         this.persistCachedFlags();
         this.notify();
+        this.terminateIdleWorkerIfSafe();
       }
     };
 
@@ -821,19 +882,112 @@ class OfflineAiController {
         this.activeGen = null;
         gen.reject(new Error(message));
       }
+
+      // Reset dead worker so next attempt spawns a fresh one
+      try {
+        worker.terminate();
+      } catch {
+        // ignore
+      }
+      if (this.worker === worker) {
+        this.worker = null;
+      }
     };
 
     this.worker = worker;
     return worker;
   }
 
-  public async downloadOrLoadModel(modelId?: string): Promise<void> {
+  private isAnyEngineBusy(): boolean {
+    return OFFLINE_ENGINE_CATALOG.some((spec) => {
+      const st = this.models[spec.id]?.status;
+      return st === 'downloading' || st === 'loading';
+    });
+  }
+
+  private clearIdleUnloadTimer() {
+    if (this.idleUnloadTimer) {
+      clearTimeout(this.idleUnloadTimer);
+      this.idleUnloadTimer = null;
+    }
+  }
+
+  private scheduleIdleUnload() {
+    this.clearIdleUnloadTimer();
+    if (typeof setTimeout === 'undefined') return;
+    this.idleUnloadTimer = setTimeout(() => {
+      if (!this.activeGen && !this.isAnyEngineBusy()) {
+        this.unloadFromMemory();
+      }
+    }, this.IDLE_UNLOAD_MS);
+  }
+
+  private terminateIdleWorkerIfSafe() {
+    if (!this.worker) return;
+    if (this.activeGen || this.isAnyEngineBusy() || this.loadResolvers.size > 0) return;
+    const anyReady = OFFLINE_ENGINE_CATALOG.some((s) => this.models[s.id]?.status === 'ready');
+    if (anyReady) return;
+    try {
+      this.worker.terminate();
+    } catch {
+      // ignore
+    }
+    this.worker = null;
+  }
+
+  /**
+   * Releases any in-RAM neural model and terminates the worker thread so mobile devices
+   * keep 100% free RAM while online or idle (cached files remain safely on disk).
+   */
+  public unloadFromMemory(): void {
+    this.clearIdleUnloadTimer();
+    if (this.activeGen || this.isAnyEngineBusy()) return;
+
+    let changed = false;
+    for (const spec of OFFLINE_ENGINE_CATALOG) {
+      if (this.models[spec.id]?.status === 'ready') {
+        this.models[spec.id] = {
+          ...this.models[spec.id],
+          status: 'cached',
+          progress: 100,
+        };
+        changed = true;
+      }
+    }
+
+    if (this.worker) {
+      try {
+        this.worker.terminate();
+      } catch {
+        // ignore
+      }
+      this.worker = null;
+    }
+
+    if (changed) {
+      this.notify();
+    }
+  }
+
+  public async downloadOrLoadModel(
+    modelId?: string,
+    options?: { keepInRam?: boolean }
+  ): Promise<void> {
     const spec = getOfflineEngineSpec(modelId || this.selectedModelId);
     this.selectModel(spec.id);
 
     const cur = this.models[spec.id] || createEmptySingleState();
-    if (cur.status === 'ready') return;
+    const keepInRam = options?.keepInRam ?? true;
 
+    if (cur.status === 'ready') return;
+    if (cur.status === 'cached' && !keepInRam) return;
+
+    // Prevent parallel multi-GB downloads that crash mobile WebViews
+    if (this.isAnyEngineBusy() && cur.status !== 'downloading' && cur.status !== 'loading') {
+      return;
+    }
+
+    this.clearIdleUnloadTimer();
     const worker = this.ensureWorker();
     const isAlreadyCached = cur.status === 'cached';
 
@@ -847,7 +1001,12 @@ class OfflineAiController {
       const existing = this.loadResolvers.get(spec.id) || [];
       existing.push({ resolve, reject });
       this.loadResolvers.set(spec.id, existing);
-      worker.postMessage({ type: 'load', modelId: spec.id, dtype: spec.dtype });
+      worker.postMessage({
+        type: 'load',
+        modelId: spec.id,
+        dtype: spec.dtype,
+        downloadOnly: !keepInRam,
+      });
     });
   }
 

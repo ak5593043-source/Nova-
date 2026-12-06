@@ -887,6 +887,55 @@ export function useCloudSync({
     setSyncState('synced');
   }, [firebaseUser, ensureUserProfile, syncSettingsToCloud, upsertCloudMemory, uploadConversation]);
 
+  const hydrateSignedInUser = useCallback((signedInUser: User) => {
+    const summary: CachedUserProfile = {
+      uid: signedInUser.uid,
+      displayName: signedInUser.displayName,
+      email: signedInUser.email,
+      photoURL: signedInUser.photoURL,
+    };
+    setFirebaseUser(signedInUser);
+    setAuthReady(true);
+    setCachedUser(summary);
+    saveCachedUserProfile(summary);
+    setSyncError(null);
+
+    if (prevAccountUidRef.current !== signedInUser.uid) {
+      prevAccountUidRef.current = signedInUser.uid;
+      syncedConvTimestampsRef.current.clear();
+      inFlightUploadsRef.current.clear();
+      lastUploadedSettingsHashRef.current = '';
+      profileReadyRef.current = false;
+      ensureProfilePromiseRef.current = null;
+      onAccountChangeRef.current?.(signedInUser.uid);
+    }
+    void refreshAccountUsage();
+  }, [refreshAccountUsage]);
+
+  const formatGoogleAuthError = useCallback((err: any, fallback: string): string | null => {
+    const code = String(err?.code || '');
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      return null;
+    }
+    if (code === 'auth/popup-blocked') {
+      return 'Sign-in popup was blocked by your browser. Please allow popups and try again.';
+    }
+    if (code === 'auth/unauthorized-domain') {
+      return 'Domain not authorized in Firebase Console → Authentication → Settings → Authorized domains (add appassets.androidplatform.net for Android APK).';
+    }
+    if (code === 'auth/invalid-credential') {
+      return 'Firebase rejected the Google ID token (auth/invalid-credential). Check Firebase Auth Google Web Client ID & Android SHA-1.';
+    }
+    if (code === 'auth/operation-not-allowed') {
+      return 'Google Sign-In is not enabled in Firebase Authentication settings.';
+    }
+    if (code === 'auth/network-request-failed') {
+      return 'Network error while signing in. Check your internet connection and try again.';
+    }
+    const rawMsg = typeof err?.message === 'string' && err.message.trim() ? err.message.trim() : fallback;
+    return code ? `${rawMsg} (${code})` : rawMsg;
+  }, []);
+
   const signInWithGoogle = useCallback(async () => {
     if (!isOnlineRef.current) {
       setSyncError('Connect to the internet to sign in with Google.');
@@ -896,26 +945,23 @@ export function useCloudSync({
     setSyncError(null);
     try {
       await setFirestoreNetworkEnabled(true);
-      await signInWithGoogleSmart();
+      const userCred = await signInWithGoogleSmart();
+      if (userCred?.user) {
+        hydrateSignedInUser(userCred.user);
+        window.NovaAndroidBridge?.showToast?.(
+          `Signed in as ${userCred.user.displayName || userCred.user.email || 'Google Account'}`
+        );
+      }
     } catch (err: any) {
-      const code = String(err?.code || '');
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        setSyncError(null);
-      } else if (code === 'auth/popup-blocked') {
-        setSyncError('Sign-in popup was blocked by your browser. Please allow popups and try again.');
-      } else if (code === 'auth/unauthorized-domain') {
-        setSyncError('This domain is not authorized in Firebase Console → Authentication → Settings → Authorized domains.');
-      } else if (code === 'auth/operation-not-allowed') {
-        setSyncError('Google Sign-In is not enabled in Firebase Authentication settings.');
-      } else if (code === 'auth/network-request-failed') {
-        setSyncError('Network error while signing in. Check your connection and try again.');
-      } else {
-        setSyncError(err?.message || 'Google sign-in failed. Please try again.');
+      const msg = formatGoogleAuthError(err, 'Google sign-in failed. Please try again.');
+      setSyncError(msg);
+      if (msg) {
+        window.NovaAndroidBridge?.showToast?.(msg);
       }
     } finally {
       setAuthBusy(false);
     }
-  }, []);
+  }, [hydrateSignedInUser, formatGoogleAuthError]);
 
   const signOut = useCallback(async () => {
     setAuthBusy(true);
@@ -945,22 +991,23 @@ export function useCloudSync({
       window.NovaAndroidBridge?.signOutNative?.();
       await firebaseSignOut(auth);
       await setFirestoreNetworkEnabled(true);
-      await signInWithGoogleSmart();
+      const userCred = await signInWithGoogleSmart();
+      if (userCred?.user) {
+        hydrateSignedInUser(userCred.user);
+        window.NovaAndroidBridge?.showToast?.(
+          `Switched account to ${userCred.user.displayName || userCred.user.email || 'Google Account'}`
+        );
+      }
     } catch (err: any) {
-      const code = String(err?.code || '');
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        setSyncError(null);
-      } else if (code === 'auth/popup-blocked') {
-        setSyncError('Sign-in popup was blocked by your browser. Please allow popups and try again.');
-      } else if (code === 'auth/unauthorized-domain') {
-        setSyncError('This domain is not authorized in Firebase Console → Authentication → Settings → Authorized domains.');
-      } else {
-        setSyncError(err?.message || 'Could not switch accounts right now.');
+      const msg = formatGoogleAuthError(err, 'Could not switch accounts right now.');
+      setSyncError(msg);
+      if (msg) {
+        window.NovaAndroidBridge?.showToast?.(msg);
       }
     } finally {
       setAuthBusy(false);
     }
-  }, []);
+  }, [hydrateSignedInUser, formatGoogleAuthError]);
 
   return {
     user: effectiveUser,

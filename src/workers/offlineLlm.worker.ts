@@ -7,7 +7,12 @@ const RUNTIME_CACHE_NAME = 'nova-offline-runtime-v1';
 export const DEFAULT_OFFLINE_MODEL_ID = 'onnx-community/Qwen2.5-1.5B-Instruct';
 
 type WorkerRequest =
-  | { type: 'load'; modelId?: string; dtype?: 'q4' | 'q4f16' | 'fp16' | 'q8' }
+  | {
+      type: 'load';
+      modelId?: string;
+      dtype?: 'q4' | 'q4f16' | 'fp16' | 'q8';
+      downloadOnly?: boolean;
+    }
   | {
       type: 'generate';
       requestId: string;
@@ -16,8 +21,13 @@ type WorkerRequest =
       messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>;
       maxNewTokens?: number;
     }
+  | { type: 'unload' }
   | { type: 'abort'; requestId: string }
   | { type: 'clear_cache'; modelId?: string; cacheMatchToken?: string };
+
+const isMobileDevice =
+  typeof navigator !== 'undefined' &&
+  /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
 
 let transformersModule: any = null;
 let transformersLoadPromise: Promise<any> | null = null;
@@ -70,6 +80,18 @@ async function loadTransformersRuntime(): Promise<any> {
     if (mod?.env) {
       mod.env.allowLocalModels = false;
       mod.env.useBrowserCache = true;
+
+      // Mobile performance guard: prevent ONNX Runtime from spawning all CPU cores
+      // or nested proxy sub-workers, which otherwise freezes Android WebView touch/UI.
+      const wasmEnv = mod.env.backends?.onnx?.wasm;
+      if (wasmEnv) {
+        const cores =
+          typeof navigator !== 'undefined' && typeof navigator.hardwareConcurrency === 'number'
+            ? navigator.hardwareConcurrency
+            : 2;
+        wasmEnv.numThreads = isMobileDevice ? 1 : Math.min(2, Math.max(1, cores));
+        wasmEnv.proxy = false;
+      }
     }
 
     transformersModule = mod;
@@ -85,6 +107,11 @@ async function loadTransformersRuntime(): Promise<any> {
 }
 
 async function detectBestDevice(): Promise<'webgpu' | 'wasm'> {
+  // On mobile Android/iOS WebViews, WebGPU LLM buffers frequently trigger OS memory pressure
+  // and frame stutters; single-threaded worker WASM keeps the phone responsive & stable.
+  if (isMobileDevice) {
+    return 'wasm';
+  }
   try {
     const nav = globalThis.navigator as any;
     if (nav && nav.gpu && typeof nav.gpu.requestAdapter === 'function') {
@@ -92,7 +119,7 @@ async function detectBestDevice(): Promise<'webgpu' | 'wasm'> {
       if (adapter) return 'webgpu';
     }
   } catch {
-    // Fall back to universal WASM CPU backend (works on all Android WebViews & browsers)
+    // Fall back to universal WASM CPU backend
   }
   return 'wasm';
 }
@@ -128,16 +155,50 @@ async function ensureGenerator(
     const { pipeline } = await loadTransformersRuntime();
     activeDevice = await detectBestDevice();
 
+    // Throttle progress posts to <= 4Hz so React/Android WebView UI never lags during download
+    let lastPostTs = 0;
+    let lastPct = -1;
+    let lastFile = '';
+    let lastStatus = '';
+
     const createWithDevice = async (device: 'webgpu' | 'wasm') => {
       return pipeline('text-generation', modelId, {
         device,
         dtype,
         progress_callback: (info: any) => {
+          const now = Date.now();
+          const status = typeof info?.status === 'string' ? info.status : 'downloading';
+          const file = typeof info?.file === 'string' ? info.file : '';
+          const rawPct = typeof info?.progress === 'number' ? Math.round(info.progress) : undefined;
+          const isMilestone =
+            status === 'initiate' ||
+            status === 'done' ||
+            status === 'ready' ||
+            rawPct === 100 ||
+            file !== lastFile;
+
+          if (!isMilestone && now - lastPostTs < 250) {
+            return;
+          }
+          if (
+            !isMilestone &&
+            rawPct === lastPct &&
+            file === lastFile &&
+            status === lastStatus
+          ) {
+            return;
+          }
+
+          lastPostTs = now;
+          if (typeof rawPct === 'number') lastPct = rawPct;
+          lastFile = file;
+          lastStatus = status;
+
           self.postMessage({
             type: 'progress',
             modelId,
-            status: info?.status || 'downloading',
-            file: info?.file || '',
+            status,
+            file,
             progress: typeof info?.progress === 'number' ? info.progress : undefined,
             loaded: typeof info?.loaded === 'number' ? info.loaded : undefined,
             total: typeof info?.total === 'number' ? info.total : undefined,
@@ -149,7 +210,7 @@ async function ensureGenerator(
     try {
       generator = await createWithDevice(activeDevice);
     } catch (err) {
-      // If WebGPU shader/memory fails on a mobile GPU, retry smoothly on WASM CPU
+      // If WebGPU shader/memory fails, retry smoothly on WASM CPU
       if (activeDevice === 'webgpu') {
         activeDevice = 'wasm';
         generator = await createWithDevice('wasm');
@@ -180,6 +241,13 @@ self.addEventListener('message', async (event: MessageEvent<WorkerRequest>) => {
 
   if (msg.type === 'abort') {
     abortedRequestId = msg.requestId;
+    return;
+  }
+
+  if (msg.type === 'unload') {
+    const prevModelId = loadedModelId;
+    await disposeActiveGenerator();
+    self.postMessage({ type: 'unloaded', modelId: prevModelId });
     return;
   }
 
@@ -226,9 +294,16 @@ self.addEventListener('message', async (event: MessageEvent<WorkerRequest>) => {
   if (msg.type === 'load') {
     const targetModelId = msg.modelId || DEFAULT_OFFLINE_MODEL_ID;
     const dtype = msg.dtype || 'q4';
+    const downloadOnly = Boolean(msg.downloadOnly);
     try {
       await ensureGenerator(targetModelId, dtype);
-      self.postMessage({ type: 'ready', device: activeDevice, modelId: targetModelId });
+      if (downloadOnly) {
+        // Files are now safely saved in Browser Cache API; release RAM immediately so phone stays fast while online
+        await disposeActiveGenerator();
+        self.postMessage({ type: 'cached', device: activeDevice, modelId: targetModelId });
+      } else {
+        self.postMessage({ type: 'ready', device: activeDevice, modelId: targetModelId });
+      }
     } catch (err: any) {
       self.postMessage({
         type: 'load_error',
@@ -247,6 +322,7 @@ self.addEventListener('message', async (event: MessageEvent<WorkerRequest>) => {
       messages,
       maxNewTokens = 380,
     } = msg;
+    const effectiveMaxTokens = isMobileDevice ? Math.min(maxNewTokens, 240) : maxNewTokens;
     abortedRequestId = null;
     try {
       const { TextStreamer } = await loadTransformersRuntime();
@@ -257,6 +333,17 @@ self.addEventListener('message', async (event: MessageEvent<WorkerRequest>) => {
       }
 
       let fullReply = '';
+      let pendingTokenChunk = '';
+      let lastTokenFlushTs = Date.now();
+
+      const flushPendingTokens = () => {
+        if (!pendingTokenChunk) return;
+        const chunk = pendingTokenChunk;
+        pendingTokenChunk = '';
+        lastTokenFlushTs = Date.now();
+        self.postMessage({ type: 'token', requestId, modelId, token: chunk });
+      };
+
       const streamer = new TextStreamer(pipe.tokenizer, {
         skip_prompt: true,
         skip_special_tokens: true,
@@ -264,19 +351,25 @@ self.addEventListener('message', async (event: MessageEvent<WorkerRequest>) => {
           if (abortedRequestId === requestId) return;
           if (token) {
             fullReply += token;
-            self.postMessage({ type: 'token', requestId, modelId, token });
+            pendingTokenChunk += token;
+            const now = Date.now();
+            if (now - lastTokenFlushTs >= 48 || pendingTokenChunk.length >= 24) {
+              flushPendingTokens();
+            }
           }
         },
       });
 
       const output = await pipe(messages, {
-        max_new_tokens: maxNewTokens,
+        max_new_tokens: effectiveMaxTokens,
         do_sample: true,
         temperature: 0.65,
         top_p: 0.9,
         repetition_penalty: 1.12,
         streamer,
       });
+
+      flushPendingTokens();
 
       // Fallback extraction if streamer emitted nothing
       if (!fullReply && Array.isArray(output) && output[0]?.generated_text) {

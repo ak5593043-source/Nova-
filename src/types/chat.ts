@@ -179,6 +179,7 @@ export interface UserSettings {
   voicePitch: number;
   voiceVolume?: number;
   preferNeuralVoice: boolean;
+  autoVoicePrecision?: boolean;
   autoSpeak: boolean;
   webSearchDefault: boolean;
   customInstructions: string;
@@ -222,6 +223,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   voicePitch: 1.0,
   voiceVolume: 1.0,
   preferNeuralVoice: true,
+  autoVoicePrecision: true,
   autoSpeak: false,
   webSearchDefault: false,
   customInstructions: '',

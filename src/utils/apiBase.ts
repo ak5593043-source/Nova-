@@ -18,6 +18,7 @@ export interface NovaAndroidBridgeApi {
   saveBase64Pdf?: (base64Data: string, filename: string) => boolean;
   showKeyboard?: () => void;
   hideKeyboard?: () => void;
+  showToast?: (message: string) => void;
   getAppVersion?: () => string;
 }
 
@@ -27,6 +28,7 @@ declare global {
     NovaAndroidBridge?: NovaAndroidBridgeApi;
     __novaFocusComposer?: () => { ok: boolean; x?: number; y?: number };
     __onNovaNetworkChange?: (online: boolean) => void;
+    __onNovaKeyboardHeight?: (heightPx: number) => void;
     __onNovaGoogleIdToken?: (idToken: string) => void;
     __onNovaGoogleAuthError?: (message: string) => void;
   }

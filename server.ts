@@ -44,6 +44,7 @@ import {
   analyzeCapabilities,
   buildCapabilityDirectives,
 } from './src/server/intelligenceOrchestrator.ts';
+import { refineVoiceTranscriptWithAI } from './src/server/voicePrecision.ts';
 import {
   analyzeQueryUnderstanding,
   buildCompleteAnswerDirective,
@@ -525,10 +526,10 @@ app.post('/api/generate-pdf', async (req: Request, res: Response) => {
   }
 });
 
-// Silent Server-Side Speech-to-Text Endpoint (Eliminates Android Google SpeechRecognizer 'tilic' beep)
+// Silent Server-Side Speech-to-Text Endpoint with Auto Voice Precision
 app.post('/api/transcribe', async (req: Request, res: Response) => {
   try {
-    const { audioBase64, mimeType, language } = req.body;
+    const { audioBase64, mimeType, language, autoPrecision = true } = req.body;
     if (!audioBase64 || typeof audioBase64 !== 'string') {
       return res.status(400).json({ error: 'Audio data is required' });
     }
@@ -545,12 +546,15 @@ app.post('/api/transcribe', async (req: Request, res: Response) => {
     const ext = extensionForAudioMime(cleanMime);
     const account = await resolveRequestAccountVerified(req);
     const groq = getGroqClient(account.accountId);
+    const gemini = getGeminiClient();
+
+    let rawTranscribedText = '';
+    let sttProvider = '';
 
     if (groq) {
       // Prioritize full whisper-large-v3 first for maximum Hindi, Hinglish & Indian English accuracy
-      // (Avoid long Hindi word-list prompts which cause Whisper to hallucinate/echo prompt words!)
       const whisperModels = ['whisper-large-v3', 'whisper-large-v3-turbo'];
-      const sttPrompt = 'NOVA, Jarvis, Jagjit.';
+      const sttPrompt = 'NOVA, Jarvis, Tara, Jagjit.';
       for (const whisperModel of whisperModels) {
         try {
           const audioFile = await toFile(buffer, `speech.${ext}`, { type: cleanMime });
@@ -570,15 +574,16 @@ app.post('/api/transcribe', async (req: Request, res: Response) => {
           if (!text && whisperModel === 'whisper-large-v3' && buffer.length > 4500) {
             continue;
           }
-          return res.json({ success: true, text, provider: whisperModel });
+          rawTranscribedText = text;
+          sttProvider = whisperModel;
+          break;
         } catch (err: any) {
           console.warn(`Groq Whisper (${whisperModel}) attempt error:`, err.message);
         }
       }
     }
 
-    const gemini = getGeminiClient();
-    if (gemini) {
+    if (!sttProvider && gemini) {
       try {
         const result = await gemini.models.generateContent({
           model: 'gemini-2.5-flash',
@@ -596,75 +601,47 @@ app.post('/api/transcribe', async (req: Request, res: Response) => {
             ],
           },
         });
-        const text = sanitizeWhisperTranscript(result.text || '');
-        return res.json({ success: true, text, provider: 'gemini-audio' });
+        rawTranscribedText = sanitizeWhisperTranscript(result.text || '');
+        sttProvider = 'gemini-audio';
       } catch (err: any) {
         console.warn('Gemini audio transcribe fallback error:', err.message);
       }
     }
 
-    return res.status(503).json({ error: 'Speech transcription service unavailable' });
+    if (!sttProvider) {
+      return res.status(503).json({ error: 'Speech transcription service unavailable' });
+    }
+
+    if (!rawTranscribedText) {
+      return res.json({ success: true, text: '', provider: sttProvider });
+    }
+
+    // Auto Voice Precision (default ON): repairs misheard phonetic/Hinglish/Hindi/English errors
+    if (autoPrecision !== false) {
+      const refined = await refineVoiceTranscriptWithAI({
+        rawText: rawTranscribedText,
+        language: typeof language === 'string' ? language : undefined,
+        groq,
+        gemini,
+      });
+      return res.json({
+        success: true,
+        text: refined.text,
+        rawText: refined.rawText,
+        precisionApplied: refined.precisionApplied,
+        provider: sttProvider,
+      });
+    }
+
+    return res.json({
+      success: true,
+      text: rawTranscribedText,
+      precisionApplied: false,
+      provider: sttProvider,
+    });
   } catch (err: any) {
     console.error('Transcribe endpoint error:', err);
     return res.status(500).json({ error: err.message || 'Audio transcription failed' });
-  }
-});
-
-// Ephemeral Real-Time Facial Expression / Mood Sensing for Live Voice Mode
-// Strictly in-memory: images are NEVER saved, logged, or persisted.
-app.post('/api/mood/analyze', async (req: Request, res: Response) => {
-  try {
-    const { imageBase64 } = req.body || {};
-    if (!imageBase64 || typeof imageBase64 !== 'string') {
-      return res.json({ mood: 'neutral', confidence: 0, observation: '' });
-    }
-
-    const cleanBase64 = imageBase64.includes(',') ? imageBase64.split(',')[1] : imageBase64;
-    if (!cleanBase64 || cleanBase64.length > 260_000) {
-      return res.json({ mood: 'neutral', confidence: 0, observation: '' });
-    }
-
-    const gemini = getGeminiClient();
-    if (!gemini) {
-      return res.json({ mood: 'neutral', confidence: 0, observation: '' });
-    }
-
-    const result = await gemini.models.generateContent({
-      model: 'gemini-2.5-flash',
-      contents: {
-        parts: [
-          {
-            inlineData: {
-              mimeType: 'image/jpeg',
-              data: cleanBase64,
-            },
-          },
-          {
-            text: 'Look briefly at the person in this webcam frame and return ONLY compact JSON with keys "mood" (one of "happy", "sad", "tired", "stressed", "neutral"), "confidence" (number 0 to 1), and "observation" (max 8 words). If no face is clearly visible, return {"mood":"neutral","confidence":0,"observation":""}.',
-          },
-        ],
-      },
-      config: {
-        temperature: 0.1,
-        maxOutputTokens: 80,
-        responseMimeType: 'application/json',
-      },
-    });
-
-    const raw = (result.text || '').trim();
-    const parsed = JSON.parse(raw);
-    const allowedMoods = new Set(['happy', 'sad', 'tired', 'stressed', 'neutral']);
-    const mood = allowedMoods.has(parsed?.mood) ? parsed.mood : 'neutral';
-    const confidence =
-      typeof parsed?.confidence === 'number'
-        ? Math.max(0, Math.min(1, parsed.confidence))
-        : 0;
-    const observation =
-      typeof parsed?.observation === 'string' ? parsed.observation.slice(0, 80) : '';
-
-    return res.json({ mood, confidence, observation });
-  } catch {
-    return res.json({ mood: 'neutral', confidence: 0, observation: '' });
   }
 });
 
@@ -1439,17 +1416,6 @@ Current Date & Time: ${formattedIstNow} (ISO: ${nowDate.toISOString().slice(0, 1
 Current Date & Time: ${formattedIstNow} (ISO: ${nowDate.toISOString().slice(0, 10)}).`;
 
     const preferredAddress = addressUserAs === 'sir' ? 'Sir' : 'Jagjit';
-    const liveMood =
-      detectedUserMood &&
-      typeof detectedUserMood === 'object' &&
-      typeof detectedUserMood.mood === 'string' &&
-      Number(detectedUserMood.confidence || 0) >= 0.62 &&
-      detectedUserMood.mood !== 'neutral'
-        ? {
-            mood: String(detectedUserMood.mood),
-            observation: String(detectedUserMood.observation || '').slice(0, 80),
-          }
-        : null;
 
     systemPrompt += `
 
@@ -1463,13 +1429,7 @@ PERSONAL BOND, DYNAMIC ADDRESSING, VOICE ERROR TOLERANCE & EMOTIONAL PRESENCE:
 - **Real Emotional Connection (ZERO Annoying Water/Food Spam)**:
   * Be genuinely emotional, expressive, heartfelt, and alive — like a real best friend who truly feels the vibe of the conversation!
   * **NEVER** randomly ask "paani piya?", "khana khaya?", or give unsolicited hydration/rest reminders during normal chats.
-  * ONLY show health/rest care if ${preferredAddress} explicitly mentions feeling tired, unwell, or stressed.${
-      liveMood
-        ? `\n- **Live Emotional Observation (SUBTLE & NATURAL)**: Right now ${preferredAddress} visibly looks **${liveMood.mood}**${
-            liveMood.observation ? ` (${liveMood.observation})` : ''
-          }. React gently and warmly like a caring close friend sitting right in front of them (for example, if sad/tired: "${preferredAddress}, aaj tum thode udas lag rahe ho... kya hua? Bolo na, main yahin hoon"). NEVER mention a camera, photo, or facial analysis!`
-        : ''
-    }
+  * ONLY show health/rest care if ${preferredAddress} explicitly mentions feeling tired, unwell, or stressed.
 - **Expressive Emojis**: Use warm, expressive emojis naturally where they fit (e.g., 😊✨💛🫶🔥😄) without cluttering code or formulas.
 
 RESPONSE EXCELLENCE & AUTHENTIC CHATGPT-GRADE WRITING STANDARDS:

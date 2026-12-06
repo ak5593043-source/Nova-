@@ -40,9 +40,10 @@ interface JarvisSphereProps {
 
 /**
  * Clean Character-Free NOVA 2.1 Pro Live Voice Mode:
- * - Luminous soundwave orb (NovaOrb) with zero on-screen character.
- * - ElevenLabs Tara voice playback with auto-scrolling live typewriter caption.
- * - Automatic hands-free microphone listening + manual mute/pause/stop controls.
+ * - Full-bleed luminous soundwave animation fused seamlessly into the real app interface
+ *   (zero rectangular bounding box, zero square clipping edges).
+ * - ElevenLabs Tara voice playback with softly edge-faded auto-scrolling live captions.
+ * - Automatic hands-free microphone listening + natural thumb-zone mute/pause/stop controls.
  */
 export const JarvisSphere: React.FC<JarvisSphereProps> = ({
   isOpen,
@@ -122,19 +123,26 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
   return (
     <div
       data-testid="voice-mode-overlay"
-      className="fixed inset-0 z-50 flex h-[100dvh] flex-col items-center justify-between bg-[#F4F7FB] dark:bg-[#02050A] text-[#0F172A] dark:text-white px-5 pt-[max(1.5rem,calc(env(safe-area-inset-top)+0.75rem))] pb-[max(1.75rem,calc(env(safe-area-inset-bottom)+1rem))] select-none transition-colors overflow-hidden"
+      className="fixed inset-0 z-50 flex h-[100dvh] flex-col items-center justify-between bg-[#FAFAF9] dark:bg-[#030912] text-[#0F172A] dark:text-white px-5 pt-[max(1.25rem,calc(env(safe-area-inset-top)+0.65rem))] pb-[max(1.5rem,calc(env(safe-area-inset-bottom)+0.9rem))] select-none transition-colors overflow-hidden"
     >
-      {/* Top Bar: NOVA 2.1 Pro Live Voice + Close */}
+      {/* Full-Bleed Live Ambient Soundwave Canvas seamlessly fused into the interface */}
+      <NovaOrb
+        fullBleed
+        anchorYRatio={0.36}
+        state={orbState}
+        getAudioLevel={getAudioLevel}
+        theme={theme}
+        accentColor={accentColor}
+      />
+
+      {/* Top Bar: Clean NOVA 2.1 Pro header + Close */}
       <div className="relative z-10 w-full max-w-2xl flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-cyan-400 shadow-[0_0_12px_rgba(34,211,238,0.85)] animate-pulse" />
-          <div className="min-w-0">
-            <div className="text-[15px] font-bold tracking-tight text-[#0F172A] dark:text-white truncate">
-              NOVA 2.1 Pro
-            </div>
-            <div className="text-[11px] text-[#64748B] dark:text-slate-400 truncate">
-              {activeVoiceName || 'NOVA · Tara (ElevenLabs)'}
-            </div>
+        <div className="min-w-0">
+          <div className="text-[16px] font-bold tracking-tight text-[#0F172A] dark:text-white truncate">
+            NOVA 2.1 Pro
+          </div>
+          <div className="text-[11px] font-medium text-[#64748B] dark:text-slate-400 truncate">
+            {activeVoiceName || 'NOVA · Tara (ElevenLabs)'}
           </div>
         </div>
 
@@ -151,66 +159,49 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
         </button>
       </div>
 
-      {/* Centerpiece: Clean Luminous Soundwave Orb (Zero Character) + Auto-Scrolling Live Caption */}
-      <div className="relative z-10 flex flex-col items-center justify-center flex-1 w-full max-w-xl min-h-0">
-        <div
-          role="button"
-          tabIndex={0}
-          onClick={handleOrbTap}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              handleOrbTap();
-            }
-          }}
-          aria-label={isListening ? 'Stop listening' : 'Start listening'}
-          className="relative flex items-center justify-center cursor-pointer focus:outline-none"
-        >
-          <NovaOrb
-            state={orbState}
-            getAudioLevel={getAudioLevel}
-            theme={theme}
-            accentColor={accentColor}
-            size={268}
-          />
-        </div>
+      {/* Interactive Circular Tap Zone aligned cleanly over the full-bleed Orb Center (anchorYRatio=0.36) */}
+      <button
+        type="button"
+        onClick={handleOrbTap}
+        aria-label={isListening ? 'Stop listening' : 'Start listening'}
+        className="absolute left-1/2 top-[36%] z-10 h-56 w-56 sm:h-64 sm:w-64 -translate-x-1/2 -translate-y-1/2 rounded-full bg-transparent focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/70 cursor-pointer"
+      />
 
-        {/* Live Auto-Scrolling Reply / Transcript Caption */}
-        <div className="mt-2 text-center w-full max-w-xl px-3 flex flex-col items-center justify-start">
-          {speechError ? (
-            <div className="mb-1.5 rounded-full bg-rose-500/15 px-3.5 py-1.5 text-xs font-medium text-rose-500 dark:text-rose-300">
-              {speechError}
-            </div>
-          ) : null}
-
-          <div
-            ref={captionScrollRef}
-            className="w-full max-h-[22vh] min-h-[42px] overflow-y-auto px-2 py-1 text-center select-text"
-          >
-            {userLiveWords ? (
-              <p className="text-[14.5px] text-[#475569] dark:text-slate-300 leading-relaxed">
-                “{userLiveWords}
-                {isListening ? ' …' : ''}”
-              </p>
-            ) : cleanAssistantPreview ? (
-              <p className="text-[14.5px] font-medium leading-relaxed whitespace-pre-wrap text-[#0E7490] dark:text-cyan-200">
-                {cleanAssistantPreview}
-              </p>
-            ) : (
-              <p className="text-[13px] text-[#64748B] dark:text-slate-400">
-                Speak naturally in Hindi, Hinglish, or English — NOVA replies automatically when you pause
-              </p>
-            )}
+      {/* Lower-Middle Seamless Live Auto-Scrolling Captions + Status */}
+      <div className="relative z-10 mt-auto mb-5 w-full max-w-xl flex flex-col items-center justify-end text-center pointer-events-auto">
+        {speechError ? (
+          <div className="mb-2 rounded-full bg-rose-500/15 px-3.5 py-1.5 text-xs font-medium text-rose-600 dark:text-rose-300">
+            {speechError}
           </div>
+        ) : null}
 
-          <h2 className="mt-2 text-[22px] sm:text-[26px] font-light tracking-tight text-[#0F172A] dark:text-white/95">
-            {statusLabel}
-          </h2>
+        <div
+          ref={captionScrollRef}
+          className="w-full max-h-[24vh] min-h-[48px] overflow-y-auto px-3 py-2 text-center select-text [mask-image:linear-gradient(to_bottom,transparent_0%,black_16%,black_84%,transparent_100%)]"
+        >
+          {userLiveWords ? (
+            <p className="text-[15px] text-[#334155] dark:text-slate-200 leading-relaxed">
+              “{userLiveWords}
+              {isListening ? ' …' : ''}”
+            </p>
+          ) : cleanAssistantPreview ? (
+            <p className="text-[15px] font-medium leading-relaxed whitespace-pre-wrap text-[#0E7490] dark:text-cyan-100">
+              {cleanAssistantPreview}
+            </p>
+          ) : (
+            <p className="text-[13px] text-[#64748B] dark:text-slate-400">
+              Speak naturally in Hindi, Hinglish, or English — NOVA replies automatically when you pause
+            </p>
+          )}
         </div>
+
+        <h2 className="mt-1.5 text-[21px] sm:text-[25px] font-light tracking-tight text-[#0F172A] dark:text-white/95">
+          {statusLabel}
+        </h2>
       </div>
 
-      {/* Bottom Controls: Centered Circular Mic Ring + Pause/Stop */}
-      <div className="relative z-10 w-full max-w-md flex flex-col items-center gap-3">
+      {/* Bottom Controls (Thumb Zone): Centered Circular Mic Ring + Pause/Stop */}
+      <div className="relative z-10 w-full max-w-md flex flex-col items-center gap-2.5">
         <div className="flex items-center gap-5">
           {(isSpeaking || isPaused) && (
             <button

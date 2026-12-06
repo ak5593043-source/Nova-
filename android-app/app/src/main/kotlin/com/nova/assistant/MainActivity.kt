@@ -40,6 +40,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -80,7 +81,11 @@ class MainActivity : AppCompatActivity() {
     private var pendingWebPermissionRequest: PermissionRequest? = null
     private var isNetworkCallbackRegistered = false
     private var hasPageLoaded = false
-    private var pendingAutoKeyboard = true
+    private var pendingAutoKeyboard = false
+    private var isGoogleSignInInProgress = false
+    private var pendingGoogleIdToken: String? = null
+    private var pendingGoogleAuthError: String? = null
+    private var lastImeBottomCssPx: Int = 0
     private var nativeTts: TextToSpeech? = null
     private var isNativeTtsReady = false
 
@@ -114,27 +119,15 @@ class MainActivity : AppCompatActivity() {
         val pending = pendingWebPermissionRequest
         pendingWebPermissionRequest = null
         if (pending != null) {
-            val grantedResources = mutableListOf<String>()
             val audioGranted = results[Manifest.permission.RECORD_AUDIO] == true ||
                 ContextCompat.checkSelfPermission(
                     this,
                     Manifest.permission.RECORD_AUDIO
                 ) == PackageManager.PERMISSION_GRANTED
-            val cameraGranted = results[Manifest.permission.CAMERA] == true ||
-                ContextCompat.checkSelfPermission(
-                    this,
-                    Manifest.permission.CAMERA
-                ) == PackageManager.PERMISSION_GRANTED
 
+            // Camera access is strictly disabled — only grant microphone capture when requested
             if (pending.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE) && audioGranted) {
-                grantedResources.add(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
-            }
-            if (pending.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE) && cameraGranted) {
-                grantedResources.add(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
-            }
-
-            if (grantedResources.isNotEmpty()) {
-                pending.grant(grantedResources.toTypedArray())
+                pending.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
             } else {
                 pending.deny()
             }
@@ -176,6 +169,7 @@ class MainActivity : AppCompatActivity() {
             isFocusableInTouchMode = true
         }
         setContentView(webView)
+        setupWindowInsetsAndKeyboardResize(webView)
         webView.requestFocus(View.FOCUS_DOWN)
         applySystemBarTheme(isDark = true)
 
@@ -189,6 +183,50 @@ class MainActivity : AppCompatActivity() {
         } else {
             // Load locally bundled frontend immediately — zero internet required!
             webView.loadUrl(LOCAL_APP_ENTRY_URL)
+        }
+    }
+
+    /**
+     * Android 11-15 (targetSdk 35) Edge-to-Edge & IME Keyboard Resize Handler:
+     * Applies exact system bar + soft keyboard (IME) bottom insets directly to the WebView
+     * so the bottom chat input bar ALWAYS lifts smoothly right above the phone keyboard.
+     */
+    private fun setupWindowInsetsAndKeyboardResize(targetView: View) {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        ViewCompat.setOnApplyWindowInsetsListener(targetView) { view, insets ->
+            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val imeInsets = insets.getInsets(WindowInsetsCompat.Type.ime())
+            val bottomInset = maxOf(systemBars.bottom, imeInsets.bottom)
+
+            view.setPadding(
+                systemBars.left,
+                systemBars.top,
+                systemBars.right,
+                bottomInset
+            )
+
+            val density = resources.displayMetrics.density.coerceAtLeast(1f)
+            val imeVisible = insets.isVisible(WindowInsetsCompat.Type.ime())
+            val imeOnlyPx = if (imeVisible) (imeInsets.bottom - systemBars.bottom).coerceAtLeast(0) else 0
+            val imeCssPx = (imeOnlyPx / density).toInt()
+            if (imeCssPx != lastImeBottomCssPx) {
+                lastImeBottomCssPx = imeCssPx
+                notifyWebKeyboardHeight(imeCssPx)
+            }
+
+            WindowInsetsCompat.CONSUMED
+        }
+        ViewCompat.requestApplyInsets(targetView)
+    }
+
+    private fun notifyWebKeyboardHeight(imeCssPx: Int) {
+        runOnUiThread {
+            if (::webView.isInitialized && hasPageLoaded) {
+                webView.evaluateJavascript(
+                    "window.__onNovaKeyboardHeight && window.__onNovaKeyboardHeight($imeCssPx);",
+                    null
+                )
+            }
         }
     }
 
@@ -231,6 +269,13 @@ class MainActivity : AppCompatActivity() {
                 speakNativeOffline(text, langTag, rate, pitch, isFemale)
             },
             onStopOfflineSpeech = { stopNativeOfflineSpeech() },
+            onShowToast = { msg ->
+                runOnUiThread {
+                    if (msg.isNotBlank()) {
+                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                    }
+                }
+            },
         )
         wv.addJavascriptInterface(bridge, "NovaAndroidBridge")
 
@@ -268,8 +313,7 @@ class MainActivity : AppCompatActivity() {
                 super.onPageFinished(view, url)
                 hasPageLoaded = true
                 injectRuntimeConfig(view)
-                scheduleAutoKeyboardOpen(delayMs = 200L)
-                scheduleAutoKeyboardOpen(delayMs = 520L)
+                flushPendingGoogleAuthToWeb()
             }
 
             override fun onReceivedError(
@@ -309,39 +353,23 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onPermissionRequest(request: PermissionRequest) {
+                // Camera access is strictly disabled; only allow microphone capture for Voice Mode
                 val needsAudio = request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
-                val needsVideo = request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
-                if (!needsAudio && !needsVideo) {
+                if (!needsAudio) {
                     request.deny()
                     return
                 }
 
-                val missingPermissions = mutableListOf<String>()
-                if (needsAudio && ContextCompat.checkSelfPermission(
+                if (ContextCompat.checkSelfPermission(
                         this@MainActivity,
                         Manifest.permission.RECORD_AUDIO
-                    ) != PackageManager.PERMISSION_GRANTED
+                    ) == PackageManager.PERMISSION_GRANTED
                 ) {
-                    missingPermissions.add(Manifest.permission.RECORD_AUDIO)
-                }
-                if (needsVideo && ContextCompat.checkSelfPermission(
-                        this@MainActivity,
-                        Manifest.permission.CAMERA
-                    ) != PackageManager.PERMISSION_GRANTED
-                ) {
-                    missingPermissions.add(Manifest.permission.CAMERA)
-                }
-
-                if (missingPermissions.isEmpty()) {
-                    val allowed = request.resources.filter {
-                        it == PermissionRequest.RESOURCE_AUDIO_CAPTURE ||
-                            it == PermissionRequest.RESOURCE_VIDEO_CAPTURE
-                    }.toTypedArray()
-                    request.grant(allowed)
+                    request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
                 } else {
                     pendingWebPermissionRequest?.deny()
                     pendingWebPermissionRequest = request
-                    webMediaPermissionsLauncher.launch(missingPermissions.toTypedArray())
+                    webMediaPermissionsLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
                 }
             }
         }
@@ -359,6 +387,10 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
+        isGoogleSignInInProgress = true
+        pendingGoogleIdToken = null
+        pendingGoogleAuthError = null
+
         lifecycleScope.launch {
             try {
                 // Primary flow: explicit "Sign in with Google" full account picker
@@ -374,20 +406,9 @@ class MainActivity : AppCompatActivity() {
                 )
                 handleGoogleCredentialResponse(result)
             } catch (_: GetCredentialCancellationException) {
-                dispatchJsGoogleError("Sign-in cancelled by user.")
+                dispatchJsGoogleError("__NOVA_AUTH_CANCELLED__")
             } catch (primaryErr: Exception) {
-                if (primaryErr !is NoCredentialException &&
-                    primaryErr !is GetCredentialUnsupportedException
-                ) {
-                    val detail = (primaryErr as? GetCredentialException)
-                        ?.errorMessage?.toString()?.trim()?.takeIf { it.isNotEmpty() }
-                        ?: primaryErr.localizedMessage
-                        ?: "Google Sign-In failed."
-                    dispatchJsGoogleError(detail)
-                    return@launch
-                }
-
-                // Secondary fallback: general Google ID option
+                // Always try general Google ID option as resilient fallback before surfacing error
                 try {
                     val googleIdOption = GetGoogleIdOption.Builder()
                         .setFilterByAuthorizedAccounts(false)
@@ -405,10 +426,11 @@ class MainActivity : AppCompatActivity() {
                     )
                     handleGoogleCredentialResponse(fallbackResult)
                 } catch (_: GetCredentialCancellationException) {
-                    dispatchJsGoogleError("Sign-in cancelled by user.")
+                    dispatchJsGoogleError("__NOVA_AUTH_CANCELLED__")
                 } catch (fallbackErr: NoCredentialException) {
-                    val reason = fallbackErr.errorMessage?.toString()?.trim()
+                    val reason = (primaryErr as? GetCredentialException)?.errorMessage?.toString()?.trim()
                         ?.takeIf { it.isNotEmpty() }
+                        ?: fallbackErr.errorMessage?.toString()?.trim()?.takeIf { it.isNotEmpty() }
                     val suffix = if (reason != null) " ($reason)" else ""
                     dispatchJsGoogleError(
                         "Google Sign-In could not verify this APK. Add the Debug SHA-1 from GitHub Actions Summary in Firebase Console for com.nova.assistant, and ensure a Google account is signed in on this phone.$suffix"
@@ -416,27 +438,40 @@ class MainActivity : AppCompatActivity() {
                 } catch (fallbackErr: Exception) {
                     val detail = (fallbackErr as? GetCredentialException)
                         ?.errorMessage?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: (primaryErr as? GetCredentialException)
+                            ?.errorMessage?.toString()?.trim()?.takeIf { it.isNotEmpty() }
                         ?: fallbackErr.localizedMessage
+                        ?: primaryErr.localizedMessage
                         ?: "Google Sign-In failed."
                     dispatchJsGoogleError(detail)
                 }
+            } finally {
+                isGoogleSignInInProgress = false
             }
         }
     }
 
     private fun handleGoogleCredentialResponse(result: GetCredentialResponse) {
         val credential = result.credential
-        if (credential is CustomCredential &&
-            credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
-        ) {
-            try {
-                val googleCredential = GoogleIdTokenCredential.createFrom(credential.data)
-                dispatchJsGoogleIdToken(googleCredential.idToken)
-            } catch (_: GoogleIdTokenParsingException) {
-                dispatchJsGoogleError("Received an invalid Google ID token response.")
+        try {
+            val idToken = when {
+                credential is GoogleIdTokenCredential -> credential.idToken
+                credential is CustomCredential &&
+                    credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL -> {
+                    GoogleIdTokenCredential.createFrom(credential.data).idToken
+                }
+                else -> null
             }
-        } else {
-            dispatchJsGoogleError("Unexpected Google credential type returned.")
+
+            if (!idToken.isNullOrBlank()) {
+                dispatchJsGoogleIdToken(idToken.trim())
+            } else {
+                dispatchJsGoogleError("Unexpected Google credential type returned (${credential.type}).")
+            }
+        } catch (err: GoogleIdTokenParsingException) {
+            dispatchJsGoogleError("Invalid Google ID token received: ${err.localizedMessage ?: "parse error"}")
+        } catch (err: Exception) {
+            dispatchJsGoogleError("Could not read Google credential: ${err.localizedMessage ?: "unknown error"}")
         }
     }
 
@@ -451,22 +486,56 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun dispatchJsGoogleIdToken(idToken: String) {
-        val quoted = JSONObject.quote(idToken)
+        pendingGoogleIdToken = idToken
+        pendingGoogleAuthError = null
+        deliverPendingGoogleIdToken(attempt = 0)
+    }
+
+    private fun deliverPendingGoogleIdToken(attempt: Int) {
+        val token = pendingGoogleIdToken ?: return
+        val quoted = JSONObject.quote(token)
         runOnUiThread {
+            if (!::webView.isInitialized) return@runOnUiThread
             webView.evaluateJavascript(
-                "window.__onNovaGoogleIdToken && window.__onNovaGoogleIdToken($quoted);",
-                null
-            )
+                "(function(){ if (typeof window.__onNovaGoogleIdToken === 'function') { window.__onNovaGoogleIdToken($quoted); return 'consumed'; } return 'missing'; })();"
+            ) { result ->
+                if (result != null && result.contains("consumed")) {
+                    pendingGoogleIdToken = null
+                } else if (attempt < 5) {
+                    webView.postDelayed({ deliverPendingGoogleIdToken(attempt + 1) }, 260L)
+                }
+            }
         }
     }
 
     private fun dispatchJsGoogleError(message: String) {
+        pendingGoogleIdToken = null
+        pendingGoogleAuthError = message
+        deliverPendingGoogleError(attempt = 0)
+    }
+
+    private fun deliverPendingGoogleError(attempt: Int) {
+        val message = pendingGoogleAuthError ?: return
         val quoted = JSONObject.quote(message)
         runOnUiThread {
+            if (!::webView.isInitialized) return@runOnUiThread
             webView.evaluateJavascript(
-                "window.__onNovaGoogleAuthError && window.__onNovaGoogleAuthError($quoted);",
-                null
-            )
+                "(function(){ if (typeof window.__onNovaGoogleAuthError === 'function') { window.__onNovaGoogleAuthError($quoted); return 'consumed'; } return 'missing'; })();"
+            ) { result ->
+                if (result != null && result.contains("consumed")) {
+                    pendingGoogleAuthError = null
+                } else if (attempt < 4) {
+                    webView.postDelayed({ deliverPendingGoogleError(attempt + 1) }, 260L)
+                }
+            }
+        }
+    }
+
+    private fun flushPendingGoogleAuthToWeb() {
+        if (pendingGoogleIdToken != null) {
+            deliverPendingGoogleIdToken(attempt = 0)
+        } else if (pendingGoogleAuthError != null) {
+            deliverPendingGoogleError(attempt = 0)
         }
     }
 
@@ -538,7 +607,6 @@ class MainActivity : AppCompatActivity() {
         val bgColor = if (isDark) Color.parseColor("#0B0D11") else Color.parseColor("#FAFAF9")
         window.statusBarColor = bgColor
         window.navigationBarColor = bgColor
-        WindowCompat.setDecorFitsSystemWindows(window, true)
         val controller = WindowInsetsControllerCompat(window, window.decorView)
         controller.isAppearanceLightStatusBars = !isDark
         controller.isAppearanceLightNavigationBars = !isDark
@@ -701,17 +769,16 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        pendingAutoKeyboard = true
         if (hasPageLoaded) {
             notifyWebNetworkState(isDeviceOnline())
-            scheduleAutoKeyboardOpen(delayMs = 180L)
+            flushPendingGoogleAuthToWeb()
         }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && hasPageLoaded && pendingAutoKeyboard) {
-            scheduleAutoKeyboardOpen(delayMs = 120L)
+        if (hasFocus && hasPageLoaded && !isGoogleSignInInProgress) {
+            flushPendingGoogleAuthToWeb()
         }
     }
 

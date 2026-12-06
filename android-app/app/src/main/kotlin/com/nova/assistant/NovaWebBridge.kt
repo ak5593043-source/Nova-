@@ -16,6 +16,7 @@ class NovaWebBridge(
     private val onHideKeyboard: () -> Unit,
     private val onSpeakOffline: (String, String, Float, Float, Boolean) -> Boolean,
     private val onStopOfflineSpeech: () -> Unit,
+    private val onShowToast: (String) -> Unit,
 ) {
     @JavascriptInterface
     fun startGoogleSignIn() {
@@ -65,6 +66,11 @@ class NovaWebBridge(
     @JavascriptInterface
     fun stopOfflineSpeech() {
         onStopOfflineSpeech()
+    }
+
+    @JavascriptInterface
+    fun showToast(message: String) {
+        onShowToast(message)
     }
 
     @JavascriptInterface

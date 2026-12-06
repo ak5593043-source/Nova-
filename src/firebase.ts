@@ -1,11 +1,14 @@
 import { initializeApp } from 'firebase/app';
 import {
   getAuth,
-  GoogleAuthProvider,
+  initializeAuth,
+  indexedDBLocalPersistence,
   browserLocalPersistence,
-  setPersistence,
+  browserPopupRedirectResolver,
+  GoogleAuthProvider,
   signInWithPopup,
   signInWithCredential,
+  Auth,
   UserCredential,
 } from 'firebase/auth';
 import {
@@ -60,14 +63,21 @@ export async function setFirestoreNetworkEnabled(enabled: boolean): Promise<void
   }
 }
 
-export const auth = getAuth(app);
+function createPersistentAuth(): Auth {
+  try {
+    return initializeAuth(app, {
+      persistence: [indexedDBLocalPersistence, browserLocalPersistence],
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
+  } catch {
+    // Fallback if Auth was already initialized (e.g., HMR)
+    return getAuth(app);
+  }
+}
+
+export const auth: Auth = createPersistentAuth();
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
-
-// Ensure Firebase Auth persists sessions across offline cold starts in both Web & Android WebView
-void setPersistence(auth, browserLocalPersistence).catch(() => {
-  // Non-fatal if persistence is already configured
-});
 
 export function isSessionExpiredError(error: unknown): boolean {
   const code = (error as { code?: string })?.code || '';
@@ -112,7 +122,7 @@ export async function signInWithGoogleSmart(): Promise<UserCredential> {
       const timeout = window.setTimeout(() => {
         cleanup();
         reject(new Error('Google Sign-In timed out. Please try again.'));
-      }, 60_000);
+      }, 90_000);
 
       const cleanup = () => {
         window.clearTimeout(timeout);
@@ -131,8 +141,10 @@ export async function signInWithGoogleSmart(): Promise<UserCredential> {
 
       window.__onNovaGoogleAuthError = (message: string) => {
         cleanup();
-        const err = new Error(message || 'Google Sign-In was cancelled.') as Error & { code?: string };
-        if (/cancel/i.test(message || '')) {
+        const trimmed = (message || '').trim();
+        const err = new Error(trimmed || 'Google Sign-In failed.') as Error & { code?: string };
+        // Only treat the exact native cancellation sentinel as silent user cancel (never swallow real Play Services errors!)
+        if (trimmed === '__NOVA_AUTH_CANCELLED__') {
           err.code = 'auth/popup-closed-by-user';
         }
         reject(err);
@@ -145,6 +157,11 @@ export async function signInWithGoogleSmart(): Promise<UserCredential> {
         reject(bridgeErr);
       }
     });
+
+    // Ensure Firebase Auth persistence layer is fully ready before exchanging credential
+    if (typeof auth.authStateReady === 'function') {
+      await auth.authStateReady().catch(() => {});
+    }
 
     const credential = GoogleAuthProvider.credential(idToken);
     return signInWithCredential(auth, credential);
