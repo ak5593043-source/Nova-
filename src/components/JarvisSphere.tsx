@@ -106,7 +106,7 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
     : isStreaming
     ? 'Thinking...'
     : playbackState === 'loading'
-    ? 'Preparing Tara voice...'
+    ? 'Preparing voice...'
     : isSpeaking
     ? 'Speaking...'
     : isPaused
@@ -142,7 +142,7 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
             NOVA 2.1 Pro
           </div>
           <div className="text-[11px] font-medium text-[#64748B] dark:text-slate-400 truncate">
-            {activeVoiceName || 'NOVA · Tara (ElevenLabs)'}
+            Live Voice
           </div>
         </div>
 
@@ -248,7 +248,7 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
         </div>
 
         <p className="text-[11px] text-[#64748B] dark:text-slate-400 tracking-wide">
-          {activeVoiceName || 'NOVA · Tara (ElevenLabs)'} · Live Voice
+          NOVA 2.1 Pro · Live Voice
         </p>
       </div>
     </div>

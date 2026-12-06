@@ -112,7 +112,9 @@ export const ChatInput: React.FC<ChatInputProps> = ({
 
     // On mobile Chrome/Safari, if autoFocus already placed DOM focus without opening the
     // soft keyboard, blurring and immediately refocusing inside a trusted tap forces IME open.
-    if (trustedGesture && document.activeElement === el) {
+    // Never blur inside Android APK WebView because blur immediately dismisses the native IME.
+    const isAndroidApk = typeof window !== 'undefined' && Boolean(window.NovaAndroidBridge);
+    if (!isAndroidApk && trustedGesture && document.activeElement === el) {
       try {
         el.blur();
       } catch {
@@ -409,7 +411,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
             data-testid="chat-composer"
             onClick={(e) => {
               const target = e.target as HTMLElement | null;
-              if (target && !target.closest('button')) {
+              if (target && !target.closest('button, textarea')) {
                 firstTapConsumedRef.current = true;
                 focusComposerAndOpenKeyboard.current({ fromNative: false, trustedGesture: true });
               }

@@ -293,33 +293,65 @@ export default function App() {
 
   // Mobile & Android Keyboard-Aware Viewport Height:
   // Keeps the bottom ChatInput bar lifted cleanly right above the phone keyboard across
-  // Android APK WebView (WindowInsets IME), Android Chrome, and iOS Safari (visualViewport).
+  // Android APK WebView (parent FrameLayout IME resize + nativeImePx backup), Android Chrome, and iOS Safari.
   const [viewportHeightPx, setViewportHeightPx] = useState<number | null>(null);
   const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
   useEffect(() => {
     if (typeof window === 'undefined') return;
     let nativeImePx = 0;
+    let lastWidth = window.innerWidth || 0;
+    let baseUnshrunkHeight = Math.max(
+      window.innerHeight || 0,
+      window.visualViewport?.height || 0
+    );
 
     const syncViewportHeight = () => {
       const vv = window.visualViewport;
-      if (vv && vv.height > 120) {
-        // When Android WebView already resizes via WindowInsets padding, vv.height matches the visible area above IME
-        const targetHeight = Math.round(vv.height);
-        setViewportHeightPx(targetHeight);
-        const vvShrunk = window.innerHeight - vv.height > 110;
-        setIsKeyboardOpen(nativeImePx > 60 || vvShrunk);
+      const curWidth = window.innerWidth || 0;
+      const curInnerH = window.innerHeight || 0;
+      const curVvH = vv && vv.height > 120 ? vv.height : curInnerH;
+
+      // Reset baseline height cleanly on screen rotation / window width change
+      if (Math.abs(curWidth - lastWidth) > 40) {
+        lastWidth = curWidth;
+        baseUnshrunkHeight = Math.max(curInnerH, curVvH);
+      } else if (nativeImePx <= 0 && curVvH > baseUnshrunkHeight) {
+        baseUnshrunkHeight = curVvH;
+      }
+
+      const vvDeltaFromBase = Math.max(0, baseUnshrunkHeight - curVvH);
+      const nativeShrankWebView =
+        nativeImePx > 0 &&
+        (vvDeltaFromBase >= nativeImePx * 0.5 || baseUnshrunkHeight - curInnerH >= nativeImePx * 0.5);
+
+      if (nativeImePx > 60) {
+        setIsKeyboardOpen(true);
+        if (nativeShrankWebView) {
+          // Android parent FrameLayout already physically shrank WebView right above the keyboard
+          setViewportHeightPx(Math.round(curVvH));
+        } else if (curVvH > nativeImePx + 140) {
+          // OEM WebView fallback: explicitly subtract native IME height so bar rises above keyboard
+          setViewportHeightPx(Math.round(curVvH - nativeImePx));
+        }
         if (window.scrollY !== 0) {
           window.scrollTo(0, 0);
         }
         return;
       }
-      if (nativeImePx > 0 && window.innerHeight > nativeImePx + 120) {
-        setViewportHeightPx(Math.round(window.innerHeight - nativeImePx));
-        setIsKeyboardOpen(nativeImePx > 60);
-      } else {
-        setViewportHeightPx(null);
-        setIsKeyboardOpen(false);
+
+      if (vv && vv.height > 120) {
+        const vvShrunk =
+          curInnerH - vv.height > 110 || baseUnshrunkHeight - vv.height > 110;
+        setIsKeyboardOpen(vvShrunk);
+        setViewportHeightPx(Math.round(vv.height));
+        if (window.scrollY !== 0) {
+          window.scrollTo(0, 0);
+        }
+        return;
       }
+
+      setIsKeyboardOpen(false);
+      setViewportHeightPx(null);
     };
 
     const vv = window.visualViewport;
@@ -532,8 +564,8 @@ export default function App() {
         const callName = settingsRef.current.addressUserAs === 'sir' ? 'Sir' : 'Jagjit';
         const greetingLine =
           nextCharacter === 'jarvis-female'
-            ? `Hey ${callName}! Main NOVA hoon. Bolo, aaj dil kaisa hai aur kya baat karni hai?`
-            : `Hey ${callName}! Main Jarvis hoon. Bolo, kya haal hai aur aaj kis cheez mein saath doon?`;
+            ? `Hi ${callName}, main NOVA hoon. Boliye, kya baat karni hai?`
+            : `Hi ${callName}, main Jarvis hoon. Boliye, kya help kar sakta hoon?`;
 
         if (shouldSpeakNow) {
           const reopenMic = sphereModeOpenRef.current
@@ -570,8 +602,8 @@ export default function App() {
     const callName = settingsRef.current.addressUserAs === 'sir' ? 'Sir' : 'Jagjit';
     const greetingText =
       charId === 'jarvis-female'
-        ? `Hey ${callName}! Main NOVA hoon, dil se sun rahi hoon... bolo kya baat karni hai?`
-        : `Hey ${callName}! Main Jarvis hoon, bolo kya scene hai aaj?`;
+        ? `Hi ${callName}, main NOVA hoon. Boliye, kya help kar sakti hoon?`
+        : `Hi ${callName}, main Jarvis hoon. Boliye, kya help chahiye?`;
 
     play(
       greetingText,

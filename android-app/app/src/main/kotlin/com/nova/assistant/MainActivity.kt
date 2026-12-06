@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.Rect
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -22,7 +23,10 @@ import android.speech.tts.UtteranceProgressListener
 import android.util.Base64
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.inputmethod.InputMethodManager
+import android.widget.FrameLayout
 import android.webkit.CookieManager
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
@@ -42,6 +46,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.credentials.ClearCredentialStateRequest
@@ -72,6 +77,7 @@ class MainActivity : AppCompatActivity() {
         private const val LOCAL_APP_ENTRY_URL = "https://$LOCAL_APP_HOST/index.html"
     }
 
+    private lateinit var rootContainer: FrameLayout
     private lateinit var webView: WebView
     private lateinit var assetLoader: WebViewAssetLoader
     private lateinit var connectivityManager: ConnectivityManager
@@ -86,6 +92,7 @@ class MainActivity : AppCompatActivity() {
     private var pendingGoogleIdToken: String? = null
     private var pendingGoogleAuthError: String? = null
     private var lastImeBottomCssPx: Int = 0
+    private var globalLayoutListener: ViewTreeObserver.OnGlobalLayoutListener? = null
     private var nativeTts: TextToSpeech? = null
     private var isNativeTtsReady = false
 
@@ -164,12 +171,28 @@ class MainActivity : AppCompatActivity() {
             .addPathHandler("/", AssetsWwwPathHandler(this))
             .build()
 
+        // Wrap WebView inside a parent FrameLayout so applying system-bar + IME padding
+        // physically resizes the WebView's real layout height (WebView.setPadding alone
+        // is ignored by Chromium Blink's HTML viewport / 100dvh / visualViewport sizing).
+        rootContainer = FrameLayout(this).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(Color.parseColor("#030912"))
+        }
+
         webView = WebView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
             isFocusable = true
             isFocusableInTouchMode = true
         }
-        setContentView(webView)
-        setupWindowInsetsAndKeyboardResize(webView)
+        rootContainer.addView(webView)
+        setContentView(rootContainer)
+        setupWindowInsetsAndKeyboardResize(rootContainer)
         webView.requestFocus(View.FOCUS_DOWN)
         applySystemBarTheme(isDark = true)
 
@@ -187,36 +210,104 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * Android 11-15 (targetSdk 35) Edge-to-Edge & IME Keyboard Resize Handler:
-     * Applies exact system bar + soft keyboard (IME) bottom insets directly to the WebView
-     * so the bottom chat input bar ALWAYS lifts smoothly right above the phone keyboard.
+     * Android 7–15 (targetSdk 35) Edge-to-Edge & Soft Keyboard (IME) Resize Handler:
+     * Applies exact system bar + IME insets as padding on the parent FrameLayout so the child
+     * WebView's actual height shrinks right above the soft keyboard on every Android device.
      */
-    private fun setupWindowInsetsAndKeyboardResize(targetView: View) {
+    private fun setupWindowInsetsAndKeyboardResize(container: View) {
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        ViewCompat.setOnApplyWindowInsetsListener(targetView) { view, insets ->
+
+        fun applyInsetsToContainer(insets: WindowInsetsCompat) {
             val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             val imeInsets = insets.getInsets(WindowInsetsCompat.Type.ime())
             val bottomInset = maxOf(systemBars.bottom, imeInsets.bottom)
 
-            view.setPadding(
-                systemBars.left,
-                systemBars.top,
-                systemBars.right,
-                bottomInset
-            )
+            if (container.paddingLeft != systemBars.left ||
+                container.paddingTop != systemBars.top ||
+                container.paddingRight != systemBars.right ||
+                container.paddingBottom != bottomInset
+            ) {
+                container.setPadding(
+                    systemBars.left,
+                    systemBars.top,
+                    systemBars.right,
+                    bottomInset
+                )
+            }
 
             val density = resources.displayMetrics.density.coerceAtLeast(1f)
-            val imeVisible = insets.isVisible(WindowInsetsCompat.Type.ime())
+            val imeVisible =
+                insets.isVisible(WindowInsetsCompat.Type.ime()) || imeInsets.bottom > systemBars.bottom
             val imeOnlyPx = if (imeVisible) (imeInsets.bottom - systemBars.bottom).coerceAtLeast(0) else 0
             val imeCssPx = (imeOnlyPx / density).toInt()
             if (imeCssPx != lastImeBottomCssPx) {
                 lastImeBottomCssPx = imeCssPx
                 notifyWebKeyboardHeight(imeCssPx)
             }
+        }
 
+        ViewCompat.setOnApplyWindowInsetsListener(container) { _, insets ->
+            applyInsetsToContainer(insets)
             WindowInsetsCompat.CONSUMED
         }
-        ViewCompat.requestApplyInsets(targetView)
+
+        // Smooth frame-by-frame keyboard lift animation on Android 11–15 (API 30–35)
+        ViewCompat.setWindowInsetsAnimationCallback(
+            container,
+            object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+                override fun onProgress(
+                    insets: WindowInsetsCompat,
+                    runningAnimations: MutableList<WindowInsetsAnimationCompat>
+                ): WindowInsetsCompat {
+                    applyInsetsToContainer(insets)
+                    return insets
+                }
+
+                override fun onEnd(animation: WindowInsetsAnimationCompat) {
+                    super.onEnd(animation)
+                    ViewCompat.getRootWindowInsets(container)?.let { applyInsetsToContainer(it) }
+                }
+            }
+        )
+
+        // Fallback for Android 7–10 & OEM ROMs where WindowInsetsCompat.Type.ime() reports 0
+        val decorView = window.decorView
+        val listener = ViewTreeObserver.OnGlobalLayoutListener {
+            val rootInsets = ViewCompat.getRootWindowInsets(container)
+            val reportedIme = rootInsets?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
+            if (reportedIme > 0) return@OnGlobalLayoutListener
+
+            val visibleRect = Rect()
+            decorView.getWindowVisibleDisplayFrame(visibleRect)
+            val screenHeight = decorView.rootView.height
+            if (screenHeight <= 0) return@OnGlobalLayoutListener
+
+            val obscuredBottomPx = (screenHeight - visibleRect.bottom).coerceAtLeast(0)
+            val sysBottom = rootInsets?.getInsets(WindowInsetsCompat.Type.systemBars())?.bottom ?: 0
+            val isLikelyKeyboard = obscuredBottomPx > (screenHeight * 0.15f).toInt()
+            val targetBottom = if (isLikelyKeyboard) maxOf(sysBottom, obscuredBottomPx) else sysBottom
+
+            if (container.paddingBottom != targetBottom) {
+                container.setPadding(
+                    container.paddingLeft,
+                    container.paddingTop,
+                    container.paddingRight,
+                    targetBottom
+                )
+            }
+
+            val density = resources.displayMetrics.density.coerceAtLeast(1f)
+            val imeCssPx =
+                if (isLikelyKeyboard) ((targetBottom - sysBottom).coerceAtLeast(0) / density).toInt() else 0
+            if (imeCssPx != lastImeBottomCssPx) {
+                lastImeBottomCssPx = imeCssPx
+                notifyWebKeyboardHeight(imeCssPx)
+            }
+        }
+        decorView.viewTreeObserver.addOnGlobalLayoutListener(listener)
+        globalLayoutListener = listener
+
+        ViewCompat.requestApplyInsets(container)
     }
 
     private fun notifyWebKeyboardHeight(imeCssPx: Int) {
@@ -314,6 +405,9 @@ class MainActivity : AppCompatActivity() {
                 hasPageLoaded = true
                 injectRuntimeConfig(view)
                 flushPendingGoogleAuthToWeb()
+                if (lastImeBottomCssPx > 0) {
+                    notifyWebKeyboardHeight(lastImeBottomCssPx)
+                }
             }
 
             override fun onReceivedError(
@@ -604,9 +698,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun applySystemBarTheme(isDark: Boolean) {
-        val bgColor = if (isDark) Color.parseColor("#0B0D11") else Color.parseColor("#FAFAF9")
+        val bgColor = if (isDark) Color.parseColor("#030912") else Color.parseColor("#FAFAF9")
         window.statusBarColor = bgColor
         window.navigationBarColor = bgColor
+        if (::rootContainer.isInitialized) {
+            rootContainer.setBackgroundColor(bgColor)
+        }
         val controller = WindowInsetsControllerCompat(window, window.decorView)
         controller.isAppearanceLightStatusBars = !isDark
         controller.isAppearanceLightNavigationBars = !isDark
@@ -907,6 +1004,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        globalLayoutListener?.let { listener ->
+            try {
+                window.decorView.viewTreeObserver.removeOnGlobalLayoutListener(listener)
+            } catch (_: Exception) {
+                // ignore
+            }
+            globalLayoutListener = null
+        }
         try {
             nativeTts?.stop()
             nativeTts?.shutdown()

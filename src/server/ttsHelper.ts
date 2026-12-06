@@ -69,9 +69,8 @@ export const ELEVENLABS_GUDDU_VOICE_URI = `elevenlabs:${ELEVENLABS_GUDDU_VOICE_I
 
 export const ELEVENLABS_TARA_VOICE_ID = 'RDWdsTU6N02BFftbIEAp';
 export const ELEVENLABS_TARA_ALT_VOICE_IDS = [
-  'tA6LGZpsqStKtSaGiXND',
   'NYlwgKQbTM74xpk4naVh',
-  'cgSgspJ2msm6clMCkdW9',
+  'tA6LGZpsqStKtSaGiXND',
 ] as const;
 export const ELEVENLABS_TARA_VOICE_URI = `elevenlabs:${ELEVENLABS_TARA_VOICE_ID}`;
 

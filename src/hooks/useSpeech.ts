@@ -83,9 +83,7 @@ export function useSpeech(options?: {
 
   const [verifiedVoices, setVerifiedVoices] = useState<VerifiedVoice[]>([]);
   const [activeVoiceName, setActiveVoiceName] = useState<string>(
-    options?.characterId === 'jarvis-male'
-      ? 'Jarvis · Guddu (ElevenLabs)'
-      : 'NOVA · Tara (ElevenLabs)'
+    options?.characterId === 'jarvis-male' ? 'Jarvis Voice' : 'NOVA Voice'
   );
 
   // Audio playback & real-time DotSphere analyzer refs

@@ -949,15 +949,22 @@ app.post('/api/tts', async (req: Request, res: Response) => {
         // Discover the user's own ElevenLabs "Tara" (or "Guddu") voice ID first so My Voices library works on any plan
         const preferredName = characterId === 'jarvis-male' ? 'guddu' : 'tara';
         const accountVoice = await resolveAccountElevenLabsVoiceId(preferredName);
+        const envOverrideId =
+          characterId === 'jarvis-male'
+            ? (process.env.ELEVENLABS_GUDDU_VOICE_ID || '').trim()
+            : (process.env.ELEVENLABS_TARA_VOICE_ID || '').trim();
         const rawCandidates = [
           ...(accountVoice?.voiceId ? [accountVoice.voiceId] : []),
+          ...(envOverrideId ? [envOverrideId] : []),
+          // Verified ElevenLabs Hindi conversational Tara ID first when female default is requested
+          ...(characterId !== 'jarvis-male' && elevenLabsVoice.voiceId !== 'cgSgspJ2msm6clMCkdW9'
+            ? ['NYlwgKQbTM74xpk4naVh']
+            : []),
           elevenLabsVoice.voiceId,
           ...getElevenLabsAlternateVoiceIds(characterId, elevenLabsVoice.voiceId),
         ];
         const candidateVoiceIds = Array.from(new Set(rawCandidates.filter(Boolean)));
-        const resolvedVoiceLabel = accountVoice?.voiceName
-          ? `NOVA · ${accountVoice.voiceName} (ElevenLabs)`
-          : elevenLabsVoice.voiceLabel;
+        const resolvedVoiceLabel = characterId === 'jarvis-male' ? 'Jarvis Voice' : 'NOVA Voice';
 
         for (let i = 0; i < candidateVoiceIds.length; i++) {
           const candidateId = candidateVoiceIds[i];
@@ -1005,18 +1012,24 @@ app.post('/api/tts', async (req: Request, res: Response) => {
       }
     }
 
-    // PRIMARY / FALLBACK: Natural, Rich Edge Neural Voice (calm emotional pace)
+    // PRIMARY / FALLBACK: Authentic Indian Female Neural Voice (hi-IN-SwaraNeural for Hindi/Hinglish,
+    // en-IN-NeerjaNeural for English when Tara Library voice is restricted on ElevenLabs Free Tier)
+    const effectiveFallbackVoice =
+      characterId !== 'jarvis-male' && detectedLang === 'en'
+        ? 'en-IN-NeerjaNeural'
+        : primaryVoice;
+
     let neuralAudioBuf = await generateNovaNeuralAudio(
       cleanedText,
-      primaryVoice,
+      effectiveFallbackVoice,
       pitch || emotionalProsody.pitch,
       rate || emotionalProsody.rate,
       volume || preset.volume,
       isFastMode
     );
 
-    // If English voice fails for any reason, retry smoothly with primary preset voice
-    if ((!neuralAudioBuf || neuralAudioBuf.length === 0) && primaryVoice !== preset.voiceName) {
+    // If English voice fails for any reason, retry smoothly with primary Hindi/Indian neural voice
+    if ((!neuralAudioBuf || neuralAudioBuf.length === 0) && effectiveFallbackVoice !== preset.voiceName) {
       neuralAudioBuf = await generateNovaNeuralAudio(
         cleanedText,
         preset.voiceName,

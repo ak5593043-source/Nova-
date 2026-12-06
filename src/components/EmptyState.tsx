@@ -85,7 +85,7 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
         </h1>
 
         <p className="mt-2.5 text-[13.5px] sm:text-[14px] text-[#71717A] dark:text-slate-400 max-w-[460px] leading-relaxed">
-          Switch between Fast, Balanced, Thinking, Emotional, and Pro modes anytime from the top bar — or start a live voice chat with Tara.
+          Switch between Fast, Balanced, Thinking, Emotional, and Pro modes anytime from the top bar — or start a live voice conversation.
         </p>
 
         {/* Primary Action Bar (Voice + Core Capabilities) */}
@@ -101,7 +101,7 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
               className="nova-accent-bg inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold shadow-sm hover:opacity-95 active:scale-[0.98] transition-all cursor-pointer"
             >
               <Mic className="h-3.5 w-3.5" />
-              <span>Voice Chat · Tara</span>
+              <span>Live Voice</span>
             </button>
           )}
 
