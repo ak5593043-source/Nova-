@@ -295,6 +295,7 @@ export default function App() {
   // Keeps the bottom ChatInput bar lifted cleanly right above the phone keyboard across
   // Android APK WebView (WindowInsets IME), Android Chrome, and iOS Safari (visualViewport).
   const [viewportHeightPx, setViewportHeightPx] = useState<number | null>(null);
+  const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
   useEffect(() => {
     if (typeof window === 'undefined') return;
     let nativeImePx = 0;
@@ -305,6 +306,8 @@ export default function App() {
         // When Android WebView already resizes via WindowInsets padding, vv.height matches the visible area above IME
         const targetHeight = Math.round(vv.height);
         setViewportHeightPx(targetHeight);
+        const vvShrunk = window.innerHeight - vv.height > 110;
+        setIsKeyboardOpen(nativeImePx > 60 || vvShrunk);
         if (window.scrollY !== 0) {
           window.scrollTo(0, 0);
         }
@@ -312,8 +315,10 @@ export default function App() {
       }
       if (nativeImePx > 0 && window.innerHeight > nativeImePx + 120) {
         setViewportHeightPx(Math.round(window.innerHeight - nativeImePx));
+        setIsKeyboardOpen(nativeImePx > 60);
       } else {
         setViewportHeightPx(null);
+        setIsKeyboardOpen(false);
       }
     };
 
@@ -2279,7 +2284,7 @@ export default function App() {
         <div
           ref={chatContainerRef}
           onScroll={handleScroll}
-          className="relative z-10 flex-1 min-h-0 overflow-x-hidden overflow-y-auto flex flex-col pt-[68px] sm:pt-[84px] pb-6"
+          className="relative z-10 flex-1 min-h-0 overflow-x-hidden overflow-y-auto flex flex-col pt-[108px] sm:pt-[122px] pb-6"
         >
           {/* Automatic Offline Mode Indicator (Shown automatically only when internet is unavailable) */}
           {effectiveOfflineMode && (
@@ -2470,7 +2475,7 @@ export default function App() {
           <button
             onClick={() => scrollToBottom(true)}
             aria-label="Scroll to bottom"
-            className="nova-glass-surface absolute bottom-24 right-5 z-20 flex h-9 w-9 items-center justify-center rounded-full text-[#18181B] dark:text-white hover:scale-105 transition-transform cursor-pointer"
+            className="nova-glass-surface absolute bottom-32 right-5 z-20 flex h-9 w-9 items-center justify-center rounded-full text-[#18181B] dark:text-white hover:scale-105 transition-transform cursor-pointer"
           >
             <ArrowDown className="h-4 w-4" />
           </button>
@@ -2503,6 +2508,7 @@ export default function App() {
           onToggleImageGen={setImageGenActive}
           onChangeImageAspectRatio={setImageAspectRatio}
           reasoningMode={settings.reasoningMode || 'balanced'}
+          isKeyboardOpen={isKeyboardOpen}
           onToggleThinkingMode={handleToggleThinkingMode}
           suppressAutoFocus={settingsOpen || sidebarOpen || sphereModeOpen || pinModalState.open}
           focusTrigger={activeId ?? 'new-chat'}

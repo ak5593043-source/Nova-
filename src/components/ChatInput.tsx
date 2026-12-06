@@ -52,6 +52,7 @@ interface ChatInputProps {
   disabled?: boolean;
   suppressAutoFocus?: boolean;
   focusTrigger?: string;
+  isKeyboardOpen?: boolean;
 }
 
 /**
@@ -87,6 +88,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
   disabled,
   suppressAutoFocus = false,
   focusTrigger,
+  isKeyboardOpen = false,
 }) => {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -294,8 +296,12 @@ export const ChatInput: React.FC<ChatInputProps> = ({
 
   return (
     <div
-      style={{ paddingBottom: 'max(0.75rem, calc(env(safe-area-inset-bottom) + 0.45rem))' }}
-      className="pointer-events-none shrink-0 relative z-30 w-full px-1.5 sm:px-4 pt-1.5"
+      style={{
+        paddingBottom: isKeyboardOpen
+          ? 'max(0.75rem, calc(env(safe-area-inset-bottom) + 0.45rem))'
+          : 'calc(env(safe-area-inset-bottom) + 3.1rem)',
+      }}
+      className="pointer-events-none shrink-0 relative z-30 w-full px-1.5 sm:px-4 pt-1.5 transition-[padding] duration-150"
     >
       <div className="mx-auto w-full max-w-[960px]">
         {/* Upload error notice */}

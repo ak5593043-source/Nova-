@@ -123,7 +123,7 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
   return (
     <div
       data-testid="voice-mode-overlay"
-      className="fixed inset-0 z-50 flex h-[100dvh] flex-col items-center justify-between bg-[#FAFAF9] dark:bg-[#030912] text-[#0F172A] dark:text-white px-5 pt-[max(1.25rem,calc(env(safe-area-inset-top)+0.65rem))] pb-[max(1.5rem,calc(env(safe-area-inset-bottom)+0.9rem))] select-none transition-colors overflow-hidden"
+      className="fixed inset-0 z-50 flex h-[100dvh] flex-col items-center justify-between bg-[#FAFAF9] dark:bg-[#030912] text-[#0F172A] dark:text-white px-5 pt-[calc(env(safe-area-inset-top)+3rem)] pb-[calc(env(safe-area-inset-bottom)+3rem)] select-none transition-colors overflow-hidden"
     >
       {/* Full-Bleed Live Ambient Soundwave Canvas seamlessly fused into the interface */}
       <NovaOrb

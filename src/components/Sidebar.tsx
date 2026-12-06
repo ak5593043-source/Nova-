@@ -123,7 +123,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         }`}
       >
         {/* Top Row: Brand Wordmark + Close Button */}
-        <div className="flex items-center justify-between px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-3">
+        <div className="flex items-center justify-between px-4 pt-[calc(env(safe-area-inset-top)+3rem)] pb-3">
           <div className="flex items-center gap-2">
             <span className="h-2.5 w-2.5 rounded-full bg-cyan-400 shadow-[0_0_10px_rgba(34,211,238,0.85)]" />
             <span className="text-sm font-bold tracking-[0.14em] text-[#18181B] dark:text-[#F4F4F5] select-none">
@@ -357,7 +357,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         {/* Clean Footer: Smart Memory + Account + Theme + Settings */}
-        <div className="border-t border-[#E7E5E4] dark:border-cyan-500/15 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] space-y-2">
+        <div className="border-t border-[#E7E5E4] dark:border-cyan-500/15 p-3 pb-[calc(env(safe-area-inset-bottom)+2.75rem)] space-y-2">
 
           <button
             type="button"
