@@ -1,4 +1,5 @@
 import java.io.File
+import java.util.Base64
 import java.util.Properties
 
 plugins {
@@ -78,6 +79,13 @@ android {
     val customKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH")?.trim()?.takeIf { it.isNotEmpty() }
     val customKeystoreFile = customKeystorePath?.let { File(it) }?.takeIf { it.exists() }
     val projectDebugKeystore = file("debug.keystore")
+    val projectDebugKeystoreB64 = file("debug-keystore.b64")
+    if (customKeystoreFile == null && !projectDebugKeystore.exists() && projectDebugKeystoreB64.exists()) {
+        val rawB64 = projectDebugKeystoreB64.readText().trim()
+        if (rawB64.isNotEmpty()) {
+            projectDebugKeystore.writeBytes(Base64.getMimeDecoder().decode(rawB64))
+        }
+    }
 
     signingConfigs {
         getByName("debug") {

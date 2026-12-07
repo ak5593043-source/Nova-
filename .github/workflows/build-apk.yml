@@ -96,11 +96,19 @@ jobs:
             echo "ANDROID_KEY_ALIAS=${SECRET_KEY_ALIAS:-androiddebugkey}" >> "$GITHUB_ENV"
             echo "ANDROID_KEY_PASSWORD=${SECRET_KEY_PASS:-${SECRET_KEYSTORE_PASS:-android}}" >> "$GITHUB_ENV"
             echo "Using custom signing keystore from GitHub Secrets."
+          elif [ -f android-app/app/debug-keystore.b64 ]; then
+            tr -d '[:space:]' < android-app/app/debug-keystore.b64 | base64 --decode > android-app/app/debug.keystore
+            keytool -list -storetype PKCS12 -keystore android-app/app/debug.keystore -alias androiddebugkey -storepass android >/dev/null
+            echo "Decoded and verified permanent repository signing keystore (android-app/app/debug-keystore.b64)."
           elif [ -f android-app/app/debug.keystore ]; then
-            echo "Using permanent repository signing keystore (android-app/app/debug.keystore) for stable SHA-1 & seamless APK updates."
+            echo "Using permanent repository signing keystore (android-app/app/debug.keystore)."
           else
-            echo "::error::Missing permanent android-app/app/debug.keystore and ANDROID_KEYSTORE_BASE64 secret."
-            exit 1
+            echo "::warning::Permanent keystore file not found; generating fallback debug keystore."
+            keytool -genkeypair -v -storetype PKCS12 \
+              -keystore android-app/app/debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10950 \
+              -dname "CN=Xenosh Android Debug, O=Xenosh, C=IN"
           fi
 
       - name: Build Debug APK
