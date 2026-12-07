@@ -1,3 +1,4 @@
+import java.io.File
 import java.util.Properties
 
 plugins {
@@ -44,6 +45,19 @@ val googleWebClientId: String = (
         ?: defaultGoogleWebClientId
 )
 
+// Monotonically increasing versionCode / versionName so every APK cleanly updates in-place
+val novaVersionCode: Int = (
+    localProps.getProperty("NOVA_VERSION_CODE")?.trim()?.toIntOrNull()
+        ?: System.getenv("NOVA_VERSION_CODE")?.trim()?.toIntOrNull()
+        ?: 2
+).coerceAtLeast(2)
+
+val novaVersionName: String = (
+    localProps.getProperty("NOVA_VERSION_NAME")?.trim()?.trim('"')?.takeIf { it.isNotEmpty() }
+        ?: System.getenv("NOVA_VERSION_NAME")?.trim()?.trim('"')?.takeIf { it.isNotEmpty() }
+        ?: "2.1.0"
+)
+
 android {
     namespace = "com.nova.pro.assistant"
     compileSdk = 35
@@ -52,16 +66,40 @@ android {
         applicationId = "com.nova.pro.assistant"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = novaVersionCode
+        versionName = novaVersionName
 
         buildConfigField("String", "NOVA_API_BASE_URL", "\"$novaApiBaseUrl\"")
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
     }
 
+    // Permanent signing key so SHA-1/SHA-256 never changes and future APKs update smoothly in-place.
+    // Supports optional CI override via ANDROID_KEYSTORE_PATH / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD.
+    val customKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH")?.trim()?.takeIf { it.isNotEmpty() }
+    val customKeystoreFile = customKeystorePath?.let { File(it) }?.takeIf { it.exists() }
+    val projectDebugKeystore = file("debug.keystore")
+
+    signingConfigs {
+        getByName("debug") {
+            if (customKeystoreFile != null) {
+                storeFile = customKeystoreFile
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")?.takeIf { it.isNotEmpty() } ?: "android"
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS")?.takeIf { it.isNotEmpty() } ?: "androiddebugkey"
+                keyPassword = System.getenv("ANDROID_KEY_PASSWORD")?.takeIf { it.isNotEmpty() } ?: storePassword
+            } else if (projectDebugKeystore.exists()) {
+                storeFile = projectDebugKeystore
+                storeType = "PKCS12"
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
+    }
+
     buildTypes {
         debug {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("debug")
         }
         release {
             isMinifyEnabled = true

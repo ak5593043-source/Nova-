@@ -169,63 +169,47 @@ export const ChatInput: React.FC<ChatInputProps> = ({
     };
   }, []);
 
-  // Auto-open keyboard on app launch, new chat, closing modals, and app foreground resume
+  // Gentle focus handling without fighting Android APK IME animations
   useEffect(() => {
     if (disabled || suppressAutoFocus) return;
     firstTapConsumedRef.current = false;
+    const isAndroidApk = typeof window !== 'undefined' && Boolean(window.NovaAndroidBridge);
 
-    const triggerFocus = () => {
-      focusComposerAndOpenKeyboard.current({ fromNative: false, trustedGesture: false });
-    };
-
-    const rafId = window.requestAnimationFrame(triggerFocus);
-    const timer1 = window.setTimeout(triggerFocus, 150);
-    const timer2 = window.setTimeout(triggerFocus, 420);
-
-    const handleVisibilityOrFocus = () => {
-      if (document.visibilityState === 'visible') {
-        firstTapConsumedRef.current = false;
-        window.setTimeout(triggerFocus, 100);
-      }
-    };
-
-    // Mobile browsers (Chrome/Safari) block programmatic IME pop-up until a trusted tap.
-    // Unlock keyboard immediately on the first non-interactive tap on the chat canvas.
-    const handleFirstCanvasTap = (e: MouseEvent) => {
-      if (firstTapConsumedRef.current || disabled || suppressAutoFocus) return;
-      const target = e.target as HTMLElement | null;
-      if (!target) return;
-      if (
-        target.closest(
-          'button, a, input, textarea, select, [role="button"], [contenteditable="true"], pre, code, header, nav, aside'
-        )
-      ) {
-        return;
-      }
-      firstTapConsumedRef.current = true;
-      focusComposerAndOpenKeyboard.current({ fromNative: false, trustedGesture: true });
-    };
-
-    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
-    window.addEventListener('focus', handleVisibilityOrFocus);
-    document.addEventListener('click', handleFirstCanvasTap, true);
+    // On web desktop/preview, place cursor smoothly on new chat; inside Android APK,
+    // wait for the user's explicit tap on the composer so IME never bounces unexpectedly.
+    let rafId = 0;
+    if (!isAndroidApk) {
+      rafId = window.requestAnimationFrame(() => {
+        focusComposerAndOpenKeyboard.current({ fromNative: false, trustedGesture: false });
+      });
+    }
 
     return () => {
-      window.cancelAnimationFrame(rafId);
-      window.clearTimeout(timer1);
-      window.clearTimeout(timer2);
-      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
-      window.removeEventListener('focus', handleVisibilityOrFocus);
-      document.removeEventListener('click', handleFirstCanvasTap, true);
+      if (rafId) window.cancelAnimationFrame(rafId);
     };
   }, [disabled, suppressAutoFocus, focusTrigger]);
 
+  const lastTextareaHeightRef = useRef<number>(36);
   useLayoutEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
-    el.style.height = '36px';
-    const nextHeight = Math.max(36, Math.min(el.scrollHeight, 152));
-    el.style.height = `${nextHeight}px`;
+    const content = input || interimTranscript;
+    if (!content) {
+      if (lastTextareaHeightRef.current !== 36) {
+        el.style.height = '36px';
+        lastTextareaHeightRef.current = 36;
+      }
+      return;
+    }
+    const prevHeight = el.style.height;
+    el.style.height = 'auto';
+    const nextHeight = Math.max(36, Math.min(el.scrollHeight, 148));
+    if (nextHeight !== lastTextareaHeightRef.current) {
+      el.style.height = `${nextHeight}px`;
+      lastTextareaHeightRef.current = nextHeight;
+    } else {
+      el.style.height = prevHeight || `${nextHeight}px`;
+    }
   }, [input, interimTranscript]);
 
   // Close Tools popover on outside click or Escape
@@ -299,10 +283,10 @@ export const ChatInput: React.FC<ChatInputProps> = ({
     <div
       style={{
         paddingBottom: isKeyboardOpen
-          ? 'max(0.75rem, calc(env(safe-area-inset-bottom) + 0.45rem))'
-          : 'calc(env(safe-area-inset-bottom) + 3.1rem)',
+          ? '8px'
+          : 'calc(max(env(safe-area-inset-bottom, 0px), var(--nova-nav-bar-bottom, 0px)) + 16px)',
       }}
-      className="pointer-events-none shrink-0 relative z-30 w-full px-2 sm:px-4 pt-1.5"
+      className="pointer-events-none absolute inset-x-0 bottom-0 z-30 w-full px-2.5 sm:px-4 pt-2"
     >
       <div className="mx-auto w-full max-w-[960px]">
         {/* Upload error notice */}
@@ -415,7 +399,9 @@ export const ChatInput: React.FC<ChatInputProps> = ({
                 focusComposerAndOpenKeyboard.current({ fromNative: false, trustedGesture: true });
               }
             }}
-            className="nova-composer-raised relative flex flex-1 min-w-0 min-h-[46px] items-end gap-1 rounded-[24px] px-2 py-[4px] transition-[border-color,box-shadow] duration-150"
+            className={`nova-composer-raised ${
+              isStreaming ? 'nova-composer-working' : ''
+            } relative flex flex-1 min-w-0 min-h-[46px] items-end gap-1 rounded-[24px] px-2 py-[4px] transition-[border-color,box-shadow] duration-150`}
           >
             <input
               ref={fileInputRef}
@@ -595,7 +581,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
               }}
               title="Stop generating"
               aria-label="Stop generating"
-              className="nova-send-orb nova-send-orb-stop backdrop-blur-xl flex h-[46px] w-[46px] shrink-0 items-center justify-center cursor-pointer active:scale-95"
+              className="nova-send-orb nova-send-orb-stop flex h-[46px] w-[46px] shrink-0 items-center justify-center cursor-pointer active:scale-95"
             >
               <Square className="h-3.5 w-3.5 fill-current" />
             </button>
@@ -611,7 +597,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
               title="Send message"
               aria-label="Send message"
               data-testid="send-message-btn"
-              className={`nova-send-orb backdrop-blur-xl flex h-[46px] w-[46px] shrink-0 items-center justify-center ${
+              className={`nova-send-orb flex h-[46px] w-[46px] shrink-0 items-center justify-center ${
                 canSend
                   ? 'nova-send-orb-active cursor-pointer'
                   : 'nova-send-orb-idle cursor-not-allowed'
@@ -629,7 +615,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
               title="Open Xenosh Live Voice Mode"
               aria-label="Open Xenosh Live Voice Mode"
               data-testid="open-voice-mode-btn"
-              className="nova-send-orb nova-send-orb-live backdrop-blur-xl flex h-[46px] w-[46px] shrink-0 items-center justify-center cursor-pointer"
+              className="nova-send-orb nova-send-orb-live flex h-[46px] w-[46px] shrink-0 items-center justify-center cursor-pointer"
             >
               <AudioLines className="h-[20px] w-[20px]" strokeWidth={2.2} />
             </button>

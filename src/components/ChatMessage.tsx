@@ -111,6 +111,7 @@ const NovaCouncilStatusIndicator: React.FC<{
       aria-live={isActive ? 'polite' : undefined}
       className={[
         'inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-[11px] font-medium tracking-[-0.01em] transition-all duration-300 max-w-full',
+        isActive ? 'nova-working-shine-pill' : '',
         isPartial
           ? 'border-sky-300/80 bg-sky-50/90 text-sky-800 dark:border-sky-400/25 dark:bg-sky-500/[0.11] dark:text-sky-200'
           : 'border-blue-200/90 bg-blue-50/90 text-blue-700 dark:border-blue-400/25 dark:bg-blue-500/[0.11] dark:text-blue-200',
@@ -129,7 +130,7 @@ const NovaCouncilStatusIndicator: React.FC<{
           ].join(' ')}
         />
       </span>
-      <span className="truncate">{label}</span>
+      <span className={`truncate ${isActive ? 'nova-working-shine-text font-semibold' : ''}`}>{label}</span>
     </div>
   );
 };
@@ -223,7 +224,7 @@ const NovaWritingIndicator: React.FC<{
           <div className="flex items-center justify-between gap-2 text-xs font-medium">
             <span className="flex items-center gap-1.5 nova-accent-text truncate">
               <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
-              <span className="truncate">{stageLabel}</span>
+              <span className="nova-working-shine-text truncate font-semibold">{stageLabel}</span>
             </span>
             <span className="shrink-0 tabular-nums text-[11px] font-semibold text-[#52525B] dark:text-[#A1A1AA]">
               {pct}%
@@ -270,7 +271,7 @@ const NovaWritingIndicator: React.FC<{
                 style={{ animationDelay: '320ms' }}
               />
             </span>
-            <span className="text-xs font-medium text-[#71717A] dark:text-[#9CA3AF]">
+            <span className="nova-working-shine-text text-xs font-semibold">
               {liveWritingLabel}
             </span>
           </>
@@ -304,7 +305,7 @@ const NovaWritingIndicator: React.FC<{
       aria-label={label}
       className="flex items-center gap-3 py-1.5"
     >
-      <div className="nova-glass-surface inline-flex items-center gap-1.5 rounded-full px-3.5 py-2.5">
+      <div className="nova-glass-surface nova-working-shine-pill inline-flex items-center gap-1.5 rounded-full px-3.5 py-2.5">
         <span
           className="h-2 w-2 rounded-full nova-typing-dot"
           style={{ backgroundColor: 'var(--nova-accent)', animationDelay: '0ms' }}
@@ -318,7 +319,7 @@ const NovaWritingIndicator: React.FC<{
           style={{ backgroundColor: 'var(--nova-accent)', animationDelay: '320ms' }}
         />
       </div>
-      <span className="text-xs font-medium text-[#71717A] dark:text-[#9CA3AF]">
+      <span className="nova-working-shine-text text-[13px] font-semibold tracking-tight">
         {label}
       </span>
     </div>
@@ -579,9 +580,15 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
 
   return (
     <div className="nova-msg-enter group flex w-full justify-start px-4 sm:px-6 py-3">
-      <div className="flex w-full max-w-3xl mx-auto flex-col min-w-0">
+      <div className="relative flex w-full max-w-3xl mx-auto flex-col min-w-0">
+        {/* Whisper-faint ambient fog behind Xenosh replies */}
+        <div
+          aria-hidden="true"
+          className={`nova-reply-fog ${isActivelyWriting ? 'nova-reply-fog-active' : ''}`}
+        />
+
         {/* Clean text-only Xenosh sender label */}
-        <div className="mb-1.5 flex items-center gap-2 px-1">
+        <div className="relative z-10 mb-1.5 flex items-center gap-2 px-1">
           <span className="text-[11px] font-semibold uppercase tracking-[0.18em] nova-accent-text">
             XENOSH
           </span>
@@ -612,7 +619,7 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
             )}
 
             {displayContent ? (
-              <div className="prose prose-zinc dark:prose-invert max-w-none text-[15.5px] leading-7 text-[#18181B] dark:text-[#E4E4E7] break-words">
+              <div className="relative z-10 prose prose-zinc dark:prose-invert max-w-none text-[15.5px] leading-7 text-[#18181B] dark:text-[#E4E4E7] break-words">
                 <ReactMarkdown
                   remarkPlugins={[remarkGfm, remarkMath]}
                   rehypePlugins={markdownRehypePlugins}

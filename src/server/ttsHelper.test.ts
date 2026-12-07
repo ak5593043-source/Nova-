@@ -56,14 +56,14 @@ test('detectSpeechLanguage accurately identifies Hindi, Hinglish, and English', 
   assert.equal(detectSpeechLanguage('Good morning, how is the weather today?'), 'en');
 });
 
-test('NOVA_VOICE_PRESET uses sweet female neural voices (Gemini 3.8 + AvaMultilingual/Swara) across all presets', () => {
+test('NOVA_VOICE_PRESET uses authentic Indian female neural voices (Swara / Neerja) across presets', () => {
   assert.equal(NOVA_VOICE_PRESET.voiceName, 'hi-IN-SwaraNeural');
-  assert.equal(NOVA_VOICE_PRESET.englishVoiceName, 'en-US-AvaMultilingualNeural');
+  assert.equal(NOVA_VOICE_PRESET.englishVoiceName, 'en-IN-NeerjaNeural');
   assert.equal(NOVA_VOICE_PRESET.geminiVoiceName, 'Kore');
   assert.equal(NOVA_VOICE_PRESET.pitch, '+3Hz');
   assert.equal(NOVA_VOICE_PRESET.warmEq, true);
   assert.equal(selectEdgeVoiceForLanguage('hi'), 'hi-IN-SwaraNeural');
-  assert.equal(selectEdgeVoiceForLanguage('en'), 'en-US-AvaMultilingualNeural');
+  assert.equal(selectEdgeVoiceForLanguage('en'), 'en-IN-NeerjaNeural');
   assert.equal(resolveVoiceTonePreset('nova-expressive').voiceName, 'hi-IN-SwaraNeural');
   assert.equal(resolveVoiceTonePreset('nova-expressive').englishVoiceName, 'en-US-JennyNeural');
   assert.equal(resolveVoiceTonePreset('nova-expressive').geminiVoiceName, 'Zephyr');

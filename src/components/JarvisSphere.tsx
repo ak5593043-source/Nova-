@@ -57,6 +57,8 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
   lastAssistantText,
   activeVoiceName,
   getAudioLevel,
+  characterId = 'jarvis-female',
+  onSwitchCharacter,
   theme = 'dark',
   accentColor = 'cyan',
   onToggleMic,
@@ -125,7 +127,7 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
   return (
     <div
       data-testid="voice-mode-overlay"
-      className="fixed inset-0 z-50 flex h-[100dvh] flex-col items-center justify-between bg-[#FAFAF9] dark:bg-[#030912] text-[#0F172A] dark:text-white px-5 pt-[calc(env(safe-area-inset-top)+3rem)] pb-[calc(env(safe-area-inset-bottom)+3rem)] select-none transition-colors overflow-hidden"
+      className="fixed inset-0 z-50 flex h-[100dvh] flex-col items-center justify-between bg-[#FAFAF9] dark:bg-[#030912] text-[#0F172A] dark:text-white px-5 pt-[calc(env(safe-area-inset-top)+2.25rem)] pb-[calc(env(safe-area-inset-bottom)+2.5rem)] select-none transition-colors overflow-hidden"
     >
       {/* Full-Bleed Live Ambient Soundwave Canvas seamlessly fused into the interface */}
       <NovaOrb
@@ -137,28 +139,57 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
         accentColor={accentColor}
       />
 
-      {/* Top Bar: Clean NOVA 2.1 Pro header + Close */}
+      {/* Top Bar: Clean Xenosh 2.1 Pro header + Tara/Samar Live Voice Toggle + Close */}
       <div className="relative z-10 w-full max-w-2xl flex items-center justify-between gap-2">
         <div className="min-w-0">
           <div className="text-[16px] font-bold tracking-tight text-[#0F172A] dark:text-white truncate">
             Xenosh 2.1 Pro
           </div>
           <div className="text-[11px] font-medium text-[#64748B] dark:text-slate-400 truncate">
-            Live Voice
+            {characterId === 'jarvis-male' ? 'Samar · Boy Voice' : 'Tara · Girl Voice'}
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            triggerHaptic(HAPTIC_PATTERNS.voiceModeOff);
-            onClose();
-          }}
-          aria-label="Exit Live Voice Mode"
-          className="nova-header-glass flex h-11 w-11 items-center justify-center rounded-full text-[#334155] dark:text-white/90 hover:scale-105 active:scale-95 transition-all cursor-pointer"
-        >
-          <X className="h-5 w-5" />
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          {onSwitchCharacter && (
+            <div className="nova-header-glass flex items-center rounded-full p-0.5 text-[11px] font-medium">
+              <button
+                type="button"
+                onClick={() => onSwitchCharacter('jarvis-female')}
+                className={`rounded-full px-2.5 py-1 transition-colors cursor-pointer ${
+                  characterId !== 'jarvis-male'
+                    ? 'nova-accent-bg shadow-xs'
+                    : 'text-[#52525B] dark:text-white/70 hover:text-[#18181B] dark:hover:text-white'
+                }`}
+              >
+                Tara
+              </button>
+              <button
+                type="button"
+                onClick={() => onSwitchCharacter('jarvis-male')}
+                className={`rounded-full px-2.5 py-1 transition-colors cursor-pointer ${
+                  characterId === 'jarvis-male'
+                    ? 'nova-accent-bg shadow-xs'
+                    : 'text-[#52525B] dark:text-white/70 hover:text-[#18181B] dark:hover:text-white'
+                }`}
+              >
+                Samar
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              triggerHaptic(HAPTIC_PATTERNS.voiceModeOff);
+              onClose();
+            }}
+            aria-label="Exit Live Voice Mode"
+            className="nova-header-glass flex h-10 w-10 items-center justify-center rounded-full text-[#334155] dark:text-white/90 hover:scale-105 active:scale-95 transition-all cursor-pointer"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
       </div>
 
       {/* Interactive Circular Tap Zone aligned cleanly over the full-bleed Orb Center (anchorYRatio=0.36) */}
@@ -197,7 +228,13 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
           )}
         </div>
 
-        <h2 className="mt-1.5 text-[21px] sm:text-[25px] font-light tracking-tight text-[#0F172A] dark:text-white/95">
+        <h2
+          className={`mt-1.5 text-[21px] sm:text-[25px] font-light tracking-tight ${
+            isStreaming || playbackState === 'loading'
+              ? 'nova-working-shine-text font-normal'
+              : 'text-[#0F172A] dark:text-white/95'
+          }`}
+        >
           {statusLabel}
         </h2>
       </div>

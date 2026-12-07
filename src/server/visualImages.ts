@@ -39,9 +39,6 @@ const NON_VISUAL_TASK_RE =
 const EXPLICIT_IMAGE_OR_DIAGRAM_REQUEST_RE =
   /\b(diagram|diagrams|labeled\s*diagram|schematic|flowchart|circuit\s+diagram|ray\s+diagram|block\s+diagram|show\s+(?:me\s+)?(?:a\s+|an\s+|the\s+)?(?:image|images|photo|photos|picture|pictures|diagram|diagrams|map|chart|visuals?)|with\s+(?:image|images|photo|photos|picture|pictures|diagram|diagrams|visuals?)|(?:image|images|photo|photos|picture|pictures|pic|pics|map|chart|diagram|visuals?)\s*(?:dikhao|dikha\s*do|bhejo|batao|ke\s*sath|saath|bhi|use\s*karo|chahiye|de\s*do)|visual\s*(?:explanation|reference|dikhao)|tasveer|chitra|चित्र|तस्वीर|फोटो\s*दिखाओ|डायग्राम)\b/i;
 
-const VISUAL_CONCEPT_TOPIC_RE =
-  /\b(explain|samjhao|samjha\s*do|batao|bataiye|what\s+is|what\s+are|how\s+does|how\s+do|kaise\s+kaam\s+karta|kya\s+hota\s+hai|kya\s+hai|working\s+of|mechanism\s+of|principle\s+of|parts\s+of|types\s+of|difference\s+between|structure|chapter|physics|chemistry|biology|science|atom|atoms|bohr|rutherford|nucleus|nuclei|electron|proton|neutron|spectrum|orbit|orbital|optics|lens|mirror|prism|refraction|reflection|diffraction|interference|wave|electromagnetic|induction|transformer|generator|motor|capacitor|resistor|diode|transistor|semiconductor|p-n\s*junction|circuit|gravitation|satellite|pendulum|thermodynamics|carnot|engine|heart|brain|kidney|lungs|liver|eye|ear|neuron|cell|mitosis|meiosis|dna|rna|photosynthesis|respiration|digestion|digestive|nervous\s*system|circulatory|skeleton|flower|pollination|chloroplast|mitochondria|ecosystem|food\s*chain|water\s*cycle|carbon\s*cycle|nitrogen\s*cycle|volcano|earthquake|tectonic|solar\s*system|planet|galaxy|black\s*hole|eclipse|moon\s*phases|atmosphere|monsoon|himalaya|river|monument|taj\s*mahal|pyramid|fort|temple|architecture|bridge|rocket|isro|chandrayaan|aircraft|jet\s*engine|battery|solar\s*panel|cpu|gpu|osi\s*model|tcp|neural\s*network|binary\s*tree|periodic\s*table|hybridization|benzene|covalent|ionic\s*bond|electrolysis|galvanic\s*cell)\b|समझाओ|कैसे\s*काम\s*करता|क्या\s*होता\s*है|संरचना|परमाणु|प्रकाश\s*संश्लेषण|हृदय|सौर\s*मंडल/i;
-
 const SCIENCE_DIAGRAM_TOPIC_RE =
   /\b(physics|chemistry|biology|science|atom|atoms|bohr|rutherford|nuclei|nucleus|spectrum|optics|lens|mirror|prism|wave|electromagnetic|induction|transformer|generator|motor|capacitor|diode|transistor|semiconductor|circuit|thermodynamics|heart|brain|kidney|lungs|eye|ear|neuron|cell|mitosis|meiosis|dna|rna|photosynthesis|respiration|digestion|nervous|circulatory|chloroplast|mitochondria|water\s*cycle|carbon\s*cycle|nitrogen\s*cycle|solar\s*system|eclipse|tectonic|volcano|osi\s*model|neural\s*network|binary\s*tree|hybridization|electrolysis|galvanic|chapter)\b/i;
 
@@ -317,52 +314,6 @@ async function queryBingEducationalImages(query: string, limit = 8): Promise<Raw
       // Skip malformed item
     }
   }
-  return hits;
-}
-
-/**
- * Queries Google Images lightweight search page for direct educational image URLs when reachable.
- */
-async function queryGoogleImagesLite(query: string, limit = 6): Promise<RawWebImageHit[]> {
-  const url = `https://www.google.com/search?tbm=isch&q=${encodeURIComponent(query)}&hl=en&gl=in&safe=active`;
-  const res = await fetch(url, {
-    headers: {
-      'User-Agent':
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-      'Accept-Language': 'en-IN,en;q=0.9',
-    },
-    signal: AbortSignal.timeout(4000),
-  });
-  if (!res.ok) return [];
-  const html = await res.text();
-
-  const hits: RawWebImageHit[] = [];
-  const seen = new Set<string>();
-
-  // Extract direct image URLs embedded in Google Images script/data payloads
-  const imgUrlRegex = /"(https?:\/\/[^"\\\s]{12,420}\.(?:png|jpg|jpeg|webp)(?:\?[^"\\\s]{0,120})?)"/gi;
-  let match: RegExpExecArray | null;
-  while ((match = imgUrlRegex.exec(html)) !== null) {
-    const rawUrl = match[1]
-      .replace(/\\u003d/gi, '=')
-      .replace(/\\u0026/gi, '&')
-      .replace(/\\\//g, '/');
-    if (seen.has(rawUrl)) continue;
-    if (/gstatic\.com|googleusercontent\.com|google\.com\/images/i.test(rawUrl)) continue;
-    if (!isUsableImageUrl(rawUrl)) continue;
-    seen.add(rawUrl);
-
-    const host = getHostname(rawUrl);
-    hits.push({
-      title: query.replace(/\blabeled\s*diagram\b/i, 'Diagram').trim(),
-      imageUrl: rawUrl,
-      sourceUrl: `https://${host}`,
-      sourceName: host || 'Google Images',
-      provider: 'google',
-    });
-    if (hits.length >= limit) break;
-  }
-
   return hits;
 }
 

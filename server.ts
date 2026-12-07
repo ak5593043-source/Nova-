@@ -61,7 +61,6 @@ import {
   splitSpeechIntoChunks,
   detectSpeechLanguage,
   selectEdgeVoiceForLanguage,
-  resolveVoiceTonePreset,
   resolveCharacterVoicePreset,
   resolveEmotionalEdgeProsody,
   resolveElevenLabsVoice,
@@ -77,6 +76,7 @@ import {
   resetElevenLabsCooldown,
   lookupElevenLabsVoices,
   resolveAccountElevenLabsVoiceId,
+  tryAddSharedElevenLabsVoiceToAccount,
   type ElevenLabsErrorReason,
 } from './src/server/elevenLabsTts.ts';
 import {
@@ -980,13 +980,30 @@ app.post('/api/tts', async (req: Request, res: Response) => {
 
         for (let i = 0; i < candidateVoiceIds.length; i++) {
           const candidateId = candidateVoiceIds[i];
-          const elResult = await synthesizeElevenLabsSpeech({
+          let elResult = await synthesizeElevenLabsSpeech({
             text: cleanedText,
             voiceId: candidateId,
             voiceTone,
             emotion,
             fastMode: isFastMode,
           });
+
+          // If ElevenLabs returned 402 voice_plan_required on the primary requested community voice
+          // (Samar KWuQEGxZQtpWhRutt6g6 or Tara), attempt adding it to the caller's My Voices once and retry!
+          if (!elResult.ok && elResult.reason === 'voice_plan_required' && i === 0) {
+            const added = await tryAddSharedElevenLabsVoiceToAccount(candidateId, preferredName);
+            if (added) {
+              elResult = await synthesizeElevenLabsSpeech({
+                text: cleanedText,
+                voiceId: candidateId,
+                voiceTone,
+                emotion,
+                fastMode: isFastMode,
+                bypassCooldown: true,
+              });
+            }
+          }
+
           if (elResult.ok && elResult.audioBuffer && elResult.audioBuffer.length > 0) {
             const audioBase64 = elResult.audioBuffer.toString('base64');
             if (cacheKey) {
@@ -1012,7 +1029,7 @@ app.post('/api/tts', async (req: Request, res: Response) => {
             });
           }
           elevenLabsFallbackReason = elResult.reason;
-          // Retry alternate same-gender ElevenLabs voice if this specific library voice ID isn't available on the account tier
+          // Retry alternate same-gender Indian ElevenLabs voice if this specific library voice ID isn't available on the account tier
           if (
             elResult.reason !== 'invalid_voice_id' &&
             elResult.reason !== 'voice_plan_required' &&
@@ -1024,12 +1041,17 @@ app.post('/api/tts', async (req: Request, res: Response) => {
       }
     }
 
-    // PRIMARY / FALLBACK: Authentic Indian Female Neural Voice (hi-IN-SwaraNeural for Hindi/Hinglish,
-    // en-IN-NeerjaNeural for English when Tara Library voice is restricted on ElevenLabs Free Tier)
+    // PRIMARY / FALLBACK: Authentic Indian Neural Voice
+    // Boy (Samar fallback): hi-IN-MadhurNeural (Hindi/Hinglish) · en-IN-PrabhatNeural (English)
+    // Girl (Tara fallback): hi-IN-SwaraNeural (Hindi/Hinglish) · en-IN-NeerjaNeural (English)
     const effectiveFallbackVoice =
-      characterId !== 'jarvis-male' && detectedLang === 'en'
-        ? 'en-IN-NeerjaNeural'
-        : primaryVoice;
+      characterId === 'jarvis-male'
+        ? detectedLang === 'en'
+          ? 'en-IN-PrabhatNeural'
+          : 'hi-IN-MadhurNeural'
+        : detectedLang === 'en'
+          ? 'en-IN-NeerjaNeural'
+          : 'hi-IN-SwaraNeural';
 
     let neuralAudioBuf = await generateNovaNeuralAudio(
       cleanedText,
@@ -1147,7 +1169,6 @@ app.post('/api/chat', async (req: Request, res: Response) => {
     emotionalTone = 'empathetic',
     characterId = 'jarvis-female',
     addressUserAs = 'name',
-    detectedUserMood = null,
     forceImageGen = false,
     imageAspectRatio,
   } = req.body;

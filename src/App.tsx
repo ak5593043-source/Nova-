@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { Header } from './components/Header.tsx';
 import { Sidebar } from './components/Sidebar.tsx';
 import { ChatMessage } from './components/ChatMessage.tsx';
@@ -258,63 +258,66 @@ export default function App() {
       : settings.femaleVoiceURI || 'elevenlabs:RDWdsTU6N02BFftbIEAp';
 
   // Mobile & Android Keyboard-Aware Viewport Height:
-  // Keeps the bottom ChatInput bar lifted cleanly right above the phone keyboard across
-  // Android APK WebView (parent FrameLayout IME resize + nativeImePx backup), Android Chrome, and iOS Safari.
+  // - Inside the native Android APK, MainActivity's parent FrameLayout physically resizes the
+  //   WebView above the keyboard natively at 60fps. JS NEVER overrides `height` or fights
+  //   `visualViewport.scroll`, completely eliminating bottom chat bar jumping/jitter!
+  // - On mobile web browsers (Chrome/Safari preview), tracks clean `visualViewport.resize` deltas.
   const [viewportHeightPx, setViewportHeightPx] = useState<number | null>(null);
   const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    let nativeImePx = 0;
+    const isApk = Boolean(window.NovaAndroidBridge);
+
+    if (isApk) {
+      const prevStateCb = window.__onNovaKeyboardState;
+      const prevHeightCb = window.__onNovaKeyboardHeight;
+      window.__onNovaKeyboardState = (open: boolean, navBottomPx: number) => {
+        if (typeof navBottomPx === 'number' && navBottomPx >= 0) {
+          document.documentElement.style.setProperty('--nova-nav-bar-bottom', `${Math.round(navBottomPx)}px`);
+        }
+        setIsKeyboardOpen(Boolean(open));
+        setViewportHeightPx(null);
+        prevStateCb?.(open, navBottomPx);
+      };
+      window.__onNovaKeyboardHeight = (imePx: number) => {
+        setIsKeyboardOpen((Number(imePx) || 0) > 60);
+        setViewportHeightPx(null);
+        prevHeightCb?.(imePx);
+      };
+      return () => {
+        window.__onNovaKeyboardState = prevStateCb;
+        window.__onNovaKeyboardHeight = prevHeightCb;
+      };
+    }
+
     let lastWidth = window.innerWidth || 0;
     let baseUnshrunkHeight = Math.max(
       window.innerHeight || 0,
       window.visualViewport?.height || 0
     );
 
-    const syncViewportHeight = () => {
+    const syncBrowserViewport = () => {
       const vv = window.visualViewport;
       const curWidth = window.innerWidth || 0;
       const curInnerH = window.innerHeight || 0;
       const curVvH = vv && vv.height > 120 ? vv.height : curInnerH;
 
-      // Reset baseline height cleanly on screen rotation / window width change
       if (Math.abs(curWidth - lastWidth) > 40) {
         lastWidth = curWidth;
         baseUnshrunkHeight = Math.max(curInnerH, curVvH);
-      } else if (nativeImePx <= 0 && curVvH > baseUnshrunkHeight) {
+      } else if (curVvH > baseUnshrunkHeight) {
         baseUnshrunkHeight = curVvH;
-      }
-
-      const vvDeltaFromBase = Math.max(0, baseUnshrunkHeight - curVvH);
-      const nativeShrankWebView =
-        nativeImePx > 0 &&
-        (vvDeltaFromBase >= nativeImePx * 0.5 || baseUnshrunkHeight - curInnerH >= nativeImePx * 0.5);
-
-      if (nativeImePx > 60) {
-        setIsKeyboardOpen(true);
-        if (nativeShrankWebView) {
-          // Android parent FrameLayout already physically shrank WebView right above the keyboard
-          setViewportHeightPx(Math.round(curVvH));
-        } else if (curVvH > nativeImePx + 140) {
-          // OEM WebView fallback: explicitly subtract native IME height so bar rises above keyboard
-          setViewportHeightPx(Math.round(curVvH - nativeImePx));
-        }
-        if (window.scrollY !== 0) {
-          window.scrollTo(0, 0);
-        }
-        return;
       }
 
       if (vv && vv.height > 120) {
         const vvShrunk =
           curInnerH - vv.height > 110 || baseUnshrunkHeight - vv.height > 110;
         setIsKeyboardOpen(vvShrunk);
-        // Only apply an explicit pixel height while keyboard is actually open;
-        // otherwise keep null so fixed inset-0 stays 100% full-screen edge-to-edge.
-        setViewportHeightPx(vvShrunk ? Math.round(vv.height) : null);
-        if (window.scrollY !== 0) {
-          window.scrollTo(0, 0);
-        }
+        setViewportHeightPx((prev) => {
+          const next = vvShrunk ? Math.round(vv.height) : null;
+          if (prev !== null && next !== null && Math.abs(prev - next) < 16) return prev;
+          return next;
+        });
         return;
       }
 
@@ -323,26 +326,13 @@ export default function App() {
     };
 
     const vv = window.visualViewport;
-    vv?.addEventListener('resize', syncViewportHeight);
-    vv?.addEventListener('scroll', syncViewportHeight);
-    window.addEventListener('resize', syncViewportHeight);
-
-    const prevKeyboardCb = window.__onNovaKeyboardHeight;
-    window.__onNovaKeyboardHeight = (imePx: number) => {
-      nativeImePx = Math.max(0, Number(imePx) || 0);
-      syncViewportHeight();
-      prevKeyboardCb?.(imePx);
-    };
-
-    syncViewportHeight();
+    vv?.addEventListener('resize', syncBrowserViewport);
+    window.addEventListener('resize', syncBrowserViewport);
+    syncBrowserViewport();
 
     return () => {
-      vv?.removeEventListener('resize', syncViewportHeight);
-      vv?.removeEventListener('scroll', syncViewportHeight);
-      window.removeEventListener('resize', syncViewportHeight);
-      if (window.__onNovaKeyboardHeight) {
-        window.__onNovaKeyboardHeight = prevKeyboardCb;
-      }
+      vv?.removeEventListener('resize', syncBrowserViewport);
+      window.removeEventListener('resize', syncBrowserViewport);
     };
   }, []);
 
@@ -1939,10 +1929,12 @@ export default function App() {
 
       {/* Main Chat Workspace */}
       <div className="flex flex-1 flex-col h-full min-w-0 bg-[#FAFAF9] dark:bg-[#030912] relative transition-colors">
-        {/* Soft bottom-of-chat ambient fog glow synced to active multi-color accent */}
+        {/* Gemini-style wide velvety moving atmospheric fog behind the bottom chat bar */}
         <div
           aria-hidden="true"
-          className="nova-chat-bottom-fog pointer-events-none absolute inset-x-0 bottom-0 z-0 h-40 sm:h-48 transition-all duration-300"
+          className={`nova-chat-bottom-fog ${
+            isStreaming ? 'nova-chat-bottom-fog-working' : ''
+          } pointer-events-none absolute inset-x-0 bottom-0 z-0 h-52 sm:h-60 transition-all duration-300`}
         />
 
         {/* Top Floating Header: Menu · NOVA 2.1 Pro (5-Mode Dropdown) · New Chat */}
@@ -1965,11 +1957,13 @@ export default function App() {
           chatTitle={activeConversation?.title}
         />
 
-        {/* Messages Scroll Container */}
+        {/* Messages Scroll Container — runs full-height BEHIND the floating frosted-glass ChatInput so blur glass is visibly crystal clear */}
         <div
           ref={chatContainerRef}
           onScroll={handleScroll}
-          className="relative z-10 flex-1 min-h-0 overflow-x-hidden overflow-y-auto flex flex-col pt-[108px] sm:pt-[122px] pb-6"
+          className={`relative z-10 flex-1 min-h-0 overflow-x-hidden overflow-y-auto flex flex-col pt-[108px] sm:pt-[122px] ${
+            isKeyboardOpen ? 'pb-[84px]' : 'pb-[122px]'
+          }`}
         >
           {/* Subtle Offline Network Notice */}
           {!isOnline && (
@@ -2249,6 +2243,43 @@ export default function App() {
         getAudioLevel={getAudioLevel}
         getLipSyncFrame={getLipSyncFrame}
         characterId={activeCharacter}
+        onSwitchCharacter={(nextChar) => {
+          stop();
+          const nextUri =
+            nextChar === 'jarvis-male'
+              ? settingsRef.current.maleVoiceURI || 'elevenlabs:KWuQEGxZQtpWhRutt6g6'
+              : settingsRef.current.femaleVoiceURI || 'elevenlabs:RDWdsTU6N02BFftbIEAp';
+          const updated: UserSettings = {
+            ...settingsRef.current,
+            activeCharacter: nextChar,
+            voiceURI: nextUri,
+            selectedVoiceId: nextUri,
+            ...(nextChar === 'jarvis-male'
+              ? { maleVoiceURI: nextUri }
+              : { femaleVoiceURI: nextUri }),
+          };
+          settingsRef.current = updated;
+          setSettings(updated);
+          saveSettings(updated, activeAccountUidRef.current);
+          void syncSettingsToCloud(updated);
+          const confirmText =
+            nextChar === 'jarvis-male'
+              ? 'Haan, ab Samar ki awaaz active hai. Boliye!'
+              : 'Haan, ab Tara ki awaaz active hai. Boliye!';
+          play(
+            confirmText,
+            `voice_switch_${Date.now()}`,
+            () => {
+              if (sphereModeOpenRef.current && !userMutedMicRef.current) {
+                scheduleAutoMicListen(260);
+              }
+            },
+            nextUri,
+            updated.voiceTone || 'nova-studio',
+            true,
+            nextChar
+          );
+        }}
         emotion={characterEmotion}
         theme={resolvedTheme}
         accentColor={effectiveAccent}

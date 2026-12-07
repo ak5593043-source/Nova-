@@ -35,7 +35,8 @@ service cloud.firestore {
     function isValidAccentColor(val) {
       return val is string && val.size() <= 20 && val in [
         'teal', 'rose', 'violet', 'ocean', 'emerald', 'amber',
-        'coral', 'indigo', 'fuchsia', 'crimson', 'cyan', 'gold'
+        'coral', 'indigo', 'fuchsia', 'crimson', 'cyan', 'gold',
+        'aurora-mix', 'sunset-mix', 'neon-mix', 'ocean-prism', 'crimson-gold', 'cosmic-mix'
       ];
     }
 

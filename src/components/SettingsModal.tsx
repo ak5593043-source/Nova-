@@ -57,7 +57,11 @@ import {
   verifyVaultAccess,
 } from '../utils/chatVault.ts';
 import { getAuthHeaders } from '../firebase.ts';
-import { ACCENT_THEMES, getAccentThemeMeta } from '../utils/accentThemes.ts';
+import {
+  SOLID_ACCENT_THEMES,
+  MIXED_ACCENT_THEMES,
+  getAccentThemeMeta,
+} from '../utils/accentThemes.ts';
 import { apiUrl } from '../utils/apiBase.ts';
 import { upsertSmartMemory, normalizeSmartMemories } from '../utils/smartMemory.ts';
 import type { CloudSyncState, AccountUsageInfo } from '../hooks/useCloudSync.ts';
@@ -755,13 +759,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </div>
 
-              {/* Accent Color & Chat Bar Edge Glow */}
+              {/* Solid Accent Colors */}
               <div className="space-y-2.5">
                 <div className="px-1 text-xs font-medium text-[#71717A] dark:text-[#9CA3AF]">
-                  Accent Color &amp; Chat Bar Edge Glow
+                  Single Colors
                 </div>
                 <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
-                  {ACCENT_THEMES.map((accent) => {
+                  {SOLID_ACCENT_THEMES.map((accent) => {
                     const active = draft.accentColor === accent.id;
                     return (
                       <button
@@ -776,7 +780,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       >
                         <span
                           className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full"
-                          style={{ backgroundColor: accent.swatchDark }}
+                          style={{ background: accent.gradientCss }}
                         >
                           {active && <Check className="h-2.5 w-2.5 text-white" strokeWidth={3} />}
                         </span>
@@ -785,14 +789,57 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     );
                   })}
                 </div>
+              </div>
 
-                {/* Live Chat Bar Edge Glow Preview */}
-                <div className="pt-1">
-                  <div className="nova-composer-raised flex items-center justify-between rounded-[22px] px-4 py-2.5 text-xs text-[#71717A] dark:text-white/70">
-                    <span>Chat bar edge glow · {activeAccentMeta.name}</span>
+              {/* Mixed 2-Color & 3-Color Gemini Fog Glow Palettes */}
+              <div className="space-y-2.5">
+                <div className="px-1 text-xs font-medium text-[#71717A] dark:text-[#9CA3AF]">
+                  Mixed Colors (2–3 Color Fog Glow)
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {MIXED_ACCENT_THEMES.map((accent) => {
+                    const active = draft.accentColor === accent.id;
+                    return (
+                      <button
+                        key={accent.id}
+                        type="button"
+                        onClick={() => commitPatch({ accentColor: accent.id })}
+                        className={`flex items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left text-xs font-medium transition-colors cursor-pointer ${
+                          active
+                            ? 'border-current nova-accent-soft'
+                            : 'border-black/[0.08] dark:border-white/[0.08] bg-white dark:bg-[#141922] text-[#3F3F46] dark:text-[#D4D4D8]'
+                        }`}
+                      >
+                        <span
+                          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full shadow-xs"
+                          style={{ background: accent.gradientCss }}
+                        >
+                          {active && <Check className="h-3 w-3 text-white drop-shadow-xs" strokeWidth={3} />}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="truncate font-semibold leading-tight">{accent.name}</div>
+                          <div className="text-[10px] opacity-65 leading-tight mt-0.5">
+                            {accent.mixLabel}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Live Gemini-Style Atmospheric Fog Glow Preview */}
+                <div className="relative overflow-hidden rounded-2xl border border-black/[0.06] dark:border-white/[0.08] bg-[#FAFAF9] dark:bg-[#030912] px-4 py-6 mt-1">
+                  <div
+                    aria-hidden="true"
+                    className="nova-chat-bottom-fog pointer-events-none absolute inset-0 z-0"
+                  />
+                  <div className="nova-composer-raised relative z-10 flex items-center justify-between rounded-[24px] px-4 py-2.5 text-xs text-[#18181B] dark:text-white/90">
+                    <span className="font-medium">
+                      Ambient fog glow · {activeAccentMeta.name}
+                    </span>
                     <span
-                      className="h-2.5 w-2.5 rounded-full"
-                      style={{ backgroundColor: activeAccentMeta.swatchDark }}
+                      className="h-3 w-3 rounded-full shrink-0"
+                      style={{ background: activeAccentMeta.gradientCss }}
                     />
                   </div>
                 </div>

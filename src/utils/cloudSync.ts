@@ -273,7 +273,7 @@ export function buildCloudUserProfileFields(
     reducedMotion: Boolean(settings.reducedMotion),
     showProviderSwitchNotice: settings.showProviderSwitchNotice !== false,
     activeCharacter: resolveCharacterId(settings.activeCharacter),
-    maleVoiceURI: String(settings.maleVoiceURI || DEFAULT_SETTINGS.maleVoiceURI || 'elevenlabs:EYuRJHRGEiUhUtCLc33A').slice(0, 120),
+    maleVoiceURI: String(settings.maleVoiceURI || DEFAULT_SETTINGS.maleVoiceURI || 'elevenlabs:KWuQEGxZQtpWhRutt6g6').slice(0, 120),
     femaleVoiceURI: String(settings.femaleVoiceURI || DEFAULT_SETTINGS.femaleVoiceURI || 'elevenlabs:RDWdsTU6N02BFftbIEAp').slice(0, 120),
     voiceTone: validVoice,
     voiceRate: Math.max(0.5, Math.min(2.0, Number(settings.voiceRate) || 1.0)),

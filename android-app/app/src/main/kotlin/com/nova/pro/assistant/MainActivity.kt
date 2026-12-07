@@ -210,11 +210,15 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private var lastImeVisible: Boolean = false
+    private var lastNavBottomCssPx: Int = 0
+
     /**
-     * Android 7–15 (targetSdk 35) Always Full-Screen Edge-to-Edge & Soft Keyboard (IME) Resize:
-     * Keeps the app 100% full-screen edge-to-edge (behind transparent status/nav bars and cutout)
-     * whenever the keyboard is closed, and physically shrinks WebView height right above the
-     * soft keyboard whenever the IME opens.
+     * Android 7–15 (targetSdk 35) Rock-Solid Full-Screen Edge-to-Edge & Soft Keyboard (IME) Resize:
+     * - Native FrameLayout bottom padding is the SINGLE source of truth for IME height so WebView
+     *   resizes hardware-accelerated at 60fps with ZERO JS double-subtraction or jump/jitter.
+     * - Exposes exact navigation bar bottom inset as `--nova-nav-bar-bottom` CSS variable so the
+     *   bottom chat bar always rests smoothly above gesture pill / 3-button nav bar.
      */
     private fun setupWindowInsetsAndKeyboardResize(container: View) {
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -229,11 +233,10 @@ class MainActivity : AppCompatActivity() {
             window.isStatusBarContrastEnforced = false
         }
 
-        fun applyInsetsToContainer(insets: WindowInsetsCompat) {
+        fun applyInsetsToContainer(insets: WindowInsetsCompat, isAnimating: Boolean = false) {
             val imeInsets = insets.getInsets(WindowInsetsCompat.Type.ime())
+            val navInsets = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
             val imeVisible = insets.isVisible(WindowInsetsCompat.Type.ime()) && imeInsets.bottom > 0
-            // Keep top/left/right = 0 and bottom = 0 when keyboard closed for true full-screen edge-to-edge;
-            // apply exact IME bottom inset when keyboard opens so WebView shrinks above the keyboard.
             val bottomInset = if (imeVisible) imeInsets.bottom else 0
 
             if (container.paddingLeft != 0 ||
@@ -244,20 +247,26 @@ class MainActivity : AppCompatActivity() {
                 container.setPadding(0, 0, 0, bottomInset)
             }
 
-            val density = resources.displayMetrics.density.coerceAtLeast(1f)
-            val imeCssPx = if (imeVisible) (imeInsets.bottom / density).toInt() else 0
-            if (imeCssPx != lastImeBottomCssPx) {
-                lastImeBottomCssPx = imeCssPx
-                notifyWebKeyboardHeight(imeCssPx)
+            // Only push clean state updates to JS when not mid-frame-animation to avoid layout thrashing
+            if (!isAnimating) {
+                val density = resources.displayMetrics.density.coerceAtLeast(1f)
+                val imeCssPx = if (imeVisible) (imeInsets.bottom / density).toInt() else 0
+                val navCssPx = (navInsets.bottom / density).toInt().coerceIn(0, 72)
+                if (imeVisible != lastImeVisible || navCssPx != lastNavBottomCssPx || imeCssPx != lastImeBottomCssPx) {
+                    lastImeVisible = imeVisible
+                    lastNavBottomCssPx = navCssPx
+                    lastImeBottomCssPx = imeCssPx
+                    notifyWebKeyboardState(imeVisible, navCssPx, imeCssPx)
+                }
             }
         }
 
         ViewCompat.setOnApplyWindowInsetsListener(container) { _, insets ->
-            applyInsetsToContainer(insets)
+            applyInsetsToContainer(insets, isAnimating = false)
             WindowInsetsCompat.CONSUMED
         }
 
-        // Smooth frame-by-frame keyboard lift animation on Android 11–15 (API 30–35)
+        // Smooth frame-by-frame native container lift on Android 11–15 (API 30–35) without JS bridge spam
         ViewCompat.setWindowInsetsAnimationCallback(
             container,
             object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
@@ -265,18 +274,20 @@ class MainActivity : AppCompatActivity() {
                     insets: WindowInsetsCompat,
                     runningAnimations: MutableList<WindowInsetsAnimationCompat>
                 ): WindowInsetsCompat {
-                    applyInsetsToContainer(insets)
+                    applyInsetsToContainer(insets, isAnimating = true)
                     return insets
                 }
 
                 override fun onEnd(animation: WindowInsetsAnimationCompat) {
                     super.onEnd(animation)
-                    ViewCompat.getRootWindowInsets(container)?.let { applyInsetsToContainer(it) }
+                    ViewCompat.getRootWindowInsets(container)?.let {
+                        applyInsetsToContainer(it, isAnimating = false)
+                    }
                 }
             }
         )
 
-        // Fallback for Android 7–10 & OEM ROMs where WindowInsetsCompat.Type.ime() reports 0
+        // Fallback strictly for Android 7–10 & OEM ROMs where WindowInsetsCompat.Type.ime() reports 0
         val decorView = window.decorView
         val listener = ViewTreeObserver.OnGlobalLayoutListener {
             val rootInsets = ViewCompat.getRootWindowInsets(container)
@@ -289,7 +300,7 @@ class MainActivity : AppCompatActivity() {
             if (screenHeight <= 0) return@OnGlobalLayoutListener
 
             val obscuredBottomPx = (screenHeight - visibleRect.bottom).coerceAtLeast(0)
-            val isLikelyKeyboard = obscuredBottomPx > (screenHeight * 0.15f).toInt()
+            val isLikelyKeyboard = obscuredBottomPx > (screenHeight * 0.16f).toInt()
             val targetBottom = if (isLikelyKeyboard) obscuredBottomPx else 0
 
             if (container.paddingBottom != targetBottom) {
@@ -298,9 +309,13 @@ class MainActivity : AppCompatActivity() {
 
             val density = resources.displayMetrics.density.coerceAtLeast(1f)
             val imeCssPx = if (isLikelyKeyboard) (targetBottom / density).toInt() else 0
-            if (imeCssPx != lastImeBottomCssPx) {
+            val navBottom = rootInsets?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
+            val navCssPx = (navBottom / density).toInt().coerceIn(0, 72)
+            if (isLikelyKeyboard != lastImeVisible || navCssPx != lastNavBottomCssPx) {
+                lastImeVisible = isLikelyKeyboard
+                lastNavBottomCssPx = navCssPx
                 lastImeBottomCssPx = imeCssPx
-                notifyWebKeyboardHeight(imeCssPx)
+                notifyWebKeyboardState(isLikelyKeyboard, navCssPx, imeCssPx)
             }
         }
         decorView.viewTreeObserver.addOnGlobalLayoutListener(listener)
@@ -309,15 +324,19 @@ class MainActivity : AppCompatActivity() {
         ViewCompat.requestApplyInsets(container)
     }
 
-    private fun notifyWebKeyboardHeight(imeCssPx: Int) {
+    private fun notifyWebKeyboardState(imeVisible: Boolean, navBottomCssPx: Int, imeCssPx: Int) {
         runOnUiThread {
             if (::webView.isInitialized && hasPageLoaded) {
                 webView.evaluateJavascript(
-                    "window.__onNovaKeyboardHeight && window.__onNovaKeyboardHeight($imeCssPx);",
+                    "(function(){document.documentElement.style.setProperty('--nova-nav-bar-bottom','${navBottomCssPx}px');if(window.__onNovaKeyboardState){window.__onNovaKeyboardState(${imeVisible},${navBottomCssPx});}else if(window.__onNovaKeyboardHeight){window.__onNovaKeyboardHeight(${imeCssPx});}})();",
                     null
                 )
             }
         }
+    }
+
+    private fun notifyWebKeyboardHeight(imeCssPx: Int) {
+        notifyWebKeyboardState(imeCssPx > 40, lastNavBottomCssPx, imeCssPx)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -404,9 +423,7 @@ class MainActivity : AppCompatActivity() {
                 hasPageLoaded = true
                 injectRuntimeConfig(view)
                 flushPendingGoogleAuthToWeb()
-                if (lastImeBottomCssPx > 0) {
-                    notifyWebKeyboardHeight(lastImeBottomCssPx)
-                }
+                notifyWebKeyboardState(lastImeVisible, lastNavBottomCssPx, lastImeBottomCssPx)
             }
 
             override fun onReceivedError(

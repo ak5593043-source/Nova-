@@ -48,9 +48,15 @@
             "fuchsia",
             "crimson",
             "cyan",
-            "gold"
+            "gold",
+            "aurora-mix",
+            "sunset-mix",
+            "neon-mix",
+            "ocean-prism",
+            "crimson-gold",
+            "cosmic-mix"
           ],
-          "description": "Selected multi-color UI accent theme.",
+          "description": "Selected solid or 2–3 color mixed UI accent theme.",
           "maxLength": 20
         },
         "language": {

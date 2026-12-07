@@ -126,11 +126,71 @@ export async function resolveAccountElevenLabsVoiceId(
   return null;
 }
 
+const sharedAddAttemptedUntil = new Map<string, number>();
+const SHARED_ADD_RETRY_TTL_MS = 10 * 60_000;
+
+/**
+ * Attempts to add a shared ElevenLabs Voice Library voice (e.g. Samar KWuQEGxZQtpWhRutt6g6)
+ * into the caller's personal "My Voices" library via POST /v1/voices/add/{public_owner_id}/{voice_id}.
+ * Returns true if added successfully so immediate retry can play the exact ElevenLabs voice.
+ */
+export async function tryAddSharedElevenLabsVoiceToAccount(
+  voiceId: string,
+  preferredName: string,
+  options?: { apiKey?: string; fetchImpl?: typeof fetch }
+): Promise<boolean> {
+  const apiKey = (options?.apiKey ?? process.env.ELEVENLABS_API_KEY ?? '').trim();
+  const cleanId = (voiceId || '').trim();
+  if (!apiKey || !cleanId) return false;
+
+  const now = Date.now();
+  const nextAllowed = sharedAddAttemptedUntil.get(cleanId) || 0;
+  if (now < nextAllowed) return false;
+  sharedAddAttemptedUntil.set(cleanId, now + SHARED_ADD_RETRY_TTL_MS);
+
+  const fetchFn = options?.fetchImpl ?? fetch;
+  const headers = { 'xi-api-key': apiKey, Accept: 'application/json' };
+
+  try {
+    const searchRes = await fetchFn(
+      `https://api.elevenlabs.io/v1/shared-voices?search=${encodeURIComponent(preferredName)}&page_size=25`,
+      { headers, signal: AbortSignal.timeout(7000) }
+    );
+    if (!searchRes.ok) return false;
+    const data: any = await searchRes.json();
+    const list: any[] = Array.isArray(data?.voices) ? data.voices : [];
+    const match = list.find((v) => String(v?.voice_id || '') === cleanId);
+    const ownerId = match?.public_owner_id ? String(match.public_owner_id) : '';
+    if (!ownerId) return false;
+
+    const addRes = await fetchFn(
+      `https://api.elevenlabs.io/v1/voices/add/${encodeURIComponent(ownerId)}/${encodeURIComponent(cleanId)}`,
+      {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ new_name: match?.name || preferredName }),
+        signal: AbortSignal.timeout(7000),
+      }
+    );
+    if (addRes.ok) {
+      voicePlanSkipUntil.delete(cleanId);
+      accountVoicesCache = null;
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export function getElevenLabsStatus() {
   const configured = Boolean(process.env.ELEVENLABS_API_KEY?.trim());
   const inCooldown = Date.now() < cooldownUntilMs;
   const cachedTara = accountVoicesCache?.voices.find((v) =>
     v.name.toLowerCase().includes('tara')
+  );
+  const cachedSamar = accountVoicesCache?.voices.find(
+    (v) => v.voice_id === ELEVENLABS_SAMAR_VOICE_ID || v.name.toLowerCase().includes('samar')
   );
   return {
     elevenLabsConfigured: configured,
@@ -140,7 +200,10 @@ export function getElevenLabsStatus() {
       name: cachedTara?.name || 'Tara',
       voiceId: cachedTara?.voice_id || ELEVENLABS_TARA_VOICE_ID,
     },
-    maleVoice: { name: 'Samar', voiceId: ELEVENLABS_SAMAR_VOICE_ID },
+    maleVoice: {
+      name: cachedSamar?.name || 'Samar',
+      voiceId: cachedSamar?.voice_id || ELEVENLABS_SAMAR_VOICE_ID,
+    },
     primaryModel: ELEVENLABS_PRIMARY_MODEL,
     fastModel: ELEVENLABS_FAST_MODEL,
     cooldownActive: inCooldown,

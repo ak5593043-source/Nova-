@@ -1,5 +1,5 @@
 import type { ProductCardItem } from '../types/chat.ts';
-import { getGeminiClient, getGroqClient } from './groq.ts';
+import { getGroqClient } from './groq.ts';
 import {
   type SearchResult,
   type BingProductImageHit,
@@ -10,8 +10,6 @@ import {
   queryBingNewsRss,
   getHostname,
   isSafePublicHttpUrl,
-  isGeminiGroundingCoolingDown,
-  recordGeminiGroundingFailure,
   isGroqSearchCoolingDown,
   recordGroqSearchFailure,
   extractResultsFromGroqExecutedTools,
@@ -700,57 +698,6 @@ async function queryGeminiGroundedProducts(
 ): Promise<{ candidates: GroundedProductCandidate[]; sources: SearchResult[] } | null> {
   // Google Gemini engine removed per user request; product research runs on Bing Shopping India, OpenRouter :online & Groq Compound.
   return null;
-}
-
-async function _disabledQueryGeminiGroundedProducts(
-  prefs: ShoppingPreferences,
-  isHindiScript: boolean,
-  accountId?: string
-): Promise<{ candidates: GroundedProductCandidate[]; sources: SearchResult[] } | null> {
-  if (isGeminiGroundingCoolingDown()) return null;
-  const ai = getGeminiClient(accountId);
-  if (!ai) return null;
-
-  const prompt = buildProductGroundingPrompt(prefs, isHindiScript);
-
-  try {
-    const response = await Promise.race([
-      ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: prompt,
-        config: {
-          tools: [{ googleSearch: {} }],
-        },
-      }),
-      new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error('Gemini product grounding timeout')), 13_000)
-      ),
-    ]);
-
-    const rawText = String(response.text || '').trim();
-    const candidates = parseGroundedCandidatesJson(rawText);
-
-    const chunks: any[] = response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
-    const sources: SearchResult[] = [];
-    const seen = new Set<string>();
-    for (const c of chunks) {
-      const uri = String(c?.web?.uri || '').trim();
-      const title = String(c?.web?.title || '').trim();
-      if (!uri || !uri.startsWith('http') || seen.has(uri)) continue;
-      seen.add(uri);
-      sources.push({
-        title: title || getHostname(uri),
-        url: uri,
-        snippet: title,
-        source: getHostname(uri),
-      });
-    }
-
-    return { candidates, sources };
-  } catch (err) {
-    recordGeminiGroundingFailure(err);
-    return null;
-  }
 }
 
 function isProductListingPage(url: string): boolean {

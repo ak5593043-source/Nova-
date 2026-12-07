@@ -82,11 +82,26 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Cache Android debug keystore (stable SHA-1)
-        uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: nova-android-debug-keystore-v1
+      - name: Configure permanent Android signing keystore
+        env:
+          SECRET_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          SECRET_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          SECRET_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$SECRET_KEYSTORE_B64" ]; then
+            printf '%s' "$SECRET_KEYSTORE_B64" | tr -d '[:space:]' | base64 --decode > /tmp/nova-signing.keystore
+            echo "ANDROID_KEYSTORE_PATH=/tmp/nova-signing.keystore" >> "$GITHUB_ENV"
+            echo "ANDROID_KEYSTORE_PASSWORD=${SECRET_KEYSTORE_PASS:-android}" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_ALIAS=${SECRET_KEY_ALIAS:-androiddebugkey}" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_PASSWORD=${SECRET_KEY_PASS:-${SECRET_KEYSTORE_PASS:-android}}" >> "$GITHUB_ENV"
+            echo "Using custom signing keystore from GitHub Secrets."
+          elif [ -f android-app/app/debug.keystore ]; then
+            echo "Using permanent repository signing keystore (android-app/app/debug.keystore) for stable SHA-1 & seamless APK updates."
+          else
+            echo "::error::Missing permanent android-app/app/debug.keystore and ANDROID_KEYSTORE_BASE64 secret."
+            exit 1
+          fi
 
       - name: Build Debug APK
         working-directory: android-app
@@ -108,6 +123,11 @@ jobs:
           else
             export GOOGLE_WEB_CLIENT_ID="$DEFAULT_WEB_CLIENT_ID"
           fi
+          export NOVA_VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))
+          export NOVA_VERSION_NAME="2.1.${GITHUB_RUN_NUMBER}"
+          echo "NOVA_VERSION_CODE=$NOVA_VERSION_CODE" >> "$GITHUB_ENV"
+          echo "NOVA_VERSION_NAME=$NOVA_VERSION_NAME" >> "$GITHUB_ENV"
+          echo "Building APK versionName=$NOVA_VERSION_NAME (versionCode=$NOVA_VERSION_CODE)"
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
           BUILD_CONFIG_FILE="app/build/generated/source/buildConfig/debug/com/nova/pro/assistant/BuildConfig.java"
@@ -151,9 +171,9 @@ jobs:
             if [ -n "$RAW_SHA256" ]; then SHA256=$(format_hex_colon "$RAW_SHA256"); fi
           fi
 
-          # Method 2 (Fallback): Read cached Android debug keystore directly via keytool
-          if [ -z "$SHA1" ] && [ -f "$HOME/.android/debug.keystore" ]; then
-            KT_OUT=$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -alias androiddebugkey -storepass android -keypass android 2>/dev/null || true)
+          # Method 2 (Fallback): Read permanent Android debug keystore directly via keytool
+          if [ -z "$SHA1" ] && [ -f "android-app/app/debug.keystore" ]; then
+            KT_OUT=$(keytool -list -v -storetype PKCS12 -keystore "android-app/app/debug.keystore" -alias androiddebugkey -storepass android -keypass android 2>/dev/null || true)
             RAW_SHA1=$(printf '%s\n' "$KT_OUT" | awk '/SHA1:/ {print $2; exit}')
             RAW_SHA256=$(printf '%s\n' "$KT_OUT" | awk '/SHA256:/ {print $2; exit}')
             if [ -n "$RAW_SHA1" ]; then SHA1=$(format_hex_colon "$RAW_SHA1"); fi
@@ -174,17 +194,19 @@ jobs:
             exit 1
           fi
 
-          echo "=== NOVA Debug APK Signing Certificate (Public Digests) ==="
+          echo "=== NOVA Debug APK Signing Certificate (Permanent Keystore) ==="
           echo "Package: com.nova.pro.assistant"
+          echo "Version: ${NOVA_VERSION_NAME:-2.1.0} (versionCode=${NOVA_VERSION_CODE:-2})"
           echo "SHA-1:   $SHA1"
           echo "SHA-256: ${SHA256:-N/A}"
           {
             echo "## NOVA Debug APK Build Summary"
             echo ""
             echo "- **Android Package:** \`com.nova.pro.assistant\`"
+            echo "- **Version:** \`${NOVA_VERSION_NAME:-2.1.0}\` (versionCode \`${NOVA_VERSION_CODE:-2}\` — supports seamless in-place updates)"
             echo "- **Firebase Project:** \`gifted-gasket-r7cdj\`"
-            echo "- **Debug SHA-1 (Firebase Console -> Project Settings -> Android app):** \`$SHA1\`"
-            echo "- **Debug SHA-256:** \`${SHA256:-N/A}\`"
+            echo "- **Permanent SHA-1 (add once in Firebase Console -> Project Settings -> Android app):** \`$SHA1\`"
+            echo "- **Permanent SHA-256:** \`${SHA256:-N/A}\`"
             echo "- **Required Firebase Authorized Domain:** \`appassets.androidplatform.net\`"
           } >> "$GITHUB_STEP_SUMMARY"
 

@@ -77,11 +77,14 @@ test('mergeCloudAndLocalConversations keeps newest version and preserves local-o
   assert.equal(merged.find((c) => c.id === 'c2')?.title, 'Local only');
 });
 
-test('accentThemes provides all 12 valid colors with fallback to teal', () => {
-  assert.equal(ACCENT_THEMES.length, 12);
+test('accentThemes provides all 18 valid solid and mixed colors with fallback to teal', () => {
+  assert.equal(ACCENT_THEMES.length, 18);
   assert.equal(resolveAccentColor('violet'), 'violet');
+  assert.equal(resolveAccentColor('aurora-mix'), 'aurora-mix');
+  assert.equal(resolveAccentColor('neon-mix'), 'neon-mix');
   assert.equal(resolveAccentColor('invalid-color'), 'teal');
   assert.equal(getAccentThemeMeta('rose').name, 'Rose');
+  assert.equal(getAccentThemeMeta('cosmic-mix').isMixed, true);
 });
 
 test('cloudDocToConversation and mergeCloudAndLocalConversations preserve product cards, followUps, and generatedImages', () => {

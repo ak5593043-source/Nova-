@@ -992,10 +992,6 @@ export function useSpeech(options?: {
 
       const detectedLang = detectLanguage(cleanText);
       const effectiveChar = customCharacterId || characterIdRef.current;
-      const defaultEdgeVoice =
-        effectiveChar === 'jarvis-male'
-          ? 'elevenlabs:KWuQEGxZQtpWhRutt6g6'
-          : 'elevenlabs:RDWdsTU6N02BFftbIEAp';
 
       abortAllPendingTts();
       const gen = speechGenRef.current;
@@ -1025,7 +1021,6 @@ export function useSpeech(options?: {
       const resolvedVoiceURI = isMaleChar
         ? 'elevenlabs:KWuQEGxZQtpWhRutt6g6'
         : 'elevenlabs:RDWdsTU6N02BFftbIEAp';
-      const isServerNeuralVoice = true;
       const isBrowserExplicit = false;
 
       if (preferNeural && online && !isBrowserExplicit) {

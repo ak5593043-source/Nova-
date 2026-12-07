@@ -15,29 +15,29 @@ export interface TtsVoicePreset {
   warmEq: boolean;
 }
 
-// Default: Sweet, Natural, Warm Female Voice (NOVA)
+// Default: Sweet, Natural, Warm Female Voice (Xenosh · Tara)
 export const NOVA_VOICE_PRESET: TtsVoicePreset = {
   voiceName: 'hi-IN-SwaraNeural',
-  englishVoiceName: 'en-US-AvaMultilingualNeural',
+  englishVoiceName: 'en-IN-NeerjaNeural',
   geminiVoiceName: 'Kore',
   geminiStyle:
     'Sweet, warm, deeply expressive young Indian woman speaking smoothly and affectionately with natural human warmth',
-  voiceLabel: 'NOVA · Warm & Natural',
+  voiceLabel: 'Xenosh · Tara',
   pitch: '+3Hz',
   rate: '+0%',
   volume: '+0%',
   warmEq: true,
 };
 
-// Default: Confident, Deep, Natural Male Voice (Jarvis)
+// Default: Confident, Deep, Natural Indian Male Voice (Xenosh · Samar)
 export const JARVIS_MALE_VOICE_PRESET: TtsVoicePreset = {
   voiceName: 'hi-IN-MadhurNeural',
   englishVoiceName: 'en-IN-PrabhatNeural',
   geminiVoiceName: 'Zephyr',
   geminiStyle:
-    'Confident, deep, warm young Indian male voice speaking smoothly with authentic masculine resonance and crisp clarity',
-  voiceLabel: 'Jarvis · Deep & Clear',
-  pitch: '-4Hz',
+    'Confident, warm, natural young Indian male voice speaking smoothly in Hindi, Hinglish, and English with crisp clarity',
+  voiceLabel: 'Xenosh · Samar',
+  pitch: '-2Hz',
   rate: '+0%',
   volume: '+0%',
   warmEq: true,
@@ -123,8 +123,10 @@ const ALLOWED_ELEVENLABS_FEMALE_VOICES: Record<string, { voiceId: string; voiceL
 };
 
 /**
- * Returns alternate allowlisted ElevenLabs voice IDs of the SAME gender
+ * Returns alternate allowlisted Indian ElevenLabs voice IDs of the SAME gender
  * if the primary library voice is unavailable on the caller's plan.
+ * Intentionally excludes American English premade voices (Liam/Brian/Jessica) so
+ * Hindi/Hinglish falls back cleanly to authentic Indian Neural voices (Madhur/Swara).
  */
 export function getElevenLabsAlternateVoiceIds(
   characterId?: string,
@@ -136,8 +138,6 @@ export function getElevenLabsAlternateVoiceIds(
         ELEVENLABS_SAMAR_VOICE_ID,
         ELEVENLABS_GUDDU_VOICE_ID,
         ELEVENLABS_GUDDU_ALT_VOICE_ID,
-        ELEVENLABS_LIAM_VOICE_ID,
-        ELEVENLABS_BRIAN_VOICE_ID,
       ]
     : [ELEVENLABS_TARA_VOICE_ID, ...ELEVENLABS_TARA_ALT_VOICE_IDS];
   return candidates.filter((id) => id !== primaryVoiceId);

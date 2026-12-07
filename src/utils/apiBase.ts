@@ -29,6 +29,7 @@ declare global {
     __novaFocusComposer?: () => { ok: boolean; x?: number; y?: number };
     __onNovaNetworkChange?: (online: boolean) => void;
     __onNovaKeyboardHeight?: (heightPx: number) => void;
+    __onNovaKeyboardState?: (open: boolean, navBottomPx: number) => void;
     __onNovaGoogleIdToken?: (idToken: string) => void;
     __onNovaGoogleAuthError?: (message: string) => void;
   }

@@ -111,7 +111,13 @@ export type AccentColor =
   | 'fuchsia'
   | 'crimson'
   | 'cyan'
-  | 'gold';
+  | 'gold'
+  | 'aurora-mix'
+  | 'sunset-mix'
+  | 'neon-mix'
+  | 'ocean-prism'
+  | 'crimson-gold'
+  | 'cosmic-mix';
 
 export type VoiceTonePreset = 'nova-studio' | 'nova-expressive' | 'nova-calm';
 
