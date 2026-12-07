@@ -73,7 +73,7 @@ export const NOVA_MODE_OPTIONS: Array<{
     id: 'pro',
     label: 'Pro',
     shortLabel: 'Pro',
-    description: 'NOVA 2.1 Pro flagship intelligence & mastery',
+    description: 'Xenosh 2.1 Pro flagship intelligence & mastery',
     icon: Crown,
     accentClass: 'text-cyan-700 dark:text-cyan-300 bg-cyan-500/15',
     dotColor: '#06B6D4',
@@ -163,7 +163,7 @@ export const Header: React.FC<HeaderProps> = ({
               className="nova-header-glass backdrop-blur-xl inline-flex h-[40px] max-w-[calc(100vw-116px)] items-center gap-2 rounded-full pl-3.5 pr-3 text-[#18181B] dark:text-white hover:scale-[1.01] active:scale-[0.98] transition-all cursor-pointer"
             >
               <span className="text-[13.5px] sm:text-[14px] font-bold tracking-tight whitespace-nowrap">
-                NOVA 2.1 Pro
+                Xenosh 2.1 Pro
               </span>
 
               <span
@@ -192,7 +192,7 @@ export const Header: React.FC<HeaderProps> = ({
               >
                 <div className="px-3 pt-1.5 pb-2 border-b border-black/[0.06] dark:border-white/[0.08]">
                   <div className="text-[12px] font-bold tracking-tight text-[#18181B] dark:text-white">
-                    NOVA 2.1 Pro
+                    Xenosh 2.1 Pro
                   </div>
                   <div className="text-[10.5px] text-[#71717A] dark:text-slate-400">
                     Choose intelligence &amp; response mode

@@ -1,4 +1,4 @@
-import React, { useRef, useEffect, useState } from 'react';
+import React, { useRef, useEffect, useLayoutEffect, useState } from 'react';
 import {
   ArrowUp,
   Square,
@@ -220,13 +220,12 @@ export const ChatInput: React.FC<ChatInputProps> = ({
     };
   }, [disabled, suppressAutoFocus, focusTrigger]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = textareaRef.current;
-    if (el) {
-      el.style.height = 'auto';
-      const maxH = 188;
-      el.style.height = `${Math.min(el.scrollHeight, maxH)}px`;
-    }
+    if (!el) return;
+    el.style.height = '36px';
+    const nextHeight = Math.max(36, Math.min(el.scrollHeight, 152));
+    el.style.height = `${nextHeight}px`;
   }, [input, interimTranscript]);
 
   // Close Tools popover on outside click or Escape
@@ -303,7 +302,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
           ? 'max(0.75rem, calc(env(safe-area-inset-bottom) + 0.45rem))'
           : 'calc(env(safe-area-inset-bottom) + 3.1rem)',
       }}
-      className="pointer-events-none shrink-0 relative z-30 w-full px-1.5 sm:px-4 pt-1.5 transition-[padding] duration-150"
+      className="pointer-events-none shrink-0 relative z-30 w-full px-2 sm:px-4 pt-1.5"
     >
       <div className="mx-auto w-full max-w-[960px]">
         {/* Upload error notice */}
@@ -416,7 +415,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
                 focusComposerAndOpenKeyboard.current({ fromNative: false, trustedGesture: true });
               }
             }}
-            className="nova-composer-raised backdrop-blur-xl relative flex flex-1 min-w-0 min-h-[46px] items-end gap-1 rounded-[24px] px-2 py-[4px] transition-all duration-200"
+            className="nova-composer-raised relative flex flex-1 min-w-0 min-h-[46px] items-end gap-1 rounded-[24px] px-2 py-[4px] transition-[border-color,box-shadow] duration-150"
           >
             <input
               ref={fileInputRef}
@@ -555,7 +554,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
               }
               disabled={disabled}
               aria-label="Type a message"
-              className="flex-1 min-w-0 resize-none bg-transparent px-2.5 py-[7px] text-[15px] text-[#18181B] dark:text-white placeholder-[#71717A] dark:placeholder-white/55 focus:outline-none leading-[21px] max-h-[168px]"
+              className="flex-1 min-w-0 resize-none bg-transparent px-2.5 py-[7px] text-[15px] text-[#18181B] dark:text-white placeholder-[#71717A] dark:placeholder-white/55 focus:outline-none leading-[22px] min-h-[36px] max-h-[152px] overflow-y-auto"
             />
 
             {/* Right Inside Bar: Voice Dictation Mic */}
@@ -627,8 +626,8 @@ export const ChatInput: React.FC<ChatInputProps> = ({
                 triggerHaptic(HAPTIC_PATTERNS.voiceModeOn);
                 onOpenVoiceMode();
               }}
-              title="Open NOVA Live Voice Mode"
-              aria-label="Open NOVA Live Voice Mode"
+              title="Open Xenosh Live Voice Mode"
+              aria-label="Open Xenosh Live Voice Mode"
               data-testid="open-voice-mode-btn"
               className="nova-send-orb nova-send-orb-live backdrop-blur-xl flex h-[46px] w-[46px] shrink-0 items-center justify-center cursor-pointer"
             >

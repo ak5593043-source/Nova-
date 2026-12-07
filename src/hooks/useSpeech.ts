@@ -69,7 +69,6 @@ export function useSpeech(options?: {
   preferNeuralVoice?: boolean;
   autoVoicePrecision?: boolean;
   isOnline?: boolean;
-  offlineMode?: boolean;
   onTranscriptComplete?: (transcript: string) => void;
   onEmptyTranscript?: () => void;
 }) {
@@ -83,7 +82,7 @@ export function useSpeech(options?: {
 
   const [verifiedVoices, setVerifiedVoices] = useState<VerifiedVoice[]>([]);
   const [activeVoiceName, setActiveVoiceName] = useState<string>(
-    options?.characterId === 'jarvis-male' ? 'Jarvis Voice' : 'NOVA Voice'
+    options?.characterId === 'jarvis-male' ? 'Xenosh · Samar' : 'Xenosh · Tara'
   );
 
   // Audio playback & real-time DotSphere analyzer refs
@@ -122,8 +121,6 @@ export function useSpeech(options?: {
   languageRef.current = options?.language;
   const isOnlineOptionRef = useRef<boolean | undefined>(options?.isOnline);
   isOnlineOptionRef.current = options?.isOnline;
-  const offlineModeRef = useRef<boolean>(Boolean(options?.offlineMode));
-  offlineModeRef.current = Boolean(options?.offlineMode);
   const currentEndCallbackRef = useRef<(() => void) | null>(null);
 
   // Streaming sentence-by-sentence TTS queue refs (parallel lookahead pre-fetching for near-instant voice replies!)
@@ -221,17 +218,17 @@ export function useSpeech(options?: {
     const updateVerifiedVoices = () => {
       const voiceList: VerifiedVoice[] = [
         {
-          id: 'elevenlabs:EYuRJHRGEiUhUtCLc33A',
-          name: 'Jarvis (Male) · Guddu (ElevenLabs)',
+          id: 'elevenlabs:KWuQEGxZQtpWhRutt6g6',
+          name: 'Xenosh (Boy) · Samar (ElevenLabs)',
           lang: 'multilingual',
           isFemale: false,
           isNeural: true,
           provider: 'elevenlabs',
-          voiceURI: 'elevenlabs:EYuRJHRGEiUhUtCLc33A',
+          voiceURI: 'elevenlabs:KWuQEGxZQtpWhRutt6g6',
         },
         {
           id: 'elevenlabs:RDWdsTU6N02BFftbIEAp',
-          name: 'NOVA (Female) · Tara (ElevenLabs)',
+          name: 'Xenosh (Female) · Tara (ElevenLabs)',
           lang: 'multilingual',
           isFemale: true,
           isNeural: true,
@@ -240,7 +237,7 @@ export function useSpeech(options?: {
         },
         {
           id: 'elevenlabs:cgSgspJ2msm6clMCkdW9',
-          name: 'NOVA (Female) · Jessica (ElevenLabs)',
+          name: 'Xenosh (Female) · Jessica (ElevenLabs)',
           lang: 'multilingual',
           isFemale: true,
           isNeural: true,
@@ -586,7 +583,7 @@ export function useSpeech(options?: {
               setActiveMessageId(null);
               if (onEnd) onEnd();
             };
-            setActiveVoiceName(isMale ? 'Jarvis · Offline Voice' : 'NOVA · Offline Voice');
+            setActiveVoiceName(isMale ? 'Jarvis · Device Voice' : 'Xenosh · Device Voice');
             const started = bridge.speakOffline(text, langTag, rate, pitch, !isMale);
             if (started) {
               setPlaybackState('playing');
@@ -663,10 +660,10 @@ export function useSpeech(options?: {
 
       setActiveVoiceName(
         chosenVoice
-          ? `${chosenVoice.name} (Offline)`
+          ? `${chosenVoice.name}`
           : isMale
-          ? 'Jarvis · Offline Voice'
-          : 'NOVA · Offline Voice'
+          ? 'Jarvis · Device Voice'
+          : 'Xenosh · Device Voice'
       );
 
       // Split long text into clean sentence chunks so Chrome/Android speechSynthesis never cuts off mid-paragraph
@@ -735,7 +732,10 @@ export function useSpeech(options?: {
   );
 
   const sanitizeForVoiceChunk = useCallback((rawText: string): string => {
-    const strippedActions = rawText.replace(/\[ACTION:\s*\{[\s\S]*?\}\s*\]/gi, '');
+    const strippedActions = rawText
+      .replace(/\[DAILY_ACTION:\s*\{[\s\S]*?\}\s*\]/gi, '')
+      .replace(/\[DAILY_ACTION:\s*\{[\s\S]*$/gi, '')
+      .replace(/\[ACTION:\s*\{[\s\S]*?\}\s*\]/gi, '');
     return strippedActions
       .replace(/\[FOLLOWUPS:\s*\[[\s\S]*$/gi, '')
       .replace(/\[PDF:\s*\{[\s\S]*$/gi, '')
@@ -772,7 +772,6 @@ export function useSpeech(options?: {
 
       const detectedLang = detectLanguage(cleanText);
       const online =
-        !offlineModeRef.current &&
         (isOnlineOptionRef.current ?? true) &&
         (typeof navigator === 'undefined' || navigator.onLine);
       if (!preferNeuralRef.current || !online) {
@@ -785,7 +784,7 @@ export function useSpeech(options?: {
         const activeChar = characterIdRef.current;
         const isMale = activeChar === 'jarvis-male';
         const safeVoiceName = isMale
-          ? 'elevenlabs:EYuRJHRGEiUhUtCLc33A'
+          ? 'elevenlabs:KWuQEGxZQtpWhRutt6g6'
           : 'elevenlabs:RDWdsTU6N02BFftbIEAp';
 
         const res = await fetch(apiUrl('/api/tts'), {
@@ -819,8 +818,8 @@ export function useSpeech(options?: {
               voice:
                 data.voice ||
                 (activeChar === 'jarvis-male'
-                  ? 'Jarvis · Deep & Clear'
-                  : 'NOVA · Warm & Natural'),
+                  ? 'Xenosh · Samar'
+                  : 'Xenosh · Tara'),
             };
           }
         }
@@ -995,7 +994,7 @@ export function useSpeech(options?: {
       const effectiveChar = customCharacterId || characterIdRef.current;
       const defaultEdgeVoice =
         effectiveChar === 'jarvis-male'
-          ? 'elevenlabs:EYuRJHRGEiUhUtCLc33A'
+          ? 'elevenlabs:KWuQEGxZQtpWhRutt6g6'
           : 'elevenlabs:RDWdsTU6N02BFftbIEAp';
 
       abortAllPendingTts();
@@ -1019,13 +1018,12 @@ export function useSpeech(options?: {
       };
 
       const online =
-        !offlineModeRef.current &&
         (isOnlineOptionRef.current ?? true) &&
         (typeof navigator === 'undefined' || navigator.onLine);
 
       const isMaleChar = effectiveChar === 'jarvis-male';
       const resolvedVoiceURI = isMaleChar
-        ? 'elevenlabs:EYuRJHRGEiUhUtCLc33A'
+        ? 'elevenlabs:KWuQEGxZQtpWhRutt6g6'
         : 'elevenlabs:RDWdsTU6N02BFftbIEAp';
       const isServerNeuralVoice = true;
       const isBrowserExplicit = false;
@@ -1066,8 +1064,8 @@ export function useSpeech(options?: {
                 setActiveVoiceName(
                   data.voice ||
                     (effectiveChar === 'jarvis-male'
-                      ? 'Jarvis · Deep & Clear'
-                      : 'NOVA · Warm & Natural')
+                      ? 'Xenosh · Samar'
+                      : 'Xenosh · Tara')
                 );
                 await audioRef.current.play();
                 if (gen !== speechGenRef.current) {

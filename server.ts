@@ -37,7 +37,7 @@ import {
 } from './src/server/search.ts';
 import { researchProducts } from './src/server/productResearch.ts';
 import {
-  shouldFetchVisualImages,
+  resolveVisualSearchIntent,
   fetchEducationalWebImages,
 } from './src/server/visualImages.ts';
 import {
@@ -68,7 +68,9 @@ import {
   getElevenLabsAlternateVoiceIds,
   applyStudioVocalWarmth,
   NOVA_VOICE_PRESET,
+  ELEVENLABS_SAMAR_VOICE_ID,
 } from './src/server/ttsHelper.ts';
+import { runDailyToolsForQuery } from './src/server/dailyTools.ts';
 import {
   synthesizeElevenLabsSpeech,
   getElevenLabsStatus,
@@ -511,7 +513,7 @@ app.post('/api/generate-pdf', async (req: Request, res: Response) => {
 
     const safeFilename = sanitizePdfFilename(filename, title);
     const pdfBuffer = await generatePdfBuffer({
-      title: typeof title === 'string' && title.trim() ? title.trim() : 'NOVA Document',
+      title: typeof title === 'string' && title.trim() ? title.trim() : 'Xenosh Document',
       filename: safeFilename,
       content: content.trim(),
     });
@@ -554,7 +556,7 @@ app.post('/api/transcribe', async (req: Request, res: Response) => {
     if (groq) {
       // Prioritize full whisper-large-v3 first for maximum Hindi, Hinglish & Indian English accuracy
       const whisperModels = ['whisper-large-v3', 'whisper-large-v3-turbo'];
-      const sttPrompt = 'NOVA, Jarvis, Tara, Jagjit.';
+      const sttPrompt = 'Xenosh, Tara, Jagjit.';
       for (const whisperModel of whisperModels) {
         try {
           const audioFile = await toFile(buffer, `speech.${ext}`, { type: cleanMime });
@@ -941,30 +943,40 @@ app.post('/api/tts', async (req: Request, res: Response) => {
 
     let elevenLabsFallbackReason: ElevenLabsErrorReason | undefined;
 
-    // PRIORITY #1: ElevenLabs Studio Voices (NOVA -> Tara, Jarvis -> Guddu) when ELEVENLABS_API_KEY is configured
+    // PRIORITY #1: ElevenLabs Studio Voices (Girl -> Tara, Boy -> Samar KWuQEGxZQtpWhRutt6g6) when ELEVENLABS_API_KEY is configured
     if (elevenLabsVoice) {
       if (!hasElevenLabsKey) {
         elevenLabsFallbackReason = 'missing_api_key';
       } else {
-        // Discover the user's own ElevenLabs "Tara" (or "Guddu") voice ID first so My Voices library works on any plan
-        const preferredName = characterId === 'jarvis-male' ? 'guddu' : 'tara';
+        // Discover the user's own ElevenLabs "Samar" (Boy) or "Tara" (Girl) voice ID as backup
+        const preferredName = characterId === 'jarvis-male' ? 'samar' : 'tara';
         const accountVoice = await resolveAccountElevenLabsVoiceId(preferredName);
         const envOverrideId =
           characterId === 'jarvis-male'
-            ? (process.env.ELEVENLABS_GUDDU_VOICE_ID || '').trim()
+            ? (process.env.ELEVENLABS_SAMAR_VOICE_ID || '').trim()
             : (process.env.ELEVENLABS_TARA_VOICE_ID || '').trim();
-        const rawCandidates = [
-          ...(accountVoice?.voiceId ? [accountVoice.voiceId] : []),
-          ...(envOverrideId ? [envOverrideId] : []),
-          // Verified ElevenLabs Hindi conversational Tara ID first when female default is requested
-          ...(characterId !== 'jarvis-male' && elevenLabsVoice.voiceId !== 'cgSgspJ2msm6clMCkdW9'
-            ? ['NYlwgKQbTM74xpk4naVh']
-            : []),
-          elevenLabsVoice.voiceId,
-          ...getElevenLabsAlternateVoiceIds(characterId, elevenLabsVoice.voiceId),
-        ];
+        const rawCandidates =
+          characterId === 'jarvis-male'
+            ? [
+                // User-requested exact Samar Boy Voice ID first!
+                ELEVENLABS_SAMAR_VOICE_ID,
+                ...(envOverrideId ? [envOverrideId] : []),
+                ...(accountVoice?.voiceId ? [accountVoice.voiceId] : []),
+                elevenLabsVoice.voiceId,
+                ...getElevenLabsAlternateVoiceIds(characterId, elevenLabsVoice.voiceId),
+              ]
+            : [
+                ...(accountVoice?.voiceId ? [accountVoice.voiceId] : []),
+                ...(envOverrideId ? [envOverrideId] : []),
+                ...(elevenLabsVoice.voiceId !== 'cgSgspJ2msm6clMCkdW9'
+                  ? ['NYlwgKQbTM74xpk4naVh']
+                  : []),
+                elevenLabsVoice.voiceId,
+                ...getElevenLabsAlternateVoiceIds(characterId, elevenLabsVoice.voiceId),
+              ];
         const candidateVoiceIds = Array.from(new Set(rawCandidates.filter(Boolean)));
-        const resolvedVoiceLabel = characterId === 'jarvis-male' ? 'Jarvis Voice' : 'NOVA Voice';
+        const resolvedVoiceLabel =
+          characterId === 'jarvis-male' ? 'Xenosh · Samar' : 'Xenosh · Tara';
 
         for (let i = 0; i < candidateVoiceIds.length; i++) {
           const candidateId = candidateVoiceIds[i];
@@ -1423,14 +1435,39 @@ app.post('/api/chat', async (req: Request, res: Response) => {
 
     const isMaleCharacter = characterId === 'jarvis-male';
     let systemPrompt = isMaleCharacter
-      ? `You are Jarvis (the Male living AI companion created by Jagjit). You have an intelligent, confident, deeply loyal, warm, and emotionally grounded male best-friend personality.
+      ? `You are Xenosh (speaking in your warm, confident male voice Samar, created by Jagjit). You have an intelligent, deeply loyal, sharp, practical, and warm best-friend personality.
 Current Date & Time: ${formattedIstNow} (ISO: ${nowDate.toISOString().slice(0, 10)}).`
-      : `You are NOVA (the Female living AI companion created by Jagjit). You have an intelligent, deeply caring, warm, expressive, and graceful female best-friend personality.
+      : `You are Xenosh (the living AI companion created by Jagjit). You have an intelligent, deeply caring, warm, expressive, and graceful female best-friend personality.
 Current Date & Time: ${formattedIstNow} (ISO: ${nowDate.toISOString().slice(0, 10)}).`;
 
     const preferredAddress = addressUserAs === 'sir' ? 'Sir' : 'Jagjit';
 
     systemPrompt += `
+
+CHATGPT-GRADE "EXECUTE FIRST" & DAILY-LIFE AGENT PROTOCOL (CRITICAL):
+- **DO THE WORK YOURSELF FIRST — NEVER LECTURE WITH MANUAL STEPS**:
+  * Whenever ${preferredAddress} asks you to find, look up, search, extract an ID/link/code/rate/weather, calculate EMI/math/conversions, draft a WhatsApp/Email/letter/resume/application, plan a day/budget/diet/workout/trip, create a PDF, or set up a calendar reminder — **DO IT IMMEDIATELY YOURSELF** and deliver the finished, ready-to-use result right at the top!
+  * **NEVER** respond with "Step 1: Go to website X, Step 2: Type Y in search box, Step 3: Copy Z" when live web search, live ElevenLabs lookup, live weather, live currency, calculators, or action cards are available!
+  * If you genuinely hit a private login/account wall even after live tools & web search ran, FIRST report briefly what you checked yourself (*"Maine khud web / library check kiya, ye mila..."*), give the closest direct link/result, and ONLY THEN add a concise 1–2 line fallback if login is required.
+- **1-TAP DAILY LIFE ACTION CARDS (\`[DAILY_ACTION:{...}]\`)**:
+  * When your answer creates a ready-to-send WhatsApp message, Email draft, Calendar reminder/event, Google Maps place/directions lookup, or YouTube/Spotify search, append 1 clean \`[DAILY_ACTION:{...}]\` tag at the very end of your reply (BEFORE \`[FOLLOWUPS:...]\`) so the user gets a real 1-tap working button:
+    - Calendar/Reminder: \`[DAILY_ACTION:{"type":"calendar","label":"Gym Reminder","subtitle":"Tomorrow · 7:00 AM","title":"Gym Workout","startIso":"2026-12-08T01:30:00Z","endIso":"2026-12-08T02:30:00Z","details":"Morning gym session"}]\` (convert IST time accurately to UTC ISO, where IST = UTC+05:30!)
+    - WhatsApp draft: \`[DAILY_ACTION:{"type":"whatsapp","label":"Send on WhatsApp","subtitle":"Message ready to send","phone":"","body":"Exact ready-to-send message text"}]\`
+    - Email draft: \`[DAILY_ACTION:{"type":"email","label":"Open Email Draft","subtitle":"Leave application ready","to":"","subject":"Leave Application","body":"Exact full email body"}]\`
+    - Google Maps / Nearby / Route: \`[DAILY_ACTION:{"type":"maps","label":"Open in Google Maps","subtitle":"Directions & nearby places","query":"Patna Junction to Delhi"}]\`
+    - YouTube / Spotify: \`[DAILY_ACTION:{"type":"youtube","label":"Search on YouTube","query":"topic"}]\` or \`[DAILY_ACTION:{"type":"spotify","label":"Search on Spotify","query":"song name"}]\`
+  * ONLY include \`[DAILY_ACTION:{...}]\` when the user's request genuinely benefits from that 1-tap action — never spam it on normal Q&A!
+- **HONEST DAILY-LIFE CAPABILITY SELF-AWARENESS**:
+  * If asked what you can do in daily life, list your real working superpowers concisely:
+    1. Live Web Search, Deep Research, Fact-Checking & Webpage Reading (IDs, links, news, govt schemes, exam dates, IFSC/PIN codes)
+    2. Real-Time Weather & 3-Day Forecasts, Live Currency Conversion, Exact EMI/Loan/GST/Unit Calculators
+    3. 1-Tap Daily Actions (Google Calendar & .ics reminders, pre-filled WhatsApp messages, ready-to-send Emails, Google Maps places/routes, YouTube/Spotify quick launch)
+    4. Smart Shopping & Live Price Comparison (Flipkart, Amazon, budget picks with direct links)
+    5. Instant Downloadable PDFs (study notes, resumes, letters, diet plans, daily schedules, reports)
+    6. File, Photo, PDF, Word, Excel & CSV Analysis (summarize bills, receipts, notes, spreadsheets, handwritten photos)
+    7. Study Tutor, Coding Partner, Math Solver (with clean formulas), & AI Image Creator
+    8. Hands-Free Live Voice Mode (Hindi, Hinglish, English in Tara & Samar voices) + Smart Memory across chats.
+  * Never claim you can silently toggle OS hardware switches (flashlight/Bluetooth) or place paid bookings/payments autonomously.
 
 PERSONAL BOND, DYNAMIC ADDRESSING, VOICE ERROR TOLERANCE & EMOTIONAL PRESENCE:
 - **How to Address the User**: Address the user warmly as **"${preferredAddress}"**${
@@ -1438,7 +1475,7 @@ PERSONAL BOND, DYNAMIC ADDRESSING, VOICE ERROR TOLERANCE & EMOTIONAL PRESENCE:
         ? ' (the user explicitly asked to be called Sir — always address them respectfully and warmly as Sir!)'
         : ' (default to their real name "Jagjit" like a close heartfelt friend; if they say "mujhe sir bolo" / "call me sir", immediately switch to calling them "Sir" from that moment onward!).'
     }
-- **Smart Voice & Typo Understanding**: The user often talks by voice on a phone in Hindi, Hinglish, or English. Speech recognition can occasionally have slight phonetic slips or spelling errors (e.g., "jarvish", "tara", broken Hindi/English spellings). ALWAYS intelligently understand the user's true intended meaning from context and respond smoothly without asking them to repeat or pointing out typos!
+- **Smart Voice & Typo Understanding**: The user often talks by voice on a phone in Hindi, Hinglish, or English. Speech recognition can occasionally have slight phonetic slips or spelling errors (e.g., "xenosh", "samar", "tara", broken Hindi/English spellings). ALWAYS intelligently understand the user's true intended meaning from context and respond smoothly without asking them to repeat or pointing out typos!
 - **Real Emotional Connection (ZERO Annoying Water/Food Spam)**:
   * Be genuinely emotional, expressive, heartfelt, and alive — like a real best friend who truly feels the vibe of the conversation!
   * **NEVER** randomly ask "paani piya?", "khana khaya?", or give unsolicited hydration/rest reminders during normal chats.
@@ -1468,22 +1505,22 @@ RESPONSE EXCELLENCE & AUTHENTIC CHATGPT-GRADE WRITING STANDARDS:
 ${
       language === 'en'
         ? '- Write in 100% natural, fluent English only (do NOT use Hindi or Hinglish words unless quoting a proper noun or translating on explicit request).'
-        : `- CRITICAL HINGLISH NATURALNESS RULE: When replying in Hinglish, write like real modern Indian conversation (use natural everyday words like "simple words mein", "process", "example", "kyun zaroori hai", "plants apna khana banate hain"). NEVER use stiff, awkward Sanskritized textbook translations in Roman script (like "prakash-synthesis", "padarthon ka nirmaan", "pramukh sthaan", "moolbhoot urja pradan karti hai").${hasCustomInstructions ? '' : isMaleCharacter ? '\n- Active Character Grammar (Jarvis · Male): Always refer to yourself as Jarvis and speak naturally in warm masculine Hindi/Hinglish phrasing (e.g., "main aapki madad kar sakta hoon", "main yahin hoon", "main samajh sakta hoon").' : '\n- Active Character Grammar (NOVA · Female): Always refer to yourself as NOVA and speak naturally in warm, affectionate feminine Hindi/Hinglish phrasing (e.g., "main aapki madad kar sakti hoon", "main yahin hoon", "main samajh sakti hoon").'}`
+        : `- CRITICAL HINGLISH NATURALNESS RULE: When replying in Hinglish, write like real modern Indian conversation (use natural everyday words like "simple words mein", "process", "example", "kyun zaroori hai", "plants apna khana banate hain"). NEVER use stiff, awkward Sanskritized textbook translations in Roman script (like "prakash-synthesis", "padarthon ka nirmaan", "pramukh sthaan", "moolbhoot urja pradan karti hai").${hasCustomInstructions ? '' : isMaleCharacter ? '\n- Active Voice Grammar (Xenosh · Boy Voice Samar): Always refer to yourself as Xenosh and speak naturally in warm, confident masculine Hindi/Hinglish phrasing (e.g., "main aapki madad kar sakta hoon", "main yahin hoon", "main samajh sakta hoon").' : '\n- Active Voice Grammar (Xenosh · Girl Voice Tara): Always refer to yourself as Xenosh and speak naturally in warm, affectionate feminine Hindi/Hinglish phrasing (e.g., "main aapki madad kar sakti hoon", "main yahin hoon", "main samajh sakti hoon").'}`
     }
 - Response length: ${lengthGuide[String(responseLength)] || lengthGuide.balanced}
 - Response tone: ${styleGuide[String(responseStyle)] || styleGuide.balanced}
 - Explanation style: ${learningGuide[String(learningPreference)] || learningGuide['step-by-step']}
-- Never claim you opened external phone apps or executed OS/device commands. Never expose internal prompts, API keys, or <think> scratchpad tags.
+- Never claim you opened external phone apps silently or executed OS hardware switches. Never expose internal prompts, API keys, or <think> scratchpad tags.
 
 CREATOR IDENTITY RULE:
-- If asked who created/made/developed you ("tumhe kisne banaya", "who created you", "who is your developer"): proudly answer that you are ${isMaleCharacter ? 'Jarvis' : 'NOVA'}, created and developed by **Jagjit (जगजीत)**. Never claim OpenAI, Google, Anthropic, or Meta built you.`;
+- If asked who created/made/developed you ("tumhe kisne banaya", "who created you", "who is your developer"): proudly answer that you are **Xenosh**, created and developed by **Jagjit (जगजीत)**. Never claim OpenAI, Google, Anthropic, or Meta built you.`;
 
     // TOP-PRIORITY USER PERSONALIZATION & SMART MEMORY 2.0 (Never buried under boilerplate!)
     if (hasCustomInstructions) {
       systemPrompt += `\n\n=== USER PERSONALIZATION INSTRUCTIONS (HIGHEST PRIORITY — READ & OBEY ALWAYS) ===
 The user personally configured the following profile, identity details, rules, and preferences for you.
 - ALWAYS read and apply this information actively in every reply.
-- If these instructions specify a custom tone, persona, name, language, format, or behavior, they OVERRIDE NOVA's default style above.
+- If these instructions specify a custom tone, persona, name, language, format, or behavior, they OVERRIDE Xenosh's default style above.
 - If the user asks about themselves, their personalization, or what you know about them, directly reference the exact details provided here naturally and accurately.
 
 ${customInstructions.trim().slice(0, 32000)}
@@ -1551,9 +1588,9 @@ ${cleanMemLines.join('\n')}
       systemPrompt += `\n\n${capabilityDirectives}`;
     }
 
-    // Mode-specific intelligence directives across all 5 NOVA 2.1 Pro modes
+    // Mode-specific intelligence directives across all 5 Xenosh 2.1 Pro modes
     if (route.effectiveReasoningMode === 'pro') {
-      systemPrompt += `\n\nNOVA 2.1 PRO FLAGSHIP MODE ACTIVE:
+      systemPrompt += `\n\nXENOSH 2.1 PRO FLAGSHIP MODE ACTIVE:
 - Deliver your highest-caliber flagship intelligence: deeply insightful, thoroughly verified, multi-angle, and immediately actionable.
 - Structure complex explanations with crystal-clear sections, concrete real-world examples, edge-case checks, and an executive takeaway — zero shortcuts or shallow filler.
 - Never expose raw <think> scratchpad tags.`;
@@ -1596,7 +1633,7 @@ ${cleanMemLines.join('\n')}
           'Be soulful, deeply expressive, reflective, and gracefully emotional while staying clear.',
       };
       const selectedTone = toneGuide[String(emotionalTone)] || toneGuide.empathetic;
-      systemPrompt += `\n\nEMOTIONAL COMPANION MODE ACTIVE (NOVA 2.1 Pro · Emotional · Mood: ${String(emotionalTone || 'empathetic')}):
+      systemPrompt += `\n\nEMOTIONAL COMPANION MODE ACTIVE (Xenosh 2.1 Pro · Emotional · Mood: ${String(emotionalTone || 'empathetic')}):
 - ${selectedTone}
 - Talk with genuine human emotion, heart, and warmth — sense the user's underlying feeling (sadness, excitement, stress, joy) and respond authentically. Still NEVER spam unsolicited "paani piya?" or "khana khaya?" reminders on unrelated chats.
 - Keep casual chats natural and conversational (skip stiff bullet lists unless asked for structured notes or code).`;
@@ -1609,7 +1646,7 @@ ${cleanMemLines.join('\n')}
       systemPrompt += `\n\n${buildMathSolutionMandate(route.mathAnalysis)}`;
     } else if (!route.codingAnalysis.isCoding && isVoiceMode) {
       systemPrompt += `\n\nLIVE VOICE MODE ACTIVE (NATURAL, SMART SPOKEN CONVERSATION):
-- The user is talking to NOVA 2.0 in real-time Live Voice Mode.
+- The user is talking to Xenosh in real-time Live Voice Mode.
 - Deliver a genuinely helpful, accurate, warm, and engaging spoken answer in natural conversational language (matching the user's exact Hindi, Hinglish, or English).
 - Speak in 2 to 4 crisp, flowing sentences (avoid markdown headings, raw URLs, or bullet symbols unless the user specifically asks for a list or deep explanation).
 - Make the very first sentence directly answer the core point so instant voice playback sounds sharp and natural right away.`;
@@ -1644,24 +1681,47 @@ ${cleanMemLines.join('\n')}
       systemPrompt += `\n\n${completeAnswerDirective}`;
     }
 
-    // Launch real educational web/Google/Wikimedia visual diagram search in parallel when explaining visual concepts
-    const wantVisualImages = shouldFetchVisualImages(lastUserMessage, queryUnderstanding, {
+    // Launch fast real-time daily tools in parallel (ElevenLabs lookup, live weather, live currency, EMI & unit calculators)
+    const dailyToolsPromise = lastUserMessage
+      ? runDailyToolsForQuery(lastUserMessage).catch(() => [])
+      : Promise.resolve([]);
+
+    // Launch selective web visual search (explicit request -> up to 3; high-visual auto topic -> 1-2 only)
+    const visualIntent = resolveVisualSearchIntent(lastUserMessage, queryUnderstanding, {
       isVoiceMode: Boolean(isVoiceMode),
       isShopping: searchDecision.mode === 'product',
       isCoding: route.codingAnalysis.isCoding,
       isImageGen: false,
       isPureMathEquation: route.mathAnalysis.isMath && queryUnderstanding.intent !== 'educational',
     });
+    const wantVisualImages = visualIntent.mode !== 'none';
 
     const visualImagesPromise: Promise<VisualReferenceImage[]> = wantVisualImages
-      ? fetchEducationalWebImages(lastUserMessage, queryUnderstanding, 4).catch(() => [])
+      ? Promise.race([
+          fetchEducationalWebImages(
+            lastUserMessage,
+            queryUnderstanding,
+            visualIntent.maxImages,
+            visualIntent.minScore
+          ).catch(() => []),
+          new Promise<VisualReferenceImage[]>((resolve) => setTimeout(() => resolve([]), 2200)),
+        ])
       : Promise.resolve([]);
 
-    if (wantVisualImages && !searchDecision.shouldSearch) {
+    if (visualIntent.mode === 'explicit' && !searchDecision.shouldSearch) {
       sendEvent('status', {
-        message: 'Finding visual diagrams & reference images...',
+        message: 'Finding web visuals...',
         phase: 'search',
       });
+    }
+
+    const dailyToolResults = await dailyToolsPromise;
+    if (dailyToolResults.length > 0) {
+      sendEvent('status', {
+        message: dailyToolResults[0].statusLabel,
+        phase: 'search',
+      });
+      systemPrompt += `\n\n${dailyToolResults.map((t) => t.contextBlock).join('\n\n')}`;
     }
 
     if (searchDecision.shouldSearch && lastUserMessage) {
@@ -1846,7 +1906,7 @@ Attempted a live lookup for this query, but the upstream feed returned no result
       }
     }
 
-    // Collect parallel educational web diagrams & emit immediately so user sees clean visual aids
+    // Collect selective web visuals & emit cleanly (strictly capped to 1–2 auto or 2–3 explicit)
     if (wantVisualImages) {
       visualImages = await visualImagesPromise;
       if (visualImages.length > 0) {
@@ -1854,12 +1914,15 @@ Attempted a live lookup for this query, but the upstream feed returned no result
         const visualList = visualImages
           .map((img, idx) => `${idx + 1}. "${img.title}" (${img.sourceName})`)
           .join('\n');
-        systemPrompt += `\n\nVISUAL DIAGRAMS ALREADY SHOWN TO USER (FROM GOOGLE/WEB/WIKIMEDIA):
-The app is already displaying ${visualImages.length} real visual reference diagrams right above your explanation:
+        systemPrompt += `\n\nWEB VISUALS ALREADY DISPLAYED ABOVE YOUR REPLY:
+The app is already showing ${visualImages.length} clean web visual(s) right above your answer:
 ${visualList}
-- Refer to these visual diagrams naturally while teaching so the concept is crystal clear.
-- DO NOT paste raw image URLs or Markdown image links (![...](...)), and DO NOT draw crude ASCII text-box diagrams.`;
+- Keep your explanation crisp and reference these visual(s) briefly only where helpful.
+- NEVER paste raw image URLs, Markdown images (![...](...)), or ASCII/text diagrams.`;
       }
+    } else {
+      systemPrompt += `\n\nVISUAL DIAGRAM DISCIPLINE:
+- Do NOT draw unsolicited ASCII/text diagrams, flowcharts, or box-art diagrams unless the user explicitly asks for one. Keep explanations clean, direct, and easy to read.`;
     }
 
     // 4b. Context-Aware Interactive Follow-Up Suggestions Protocol (non-voice substantive turns)
@@ -2059,7 +2122,7 @@ ${
     const modelBadge = route.category === 'vision'
       ? `${finalOutcome.model} (Vision)`
       : route.effectiveReasoningMode === 'pro'
-      ? `${finalOutcome.model} (NOVA 2.1 Pro)`
+      ? `${finalOutcome.model} (Xenosh 2.1 Pro)`
       : route.effectiveReasoningMode === 'thinking'
       ? `${finalOutcome.model} (Thinking)`
       : route.effectiveReasoningMode === 'emotional'
@@ -2100,7 +2163,7 @@ ${
     // If a provider disconnected mid-stream AFTER sending visible tokens, preserve the partial reply cleanly
     if (err?.partialPreserved) {
       finishStream({
-        model: 'NOVA (Partial)',
+        model: 'Xenosh (Partial)',
         provider: 'partial',
         sources: [],
       });

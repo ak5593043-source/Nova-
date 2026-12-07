@@ -138,9 +138,9 @@ export function loadSettings(accountId?: string | null): UserSettings {
     if (merged.activeCharacter !== 'jarvis-male' && merged.activeCharacter !== 'jarvis-female') {
       merged.activeCharacter = DEFAULT_SETTINGS.activeCharacter;
     }
-    const voiceMigKey = scopedKey('nova_guddu_tara_voice_v3', accountId);
+    const voiceMigKey = scopedKey('xenosh_samar_tara_voice_v4', accountId);
     if (!localStorage.getItem(voiceMigKey)) {
-      merged.maleVoiceURI = 'elevenlabs:EYuRJHRGEiUhUtCLc33A';
+      merged.maleVoiceURI = 'elevenlabs:KWuQEGxZQtpWhRutt6g6';
       merged.femaleVoiceURI = 'elevenlabs:RDWdsTU6N02BFftbIEAp';
       merged.voiceURI =
         merged.activeCharacter === 'jarvis-male'

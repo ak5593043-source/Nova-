@@ -188,8 +188,6 @@ export interface UserSettings {
   memoryEnabled: boolean;
   reducedMotion: boolean;
   showProviderSwitchNotice: boolean;
-  // Manual Offline Mode toggle (auto-activates whenever internet drops as well)
-  offlineMode?: boolean;
   // Normal Mode (false) vs Emotional Mode (true)
   emotionalMode?: boolean;
   emotionalTone?: EmotionalTone;
@@ -204,9 +202,8 @@ export interface UserSettings {
 export const DEFAULT_SETTINGS: UserSettings = {
   theme: 'dark',
   accentColor: 'ocean',
-  offlineMode: false,
   activeCharacter: 'jarvis-female',
-  maleVoiceURI: 'elevenlabs:EYuRJHRGEiUhUtCLc33A',
+  maleVoiceURI: 'elevenlabs:KWuQEGxZQtpWhRutt6g6',
   femaleVoiceURI: 'elevenlabs:RDWdsTU6N02BFftbIEAp',
   model: 'auto',
   routingMode: 'auto',

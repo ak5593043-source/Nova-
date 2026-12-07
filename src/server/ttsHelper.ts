@@ -61,6 +61,8 @@ const FEMALE_EDGE_NEURAL_VOICES = new Set([
   'en-US-JennyNeural',
 ]);
 
+export const ELEVENLABS_SAMAR_VOICE_ID = 'KWuQEGxZQtpWhRutt6g6';
+export const ELEVENLABS_SAMAR_VOICE_URI = `elevenlabs:${ELEVENLABS_SAMAR_VOICE_ID}`;
 export const ELEVENLABS_GUDDU_VOICE_ID = 'EYuRJHRGEiUhUtCLc33A';
 export const ELEVENLABS_GUDDU_ALT_VOICE_ID = 'kgahiNi1ApYO9Smx8aJY';
 export const ELEVENLABS_LIAM_VOICE_ID = 'TX3LPaxmHKxFdv7VOQHJ';
@@ -79,40 +81,44 @@ export const ELEVENLABS_JESSICA_VOICE_ID = 'cgSgspJ2msm6clMCkdW9';
 export const ELEVENLABS_JESSICA_VOICE_URI = `elevenlabs:${ELEVENLABS_JESSICA_VOICE_ID}`;
 
 const ALLOWED_ELEVENLABS_MALE_VOICES: Record<string, { voiceId: string; voiceLabel: string }> = {
+  [ELEVENLABS_SAMAR_VOICE_ID]: {
+    voiceId: ELEVENLABS_SAMAR_VOICE_ID,
+    voiceLabel: 'Xenosh · Samar (ElevenLabs)',
+  },
   [ELEVENLABS_GUDDU_VOICE_ID]: {
     voiceId: ELEVENLABS_GUDDU_VOICE_ID,
-    voiceLabel: 'Jarvis · Guddu (ElevenLabs)',
+    voiceLabel: 'Xenosh · Guddu (ElevenLabs)',
   },
   [ELEVENLABS_GUDDU_ALT_VOICE_ID]: {
     voiceId: ELEVENLABS_GUDDU_ALT_VOICE_ID,
-    voiceLabel: 'Jarvis · Guddu (ElevenLabs)',
+    voiceLabel: 'Xenosh · Guddu (ElevenLabs)',
   },
   [ELEVENLABS_LIAM_VOICE_ID]: {
     voiceId: ELEVENLABS_LIAM_VOICE_ID,
-    voiceLabel: 'Jarvis · Liam (ElevenLabs)',
+    voiceLabel: 'Xenosh · Liam (ElevenLabs)',
   },
   [ELEVENLABS_BRIAN_VOICE_ID]: {
     voiceId: ELEVENLABS_BRIAN_VOICE_ID,
-    voiceLabel: 'Jarvis · Brian (ElevenLabs)',
+    voiceLabel: 'Xenosh · Brian (ElevenLabs)',
   },
 };
 
 const ALLOWED_ELEVENLABS_FEMALE_VOICES: Record<string, { voiceId: string; voiceLabel: string }> = {
   [ELEVENLABS_TARA_VOICE_ID]: {
     voiceId: ELEVENLABS_TARA_VOICE_ID,
-    voiceLabel: 'NOVA · Tara (ElevenLabs)',
+    voiceLabel: 'Xenosh · Tara (ElevenLabs)',
   },
   tA6LGZpsqStKtSaGiXND: {
     voiceId: 'tA6LGZpsqStKtSaGiXND',
-    voiceLabel: 'NOVA · Tara (ElevenLabs)',
+    voiceLabel: 'Xenosh · Tara (ElevenLabs)',
   },
   NYlwgKQbTM74xpk4naVh: {
     voiceId: 'NYlwgKQbTM74xpk4naVh',
-    voiceLabel: 'NOVA · Tara (ElevenLabs)',
+    voiceLabel: 'Xenosh · Tara (ElevenLabs)',
   },
   [ELEVENLABS_JESSICA_VOICE_ID]: {
     voiceId: ELEVENLABS_JESSICA_VOICE_ID,
-    voiceLabel: 'NOVA · Jessica (ElevenLabs)',
+    voiceLabel: 'Xenosh · Jessica (ElevenLabs)',
   },
 };
 
@@ -127,6 +133,7 @@ export function getElevenLabsAlternateVoiceIds(
   const isMale = characterId === 'jarvis-male';
   const candidates = isMale
     ? [
+        ELEVENLABS_SAMAR_VOICE_ID,
         ELEVENLABS_GUDDU_VOICE_ID,
         ELEVENLABS_GUDDU_ALT_VOICE_ID,
         ELEVENLABS_LIAM_VOICE_ID,
@@ -138,8 +145,8 @@ export function getElevenLabsAlternateVoiceIds(
 
 /**
  * Resolves an allowlisted ElevenLabs voice strictly per character gender:
- * - Jarvis Male  -> Guddu (EYuRJHRGEiUhUtCLc33A)
- * - NOVA Female  -> Tara  (RDWdsTU6N02BFftbIEAp)
+ * - Boy Voice (jarvis-male)   -> Samar (KWuQEGxZQtpWhRutt6g6)
+ * - Girl Voice (jarvis-female)-> Tara  (RDWdsTU6N02BFftbIEAp)
  * Strictly rejects untrusted/arbitrary voice IDs and prevents cross-gender leakage.
  */
 export function resolveElevenLabsVoice(
@@ -151,13 +158,16 @@ export function resolveElevenLabsVoice(
 
   if (isMale) {
     if (!raw || MALE_EDGE_NEURAL_VOICES.has(raw)) {
-      return ALLOWED_ELEVENLABS_MALE_VOICES[ELEVENLABS_GUDDU_VOICE_ID];
+      return ALLOWED_ELEVENLABS_MALE_VOICES[ELEVENLABS_SAMAR_VOICE_ID];
     }
-    // Never allow female voices to play in Jarvis Male mode
+    // Never allow female voices to play in Boy Male mode
     if (FEMALE_EDGE_NEURAL_VOICES.has(raw)) {
       return null;
     }
     const normalizedId = raw.replace(/^elevenlabs:/i, '').trim();
+    if (normalizedId.toLowerCase() === 'samar') {
+      return ALLOWED_ELEVENLABS_MALE_VOICES[ELEVENLABS_SAMAR_VOICE_ID];
+    }
     if (normalizedId.toLowerCase() === 'guddu') {
       return ALLOWED_ELEVENLABS_MALE_VOICES[ELEVENLABS_GUDDU_VOICE_ID];
     }
@@ -167,12 +177,12 @@ export function resolveElevenLabsVoice(
     return ALLOWED_ELEVENLABS_MALE_VOICES[normalizedId] ?? null;
   }
 
-  // Female NOVA mode -> Tara default
+  // Female Girl Voice -> Tara default
   if (!raw || FEMALE_EDGE_NEURAL_VOICES.has(raw)) {
     return ALLOWED_ELEVENLABS_FEMALE_VOICES[ELEVENLABS_TARA_VOICE_ID];
   }
 
-  // Never allow male voices to trigger female NOVA
+  // Never allow male voices to trigger Female mode
   if (MALE_EDGE_NEURAL_VOICES.has(raw)) {
     return null;
   }
@@ -249,7 +259,7 @@ export function resolveCharacterVoicePreset(
 ): TtsVoicePreset {
   const isExplicitMaleVoice =
     typeof customVoiceName === 'string' &&
-    /(Madhur|Prabhat|Guy|Andrew|Guddu|EYuRJHRGEiUhUtCLc33A|kgahiNi1ApYO9Smx8aJY|Male)/i.test(customVoiceName);
+    /(Madhur|Prabhat|Guy|Andrew|Samar|KWuQEGxZQtpWhRutt6g6|Guddu|EYuRJHRGEiUhUtCLc33A|kgahiNi1ApYO9Smx8aJY|Male)/i.test(customVoiceName);
   const isExplicitFemaleVoice =
     typeof customVoiceName === 'string' &&
     /(Swara|Neerja|Ava|Jenny|Jessica|Tara|RDWdsTU6N02BFftbIEAp|tA6LGZpsqStKtSaGiXND|NYlwgKQbTM74xpk4naVh|cgSgspJ2msm6clMCkdW9|Female)/i.test(customVoiceName);
@@ -335,6 +345,7 @@ export function cleanTextForSpeech(rawText: string): string {
   if (!rawText || typeof rawText !== 'string') return '';
 
   return rawText
+    .replace(/\[DAILY_ACTION:[\s\S]*?\]/g, '')
     .replace(/\[ACTION:[\s\S]*?\]/g, '')
     .replace(/\[PDF:[\s\S]*?\]/g, '')
     .replace(/```[\s\S]*?```/g, ' code snippet ')

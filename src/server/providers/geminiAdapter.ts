@@ -185,10 +185,11 @@ export class GeminiProviderAdapter implements ProviderAdapter {
       : conversationText;
 
     // Gemini 4 Hydrogen supports LOW, MEDIUM, HIGH, XHIGH (never MINIMAL or deprecated sampling params)
+    // Use LOW for fast/balanced/emotional to keep time-to-first-token crisp, MEDIUM for thinking, HIGH for pro
     const level =
-      params.reasoningMode === 'thinking' || params.reasoningMode === 'pro'
+      params.reasoningMode === 'pro'
         ? ThinkingLevel.HIGH
-        : params.reasoningMode === 'balanced' || params.reasoningMode === 'emotional'
+        : params.reasoningMode === 'thinking'
         ? ThinkingLevel.MEDIUM
         : ThinkingLevel.LOW;
 

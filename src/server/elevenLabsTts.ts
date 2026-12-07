@@ -1,5 +1,5 @@
 import {
-  ELEVENLABS_GUDDU_VOICE_ID,
+  ELEVENLABS_SAMAR_VOICE_ID,
   ELEVENLABS_TARA_VOICE_ID,
   splitSpeechIntoChunks,
 } from './ttsHelper.ts';
@@ -140,7 +140,7 @@ export function getElevenLabsStatus() {
       name: cachedTara?.name || 'Tara',
       voiceId: cachedTara?.voice_id || ELEVENLABS_TARA_VOICE_ID,
     },
-    maleVoice: { name: 'Guddu', voiceId: ELEVENLABS_GUDDU_VOICE_ID },
+    maleVoice: { name: 'Samar', voiceId: ELEVENLABS_SAMAR_VOICE_ID },
     primaryModel: ELEVENLABS_PRIMARY_MODEL,
     fastModel: ELEVENLABS_FAST_MODEL,
     cooldownActive: inCooldown,

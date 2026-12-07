@@ -24,10 +24,6 @@ import {
   ThemeMode,
   AccentColor,
 } from './types/chat.ts';
-import {
-  offlineAiController,
-  type OfflineModelState,
-} from './utils/offlineAiEngine.ts';
 import { extractFollowUpsPayload } from './utils/followUpParser.ts';
 import {
   loadConversations,
@@ -57,18 +53,7 @@ import {
   upsertLearnedLanguageMemory,
   upsertSmartMemory,
 } from './utils/smartMemory.ts';
-import {
-  resolveCharacterId,
-  CHARACTER_PROFILES,
-  type CharacterId,
-  type CharacterEmotion,
-} from './types/character.ts';
-import {
-  resolveAutomaticAnimationState,
-  detectHappyInteraction,
-  detectCharacterEmotion,
-} from './utils/characterAnimationStateMachine.ts';
-import { detectCharacterSwitchIntent } from './utils/characterSwitchIntent.ts';
+import type { CharacterId, CharacterEmotion } from './types/character.ts';
 import { detectAddressPreferenceChange } from './utils/addressPreference.ts';
 import {
   ArrowDown,
@@ -129,9 +114,6 @@ export default function App() {
   const [imageGenActive, setImageGenActive] = useState(false);
   const [imageAspectRatio, setImageAspectRatio] = useState<ImageAspectOption>('1:1');
   const [providerNotice, setProviderNotice] = useState<string | null>(null);
-  const [isSwitchingCharacter, setIsSwitchingCharacter] = useState(false);
-  const [happyUntil, setHappyUntil] = useState(0);
-  const [returningToIdle, setReturningToIdle] = useState(false);
   const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() =>
     typeof window !== 'undefined' && window.matchMedia
       ? window.matchMedia('(prefers-color-scheme: dark)').matches
@@ -143,10 +125,6 @@ export default function App() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const lastInputModeRef = useRef<'voice' | 'text'>('text');
   const activeRequestSeqRef = useRef(0);
-  const switchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const happyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const idleReturnTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const prevBusyRef = useRef(false);
   const isOnline = useOnlineStatus();
 
   useEffect(() => {
@@ -261,35 +239,23 @@ export default function App() {
     onAccountChange: handleAccountChange,
   });
 
-  const activeCharacter: CharacterId = 'jarvis-female';
-  // 100% Automatic Online ↔ Offline switching based purely on real network connectivity
-  const effectiveOfflineMode = !isOnline;
-  const [offlineModelState, setOfflineModelState] = useState<OfflineModelState>(() =>
-    offlineAiController.getState()
-  );
-
-  useEffect(() => {
-    return offlineAiController.subscribe(setOfflineModelState);
-  }, []);
+  const activeCharacter: CharacterId =
+    settings.activeCharacter === 'jarvis-male' ? 'jarvis-male' : 'jarvis-female';
 
   const prevOnlineRef = useRef<boolean>(isOnline);
   useEffect(() => {
-    if (isOnline) {
-      // Release any in-RAM offline neural weights when online so mobile RAM stays 100% free
-      offlineAiController.unloadFromMemory();
-    }
     if (prevOnlineRef.current === isOnline) return;
     prevOnlineRef.current = isOnline;
-    setProviderNotice(
-      isOnline
-        ? 'Internet connected — automatically switched back to Online NOVA 2.1 Pro.'
-        : 'No internet detected — automatically switched to Offline AI Mode.'
-    );
+    if (isOnline) {
+      setProviderNotice(null);
+    }
   }, [isOnline]);
 
-  // Connect ElevenLabs Tara as the primary NOVA voice
+  // Connect ElevenLabs Samar (Boy) or Tara (Girl) as active Xenosh voice
   const activeCharacterVoiceURI =
-    settings.femaleVoiceURI || 'elevenlabs:RDWdsTU6N02BFftbIEAp';
+    activeCharacter === 'jarvis-male'
+      ? settings.maleVoiceURI || 'elevenlabs:KWuQEGxZQtpWhRutt6g6'
+      : settings.femaleVoiceURI || 'elevenlabs:RDWdsTU6N02BFftbIEAp';
 
   // Mobile & Android Keyboard-Aware Viewport Height:
   // Keeps the bottom ChatInput bar lifted cleanly right above the phone keyboard across
@@ -448,7 +414,6 @@ export default function App() {
     preferNeuralVoice: settings.preferNeuralVoice ?? true,
     autoVoicePrecision: settings.autoVoicePrecision !== false,
     isOnline,
-    offlineMode: effectiveOfflineMode,
     onTranscriptComplete: (text) => {
       if (text && text.trim()) {
         const spokenText = text.trim();
@@ -475,137 +440,27 @@ export default function App() {
   const isStreamingRef = useRef(isStreaming);
   isStreamingRef.current = isStreaming;
 
-  // Trigger HAPPY state automatically for warm / positive turns
-  const triggerHappyState = useCallback((durationMs = 3000) => {
-    const until = Date.now() + durationMs;
-    setHappyUntil(until);
-    if (happyTimerRef.current) clearTimeout(happyTimerRef.current);
-    happyTimerRef.current = setTimeout(() => {
-      setHappyUntil(0);
-    }, durationMs);
-  }, []);
-
-  // Automatically settle through IDLE_RETURN -> IDLE after interaction completes
-  useEffect(() => {
-    const isBusyNow =
-      isListening ||
-      isStreaming ||
-      playbackState === 'playing' ||
-      playbackState === 'loading';
-
-    if (prevBusyRef.current && !isBusyNow) {
-      setReturningToIdle(true);
-      if (idleReturnTimerRef.current) clearTimeout(idleReturnTimerRef.current);
-      idleReturnTimerRef.current = setTimeout(() => {
-        setReturningToIdle(false);
-      }, 950);
-    } else if (isBusyNow && returningToIdle) {
-      setReturningToIdle(false);
-    }
-    prevBusyRef.current = isBusyNow;
-  }, [isListening, isStreaming, playbackState, returningToIdle]);
-
   useEffect(() => {
     return () => {
-      if (switchTimerRef.current) clearTimeout(switchTimerRef.current);
-      if (happyTimerRef.current) clearTimeout(happyTimerRef.current);
-      if (idleReturnTimerRef.current) clearTimeout(idleReturnTimerRef.current);
       if (micReopenTimerRef.current) clearTimeout(micReopenTimerRef.current);
     };
   }, []);
-
-  const characterAnimationState = resolveAutomaticAnimationState({
-    isSwitching: isSwitchingCharacter,
-    isSpeaking: playbackState === 'playing' || playbackState === 'loading',
-    isThinking: isStreaming,
-    isListening,
-    happyActive: happyUntil > Date.now(),
-    returningToIdle,
-  });
-
-  // Smoothly switch between Jarvis Male & Jarvis Female while preserving active conversation & Smart Memory
-  const handleSwitchCharacter = useCallback(
-    (
-      nextCharacter: CharacterId,
-      options?: { announce?: boolean; fromVoice?: boolean }
-    ) => {
-      const current = resolveCharacterId(settingsRef.current.activeCharacter);
-      const nextVoiceURI =
-        nextCharacter === 'jarvis-female'
-          ? settingsRef.current.femaleVoiceURI || 'elevenlabs:RDWdsTU6N02BFftbIEAp'
-          : settingsRef.current.maleVoiceURI || 'elevenlabs:EYuRJHRGEiUhUtCLc33A';
-
-      const nextProfile = CHARACTER_PROFILES[nextCharacter];
-
-      if (current !== nextCharacter) {
-        stop();
-        setIsSwitchingCharacter(true);
-        if (switchTimerRef.current) clearTimeout(switchTimerRef.current);
-        switchTimerRef.current = setTimeout(() => {
-          setIsSwitchingCharacter(false);
-          triggerHappyState(2200);
-        }, 720);
-
-        const nextSettings: UserSettings = {
-          ...settingsRef.current,
-          activeCharacter: nextCharacter,
-          voiceURI: nextVoiceURI,
-        };
-        settingsRef.current = nextSettings;
-        setSettings(nextSettings);
-        saveSettings(nextSettings, activeAccountUidRef.current);
-        void syncSettingsToCloud(nextSettings);
-        setProviderNotice(`Switched to ${nextProfile.name} — conversation & memory preserved.`);
-      }
-
-      if (options?.announce) {
-        const shouldSpeakNow =
-          options.fromVoice ||
-          sphereModeOpenRef.current ||
-          settingsRef.current.autoSpeak;
-        const callName = settingsRef.current.addressUserAs === 'sir' ? 'Sir' : 'Jagjit';
-        const greetingLine =
-          nextCharacter === 'jarvis-female'
-            ? `Hi ${callName}, main NOVA hoon. Boliye, kya baat karni hai?`
-            : `Hi ${callName}, main Jarvis hoon. Boliye, kya help kar sakta hoon?`;
-
-        if (shouldSpeakNow) {
-          const reopenMic = sphereModeOpenRef.current
-            ? () => {
-                scheduleAutoMicListen(280);
-              }
-            : undefined;
-          setTimeout(() => {
-            play(
-              greetingLine,
-              `switch_${Date.now()}`,
-              reopenMic,
-              nextVoiceURI,
-              settingsRef.current.voiceTone || 'nova-studio',
-              true,
-              nextCharacter
-            );
-          }, current !== nextCharacter ? 360 : 40);
-        }
-      }
-    },
-    [play, stop, syncSettingsToCloud, triggerHappyState, scheduleAutoMicListen]
-  );
 
   const startListeningRef = useRef<() => void>(() => {});
   startListeningRef.current = startListening;
 
   const playVoiceGreetingAndListen = useCallback(() => {
-    const charId = resolveCharacterId(settingsRef.current.activeCharacter);
+    const activeChar: CharacterId =
+      settingsRef.current.activeCharacter === 'jarvis-male' ? 'jarvis-male' : 'jarvis-female';
     const voiceUri =
-      charId === 'jarvis-female'
-        ? settingsRef.current.femaleVoiceURI || 'elevenlabs:RDWdsTU6N02BFftbIEAp'
-        : settingsRef.current.maleVoiceURI || 'elevenlabs:EYuRJHRGEiUhUtCLc33A';
+      activeChar === 'jarvis-male'
+        ? settingsRef.current.maleVoiceURI || 'elevenlabs:KWuQEGxZQtpWhRutt6g6'
+        : settingsRef.current.femaleVoiceURI || 'elevenlabs:RDWdsTU6N02BFftbIEAp';
     const callName = settingsRef.current.addressUserAs === 'sir' ? 'Sir' : 'Jagjit';
     const greetingText =
-      charId === 'jarvis-female'
-        ? `Hi ${callName}, main NOVA hoon. Boliye, kya help kar sakti hoon?`
-        : `Hi ${callName}, main Jarvis hoon. Boliye, kya help chahiye?`;
+      activeChar === 'jarvis-male'
+        ? `Hi ${callName}, main Xenosh hoon. Boliye, kya help kar sakta hoon?`
+        : `Hi ${callName}, main Xenosh hoon. Boliye, kya help kar sakti hoon?`;
 
     play(
       greetingText,
@@ -618,7 +473,7 @@ export default function App() {
       voiceUri,
       settingsRef.current.voiceTone || 'nova-studio',
       true,
-      charId
+      activeChar
     );
   }, [play, scheduleAutoMicListen]);
 
@@ -1249,8 +1104,8 @@ export default function App() {
         void syncSettingsToCloud(updatedSettings);
         setProviderNotice(
           learnedLang.language === 'auto'
-            ? 'NOVA learned your preference: replies will now auto-match your language.'
-            : `NOVA learned your preference: replies will now be in ${learnedLang.label}.`
+            ? 'Xenosh learned your preference: replies will now auto-match your language.'
+            : `Xenosh learned your preference: replies will now be in ${learnedLang.label}.`
         );
       }
 
@@ -1268,8 +1123,8 @@ export default function App() {
         void syncSettingsToCloud(updatedSettings);
         setProviderNotice(
           nextAddressPref === 'sir'
-            ? 'Got it — NOVA & Jarvis will now address you as Sir.'
-            : 'Got it — NOVA & Jarvis will now address you as Jagjit.'
+            ? 'Got it — Xenosh will now address you as Sir.'
+            : 'Got it — Xenosh will now address you as Jagjit.'
         );
       }
 
@@ -1514,116 +1369,8 @@ export default function App() {
         }
       };
 
-      // OFFLINE AI PIPELINE: Runs automatically when internet is off OR when user turns Offline Mode ON
-      const runOfflineNow = Boolean(activeSendSettings.offlineMode) || !isOnline;
-      if (runOfflineNow) {
-        setConversations((prev) =>
-          prev.map((c) =>
-            c.id === targetConvId
-              ? {
-                  ...c,
-                  messages: c.messages.map((m) =>
-                    m.id === assistantMsgId
-                      ? {
-                          ...m,
-                          streamingPhase:
-                            offlineAiController.getState().status === 'ready' ||
-                            offlineAiController.getState().status === 'cached'
-                              ? 'Thinking locally with Qwen 2.5 Offline...'
-                              : 'Thinking in Offline Mode...',
-                          streamingPhaseKind: 'thinking',
-                        }
-                      : m
-                  ),
-                }
-              : c
-          )
-        );
-
-        const offlineRes = await offlineAiController.generateReply({
-          messages: formattedMessages,
-          characterId: resolveCharacterId(activeSendSettings.activeCharacter),
-          addressUserAs: latestSettings.addressUserAs || 'name',
-          emotionalMode: Boolean(activeSendSettings.emotionalMode),
-          language: activeSendSettings.language,
-          memories: relevantMemories,
-          signal: controller.signal,
-          onToken: (delta) => {
-            if (activeRequestSeqRef.current !== requestSeq) return;
-            assistantContent += delta;
-            flushVoiceSentences(assistantContent, false);
-            const currentText = assistantContent;
-            setConversations((prev) =>
-              prev.map((c) =>
-                c.id === targetConvId
-                  ? {
-                      ...c,
-                      messages: c.messages.map((m) =>
-                        m.id === assistantMsgId
-                          ? {
-                              ...m,
-                              content: currentText,
-                              streamingPhase: undefined,
-                              streamingPhaseKind: undefined,
-                            }
-                          : m
-                      ),
-                    }
-                  : c
-              )
-            );
-          },
-        });
-
-        if (activeRequestSeqRef.current !== requestSeq) return;
-        const cleanFinalOffline = (assistantContent || offlineRes.text).trim();
-        setConversations((prev) =>
-          prev.map((c) =>
-            c.id === targetConvId
-              ? {
-                  ...c,
-                  updatedAt: Date.now(),
-                  messages: c.messages.map((m) =>
-                    m.id === assistantMsgId
-                      ? {
-                          ...m,
-                          content: cleanFinalOffline,
-                          isStreaming: false,
-                          streamingPhase: undefined,
-                          streamingPhaseKind: undefined,
-                          modelUsed: offlineRes.modelLabel,
-                          providerUsed:
-                            offlineRes.engine === 'on-device-llm' ? 'On-Device LLM' : 'Offline Mode',
-                        }
-                      : m
-                  ),
-                }
-              : c
-          )
-        );
-
-        if (detectHappyInteraction(userMessage.content, cleanFinalOffline)) {
-          triggerHappyState(2800);
-        }
-
-        const shouldVocalizeOffline =
-          settingsRef.current.autoSpeak ||
-          isLiveVoiceChannel() ||
-          lastInputModeRef.current === 'voice';
-
-        if (shouldVocalizeOffline && cleanFinalOffline) {
-          flushVoiceSentences(cleanFinalOffline, true);
-          if (voiceStreamStarted) {
-            endSpeechStream();
-          } else {
-            play(cleanFinalOffline, assistantMsgId, scheduleMicReopen, undefined, undefined, true);
-          }
-        } else if (voiceStreamStarted) {
-          endSpeechStream();
-        } else if (isLiveVoiceChannel()) {
-          scheduleMicReopen();
-        }
-        return;
+      if (!isOnline) {
+        throw new Error('No internet connection. Please connect to the internet to chat with Xenosh.');
       }
 
       const backendConfigError = getBundledBackendConfigError();
@@ -1949,10 +1696,6 @@ export default function App() {
             })
           );
 
-          if (detectHappyInteraction(userMessage.content, cleanFinalContent)) {
-            triggerHappyState(3200);
-          }
-
           const shouldVocalize =
             settingsRef.current.autoSpeak ||
             isLiveVoiceChannel() ||
@@ -2001,7 +1744,7 @@ export default function App() {
       if (!doneReceived && activeRequestSeqRef.current === requestSeq) {
         if (!assistantContent.trim() && generatedImages.length === 0) {
           throw new Error(
-            'NOVA backend closed the connection without sending a reply. Please verify your internet connection and backend deployment.'
+            'Xenosh backend closed the connection without sending a reply. Please verify your internet connection and backend deployment.'
           );
         }
         handleSseEvent('done', JSON.stringify({ content: assistantContent }));
@@ -2041,7 +1784,7 @@ export default function App() {
                     m.id === assistantMsgId
                       ? {
                           ...m,
-                          error: err.message || 'Failed to communicate with NOVA AI engine.',
+                          error: err.message || 'Failed to communicate with Xenosh AI engine.',
                           isStreaming: false,
                         }
                       : m
@@ -2059,63 +1802,8 @@ export default function App() {
 
   const handleSendTrigger = (customText?: string, source: 'voice' | 'text' = 'text') => {
     lastInputModeRef.current = source;
-    let textToSend = (customText !== undefined ? customText : input).trim();
+    const textToSend = (customText !== undefined ? customText : input).trim();
     if (!textToSend && attachedFiles.length === 0) return;
-
-    // Natural Hindi / Hinglish / English voice & text character switching
-    if (textToSend) {
-      const currentChar = resolveCharacterId(settingsRef.current.activeCharacter);
-      const switchIntent = detectCharacterSwitchIntent(textToSend, currentChar);
-      if (switchIntent && switchIntent.targetCharacter) {
-        const targetChar = switchIntent.targetCharacter;
-        const hasFollowUpPrompt = !switchIntent.isPureSwitchCommand && switchIntent.remainingPrompt.length > 0;
-        handleSwitchCharacter(targetChar, {
-          announce: !hasFollowUpPrompt,
-          fromVoice: source === 'voice',
-        });
-
-        if (!hasFollowUpPrompt) {
-          setInput('');
-          // If user is already inside an active conversation, keep a clean in-character handoff message
-          if (activeId && activeConversation && !isActiveLockedAndBlocked) {
-            const handoffText =
-              targetChar === 'jarvis-female'
-                ? 'Namaste Sir! 😊✨ Ab main NOVA aapke saath hoon — aapki pichhli conversation aur memory bilkul safe hai. Bataiye Sir, aage kya baat karni hai? 💛'
-                : 'Namaste Sir! 😄✨ Ab main Jarvis aapke saath hoon — aapki pichhli conversation aur memory bilkul safe hai. Bataiye Sir, kis cheez mein help karun? 💪';
-            const now = Date.now();
-            setConversations((prev) =>
-              prev.map((c) =>
-                c.id === activeId
-                  ? {
-                      ...c,
-                      updatedAt: now,
-                      messages: [
-                        ...c.messages,
-                        {
-                          id: `user_${now}`,
-                          role: 'user',
-                          content: textToSend,
-                          timestamp: now,
-                        },
-                        {
-                          id: `asst_${now + 1}`,
-                          role: 'assistant',
-                          content: handoffText,
-                          timestamp: now + 1,
-                        },
-                      ],
-                    }
-                  : c
-              )
-            );
-          }
-          return;
-        }
-
-        // Combined command (e.g. "Female assistant ko bulao aur Python samjhao"): switch first, then send the rest!
-        textToSend = switchIntent.remainingPrompt;
-      }
-    }
 
     let convId = activeId;
     let existingMessages: Message[] = [];
@@ -2204,12 +1892,7 @@ export default function App() {
     .reverse()
     .find((m) => m.role === 'assistant');
 
-  const lastUserMsg = activeConversation?.messages
-    .slice()
-    .reverse()
-    .find((m) => m.role === 'user');
-
-  const selectedEmotionFromSettings: CharacterEmotion =
+  const characterEmotion: CharacterEmotion =
     settings.emotionalTone === 'happy' || settings.emotionalTone === 'cheerful'
       ? 'happy'
       : settings.emotionalTone === 'calm' || settings.emotionalTone === 'poetic'
@@ -2221,38 +1904,6 @@ export default function App() {
             : settings.emotionalTone === 'excited'
               ? 'excited'
               : 'empathetic';
-
-  const handleSelectEmotion = useCallback(
-    (nextEmotion: CharacterEmotion) => {
-      const nextSettings: UserSettings = {
-        ...settingsRef.current,
-        emotionalMode: true,
-        emotionalTone: nextEmotion,
-      };
-      settingsRef.current = nextSettings;
-      setSettings(nextSettings);
-      saveSettings(nextSettings, activeAccountUidRef.current);
-      void syncSettingsToCloud(nextSettings);
-      if (nextEmotion === 'happy' || nextEmotion === 'excited') {
-        triggerHappyState(1800);
-      }
-    },
-    [syncSettingsToCloud, triggerHappyState]
-  );
-
-  const detectedLiveEmotion = detectCharacterEmotion({
-    userText: transcript || interimTranscript || lastUserMsg?.content,
-    assistantText: lastAssistantMsg?.content,
-    animationState: characterAnimationState,
-    emotionalMode: Boolean(settings.emotionalMode),
-  });
-
-  const characterEmotion: CharacterEmotion =
-    !activeConversation || activeConversation.messages.length === 0
-      ? selectedEmotionFromSettings
-      : characterAnimationState === 'IDLE' || characterAnimationState === 'IDLE_RETURN'
-        ? selectedEmotionFromSettings
-        : detectedLiveEmotion;
   activeEmotionRef.current = characterEmotion;
 
   const pinTargetChat = pinModalState.targetChatId
@@ -2320,19 +1971,11 @@ export default function App() {
           onScroll={handleScroll}
           className="relative z-10 flex-1 min-h-0 overflow-x-hidden overflow-y-auto flex flex-col pt-[108px] sm:pt-[122px] pb-6"
         >
-          {/* Automatic Offline Mode Indicator (Shown automatically only when internet is unavailable) */}
-          {effectiveOfflineMode && (
-            <div
-              data-testid="offline-indicator-banner"
-              className="mx-auto mb-2 flex flex-wrap items-center justify-center gap-2 text-[11px] font-medium text-amber-700 dark:text-amber-300/90 px-3"
-            >
+          {/* Subtle Offline Network Notice */}
+          {!isOnline && (
+            <div className="mx-auto mb-2 flex items-center justify-center gap-2 text-[11px] font-medium text-amber-700 dark:text-amber-300/90 px-3">
               <WifiOff className="h-3.5 w-3.5 shrink-0" />
-              <span>
-                Auto Offline Mode ·{' '}
-                {offlineModelState.status === 'ready' || offlineModelState.status === 'cached'
-                  ? `${offlineModelState.activeModelName} + Offline Voice`
-                  : 'Instant Offline AI + Offline Voice'}
-              </span>
+              <span>You are offline — connect to the internet to chat with Xenosh</span>
             </div>
           )}
 
@@ -2436,26 +2079,7 @@ export default function App() {
             </div>
           ) : !activeConversation || activeConversation.messages.length === 0 ? (
             <EmptyState
-              emotionalMode={Boolean(settings.emotionalMode)}
               userFirstName={cloudUser?.displayName?.trim().split(/\s+/)[0] || null}
-              characterId={activeCharacter}
-              animationState={characterAnimationState}
-              emotion={characterEmotion}
-              selectedEmotion={selectedEmotionFromSettings}
-              getAudioLevel={getAudioLevel}
-              getLipSyncFrame={getLipSyncFrame}
-              theme={resolvedTheme}
-              isWebSearchActive={isWebSearchActive}
-              isThinkingMode={settings.reasoningMode === 'thinking'}
-              isImageGenActive={imageGenActive}
-              onToggleWebSearch={() => setIsWebSearchActive((prev) => !prev)}
-              onToggleThinkingMode={handleToggleThinkingMode}
-              onToggleImageGen={() => setImageGenActive((prev) => !prev)}
-              onSwitchCharacter={(next) => handleSwitchCharacter(next, { announce: false })}
-              onSelectEmotion={handleSelectEmotion}
-              onStartVoiceTalk={openVoiceModeWithMic}
-              onOpenMemory={() => handleOpenSettings('privacy')}
-              onQuickPrompt={(prompt) => handleSendTrigger(prompt, 'text')}
             />
           ) : (
             <div className="flex flex-col py-2">
@@ -2625,11 +2249,7 @@ export default function App() {
         getAudioLevel={getAudioLevel}
         getLipSyncFrame={getLipSyncFrame}
         characterId={activeCharacter}
-        animationState={characterAnimationState}
         emotion={characterEmotion}
-        onSwitchCharacter={(next) =>
-          handleSwitchCharacter(next, { announce: true, fromVoice: true })
-        }
         theme={resolvedTheme}
         accentColor={effectiveAccent}
         speechError={speechError}

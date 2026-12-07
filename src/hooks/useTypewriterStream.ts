@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
-export const TYPEWRITER_TRAIL_DURATION_MS = 2400;
+export const TYPEWRITER_TRAIL_DURATION_MS = 900;
 
 interface UseTypewriterStreamParams {
   messageId: string;
@@ -196,19 +196,17 @@ export function useTypewriterStream({
       let advanced = false;
 
       if (backlog > 0) {
-        // Natural typewriter pacing (~44 chars/s) that smoothly accelerates on long replies
-        let charsPerSec = 44;
-        if (backlog > 55) {
-          charsPerSec = Math.min(320, 44 + (backlog - 55) * 1.15);
+        // Fast, fluid reveal (~180 chars/s) that catches up seamlessly on long streamed replies
+        let charsPerSec = 180;
+        if (backlog > 24) {
+          charsPerSec = Math.min(950, 180 + (backlog - 24) * 4.5);
         }
 
-        // Subtle organic cadence on punctuation when backlog is small
-        if (backlog < 90 && revealedLenRef.current > 0) {
+        // Light organic micro-pause only on tiny backlogs so replies never feel sluggish
+        if (backlog < 30 && revealedLenRef.current > 0) {
           const prevChar = targetText[revealedLenRef.current - 1];
           if (prevChar === '.' || prevChar === '!' || prevChar === '?' || prevChar === '\n') {
-            charsPerSec *= 0.48;
-          } else if (prevChar === ',' || prevChar === ':' || prevChar === ';') {
-            charsPerSec *= 0.74;
+            charsPerSec *= 0.85;
           }
         }
 
@@ -226,7 +224,7 @@ export function useTypewriterStream({
             lastRevealAtRef.current = frameNow;
             advanced = true;
 
-            if (frameNow - lastProgressNotifyRef.current > 110) {
+            if (frameNow - lastProgressNotifyRef.current > 80) {
               lastProgressNotifyRef.current = frameNow;
               onProgressRef.current?.();
             }
@@ -240,12 +238,12 @@ export function useTypewriterStream({
         lastRevealAtRef.current > 0 ? frameNow - lastRevealAtRef.current : Infinity;
       const stillCoolingDown =
         lastRevealAtRef.current > 0 &&
-        elapsedSinceLastChar < TYPEWRITER_TRAIL_DURATION_MS + 140;
+        elapsedSinceLastChar < TYPEWRITER_TRAIL_DURATION_MS + 100;
 
       const keepRunning = stillTyping || stillStreaming || stillCoolingDown;
 
-      // Commit React updates at a crisp ~30ms interval while typing or ~45ms while fading out
-      const commitInterval = stillTyping || advanced ? 30 : 45;
+      // Commit React updates at 60fps (~16ms) while typing for snappy response feel
+      const commitInterval = stillTyping || advanced ? 16 : 36;
       if (frameNow - lastCommitTimeRef.current >= commitInterval || !keepRunning) {
         lastCommitTimeRef.current = frameNow;
         setRenderTick({

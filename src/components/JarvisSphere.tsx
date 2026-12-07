@@ -70,6 +70,8 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
   const cleanAssistantPreview = lastAssistantText
     .replace(/\[PDF:\s*\{[\s\S]*$/gi, '')
     .replace(/\[FOLLOWUPS:\s*\[[\s\S]*$/gi, '')
+    .replace(/\[DAILY_ACTION:\s*\{[\s\S]*?\}\s*\]/gi, '')
+    .replace(/\[DAILY_ACTION:\s*\{[\s\S]*$/gi, '')
     .replace(/\[ACTION:\s*\{[\s\S]*$/gi, '')
     .replace(/```[\s\S]*?```/g, (block) => block.replace(/```[a-z]*\n?/gi, '').trim())
     .replace(/^#{1,6}\s+/gm, '')
@@ -139,7 +141,7 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
       <div className="relative z-10 w-full max-w-2xl flex items-center justify-between gap-2">
         <div className="min-w-0">
           <div className="text-[16px] font-bold tracking-tight text-[#0F172A] dark:text-white truncate">
-            NOVA 2.1 Pro
+            Xenosh 2.1 Pro
           </div>
           <div className="text-[11px] font-medium text-[#64748B] dark:text-slate-400 truncate">
             Live Voice
@@ -190,7 +192,7 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
             </p>
           ) : (
             <p className="text-[13px] text-[#64748B] dark:text-slate-400">
-              Speak naturally in Hindi, Hinglish, or English — NOVA replies automatically when you pause
+              Speak naturally in Hindi, Hinglish, or English — Xenosh replies automatically when you pause
             </p>
           )}
         </div>
@@ -248,7 +250,7 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
         </div>
 
         <p className="text-[11px] text-[#64748B] dark:text-slate-400 tracking-wide">
-          NOVA 2.1 Pro · Live Voice
+          Xenosh 2.1 Pro · Live Voice
         </p>
       </div>
     </div>

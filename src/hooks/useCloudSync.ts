@@ -243,9 +243,9 @@ export function useCloudSync({
                   : {}),
                 ...(typeof data.maleVoiceURI === 'string' && data.maleVoiceURI
                   ? {
-                      maleVoiceURI: /^elevenlabs:(EYuRJHRGEiUhUtCLc33A|kgahiNi1ApYO9Smx8aJY)$/i.test(data.maleVoiceURI)
+                      maleVoiceURI: /^elevenlabs:(KWuQEGxZQtpWhRutt6g6)$/i.test(data.maleVoiceURI)
                         ? data.maleVoiceURI
-                        : 'elevenlabs:EYuRJHRGEiUhUtCLc33A',
+                        : 'elevenlabs:KWuQEGxZQtpWhRutt6g6',
                     }
                   : {}),
                 ...(typeof data.femaleVoiceURI === 'string' && data.femaleVoiceURI
@@ -536,9 +536,9 @@ export function useCloudSync({
               : {}),
             ...(typeof data.maleVoiceURI === 'string' && data.maleVoiceURI
               ? {
-                  maleVoiceURI: /^elevenlabs:(EYuRJHRGEiUhUtCLc33A|kgahiNi1ApYO9Smx8aJY)$/i.test(data.maleVoiceURI)
+                  maleVoiceURI: /^elevenlabs:(KWuQEGxZQtpWhRutt6g6)$/i.test(data.maleVoiceURI)
                     ? data.maleVoiceURI
-                    : 'elevenlabs:EYuRJHRGEiUhUtCLc33A',
+                    : 'elevenlabs:KWuQEGxZQtpWhRutt6g6',
                 }
               : {}),
             ...(typeof data.femaleVoiceURI === 'string' && data.femaleVoiceURI

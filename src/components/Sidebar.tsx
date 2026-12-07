@@ -27,6 +27,7 @@ import {
   type SidebarViewTab,
 } from '../utils/chatVault.ts';
 import type { CloudSyncState } from '../hooks/useCloudSync.ts';
+import { NovaLogo } from './NovaLogo.tsx';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -124,10 +125,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
       >
         {/* Top Row: Brand Wordmark + Close Button */}
         <div className="flex items-center justify-between px-4 pt-[calc(env(safe-area-inset-top)+3rem)] pb-3">
-          <div className="flex items-center gap-2">
-            <span className="h-2.5 w-2.5 rounded-full bg-cyan-400 shadow-[0_0_10px_rgba(34,211,238,0.85)]" />
+          <div className="flex items-center gap-2.5">
+            <NovaLogo size={26} />
             <span className="text-sm font-bold tracking-[0.14em] text-[#18181B] dark:text-[#F4F4F5] select-none">
-              NOVA 2.1 Pro
+              Xenosh 2.1 Pro
             </span>
           </div>
           <button

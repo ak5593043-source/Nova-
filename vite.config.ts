@@ -12,11 +12,11 @@ export default defineConfig(async ({ command }) => {
               includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'icon.svg'],
               manifest: {
                 id: '/',
-                name: 'NOVA – Personal AI Assistant',
-                short_name: 'NOVA',
-                description: 'Living 3D AI companion with Jarvis Male & Female characters, real-time lip-sync, voice mode, live search, and PDF creation.',
-                theme_color: '#000000',
-                background_color: '#000000',
+                name: 'Xenosh – Personal AI Assistant',
+                short_name: 'Xenosh',
+                description: 'Xenosh 2.1 Pro personal AI assistant with voice mode, live web search, smart memory, and PDF creation.',
+                theme_color: '#2B060B',
+                background_color: '#030912',
                 display: 'standalone',
                 start_url: '/',
                 scope: '/',
@@ -42,9 +42,9 @@ export default defineConfig(async ({ command }) => {
                 ],
                 shortcuts: [
                   {
-                    name: 'NOVA Voice Mode',
-                    short_name: 'NOVA Voice',
-                    description: 'Launch NOVA directly into Voice Mode',
+                    name: 'Xenosh Voice Mode',
+                    short_name: 'Xenosh Voice',
+                    description: 'Launch Xenosh directly into Voice Mode',
                     url: '/?assistant=1',
                     icons: [
                       {
@@ -62,19 +62,6 @@ export default defineConfig(async ({ command }) => {
                 skipWaiting: true,
                 clientsClaim: true,
                 cleanupOutdatedCaches: true,
-                runtimeCaching: [
-                  {
-                    urlPattern: /^https:\/\/cdn\.jsdelivr\.net\/npm\/(@huggingface\/transformers|onnxruntime-web)@/,
-                    handler: 'CacheFirst',
-                    options: {
-                      cacheName: 'nova-offline-onnx-cdn-v1',
-                      expiration: {
-                        maxEntries: 24,
-                        maxAgeSeconds: 60 * 60 * 24 * 90,
-                      },
-                    },
-                  },
-                ],
               },
               devOptions: {
                 enabled: false,

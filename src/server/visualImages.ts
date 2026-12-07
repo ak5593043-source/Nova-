@@ -75,6 +75,52 @@ const CHAPTER_DIAGRAM_BOOST: Record<string, string[]> = {
   'molecular basis of inheritance': ['DNA double helix structure diagram', 'DNA replication fork diagram'],
 };
 
+const AUTO_HIGH_VISUAL_TOPIC_RE =
+  /\b(anatomy|human\s+(?:heart|brain|eye|ear|kidney|lungs|skeleton|digestive|nervous|circulatory)|photosynthesis|mitosis|meiosis|dna\s+(?:structure|double\s*helix)|bohr\s*(?:model|atom)|rutherford\s*(?:model|experiment)|ray\s+diagram|prism\s+refraction|convex\s+lens|concave\s+mirror|solar\s+system|water\s+cycle|carbon\s+cycle|nitrogen\s+cycle|volcano\s+structure|tectonic\s+plates|p-n\s*junction|carnot\s+engine|ac\s+generator|transformer\s+working|moving\s+coil\s+galvanometer|compound\s+microscope)\b/i;
+
+export interface VisualSearchIntent {
+  mode: 'explicit' | 'auto' | 'none';
+  maxImages: number;
+  minScore: number;
+}
+
+export function resolveVisualSearchIntent(
+  userQuery: string,
+  understanding: QueryUnderstandingResult,
+  options: {
+    isVoiceMode?: boolean;
+    isShopping?: boolean;
+    isCoding?: boolean;
+    isImageGen?: boolean;
+    isPureMathEquation?: boolean;
+  } = {}
+): VisualSearchIntent {
+  const q = String(userQuery || '').trim();
+  if (!q || q.length < 4) return { mode: 'none', maxImages: 0, minScore: 0 };
+  if (options.isVoiceMode || options.isShopping || options.isImageGen) {
+    return { mode: 'none', maxImages: 0, minScore: 0 };
+  }
+  if (CASUAL_OR_NON_VISUAL_RE.test(q) || NON_VISUAL_TASK_RE.test(q)) {
+    return { mode: 'none', maxImages: 0, minScore: 0 };
+  }
+
+  // 1. User explicitly asked to see visuals/photos/diagrams -> search web and return up to 3 clean results
+  if (EXPLICIT_IMAGE_OR_DIAGRAM_REQUEST_RE.test(q)) {
+    return { mode: 'explicit', maxImages: 3, minScore: 18 };
+  }
+
+  // 2. Automatic visual aid ONLY for strongly visual scientific/anatomical/geographic concepts -> strictly 1-2 top picks
+  if (
+    !options.isCoding &&
+    !options.isPureMathEquation &&
+    (AUTO_HIGH_VISUAL_TOPIC_RE.test(q) || Boolean(understanding.academic.verifiedChapterTitle))
+  ) {
+    return { mode: 'auto', maxImages: 2, minScore: 44 };
+  }
+
+  return { mode: 'none', maxImages: 0, minScore: 0 };
+}
+
 export function shouldFetchVisualImages(
   userQuery: string,
   understanding: QueryUnderstandingResult,
@@ -86,17 +132,7 @@ export function shouldFetchVisualImages(
     isPureMathEquation?: boolean;
   } = {}
 ): boolean {
-  const q = String(userQuery || '').trim();
-  if (!q || q.length < 4) return false;
-  if (options.isVoiceMode || options.isShopping || options.isImageGen) return false;
-  if (CASUAL_OR_NON_VISUAL_RE.test(q)) return false;
-  // Strictly attach web visual photos/diagrams ONLY when the user explicitly requests visuals
-  // (never clutter normal everyday conversations with unsolicited web photos!)
-  if (EXPLICIT_IMAGE_OR_DIAGRAM_REQUEST_RE.test(q)) {
-    return true;
-  }
-
-  return false;
+  return resolveVisualSearchIntent(userQuery, understanding, options).mode !== 'none';
 }
 
 export function buildVisualSearchQueries(
@@ -241,7 +277,7 @@ async function queryBingEducationalImages(query: string, limit = 8): Promise<Raw
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
       'Accept-Language': 'en-IN,en;q=0.9',
     },
-    signal: AbortSignal.timeout(4200),
+    signal: AbortSignal.timeout(2400),
   });
   if (!res.ok) return [];
   const html = await res.text();
@@ -345,7 +381,7 @@ async function queryWikimediaDiagrams(query: string, limit = 6): Promise<RawWebI
       'User-Agent': 'NOVA-AI-Educational-Assistant/2.0 (https://nova.local)',
       Accept: 'application/json',
     },
-    signal: AbortSignal.timeout(4000),
+    signal: AbortSignal.timeout(2400),
   });
   if (!res.ok) return [];
   const data = (await res.json()) as any;
@@ -398,7 +434,7 @@ async function queryWikipediaLeadImages(query: string, limit = 4): Promise<RawWe
       'User-Agent': 'NOVA-AI-Educational-Assistant/2.0 (https://nova.local)',
       Accept: 'application/json',
     },
-    signal: AbortSignal.timeout(3800),
+    signal: AbortSignal.timeout(2200),
   });
   if (!res.ok) return [];
   const data = (await res.json()) as any;
@@ -431,29 +467,24 @@ async function queryWikipediaLeadImages(query: string, limit = 4): Promise<RawWe
 export async function fetchEducationalWebImages(
   userQuery: string,
   understanding: QueryUnderstandingResult,
-  maxImages = 4
+  maxImages = 2,
+  minScore = 18
 ): Promise<VisualReferenceImage[]> {
   const queries = buildVisualSearchQueries(userQuery, understanding);
   if (queries.length === 0) return [];
 
-  const cacheKey = queries.join('||').toLowerCase();
+  const cacheKey = `${queries[0]}::${maxImages}::${minScore}`.toLowerCase();
   const cached = getCachedVisuals(cacheKey);
   if (cached) return cached;
 
   const primaryQuery = queries[0];
-  const secondaryQuery = queries[1];
 
+  // Lean 3-way parallel search (Wikimedia + Bing + Wikipedia) for fast response latency
   const tasks: Array<Promise<RawWebImageHit[]>> = [
-    queryBingEducationalImages(primaryQuery, 8).catch(() => []),
-    queryGoogleImagesLite(primaryQuery, 6).catch(() => []),
-    queryWikimediaDiagrams(primaryQuery, 6).catch(() => []),
+    queryWikimediaDiagrams(primaryQuery, 5).catch(() => []),
+    queryBingEducationalImages(primaryQuery, 6).catch(() => []),
     queryWikipediaLeadImages(primaryQuery, 3).catch(() => []),
   ];
-
-  if (secondaryQuery) {
-    tasks.push(queryBingEducationalImages(secondaryQuery, 6).catch(() => []));
-    tasks.push(queryWikimediaDiagrams(secondaryQuery, 4).catch(() => []));
-  }
 
   const batches = await Promise.all(tasks);
   const allHits = batches.flat();
@@ -465,7 +496,7 @@ export async function fetchEducationalWebImages(
     .split(/[^a-z0-9]+/)
     .filter((t) => t.length >= 3 && !['the', 'and', 'for', 'with', 'labeled', 'diagram', 'explanation'].includes(t));
 
-  // Deduplicate by normalized image URL and near-identical filename
+  // Deduplicate by normalized image URL and filter strictly by quality threshold
   const seenImg = new Set<string>();
   const scored: Array<{ hit: RawWebImageHit; score: number }> = [];
 
@@ -473,14 +504,13 @@ export async function fetchEducationalWebImages(
     const normImg = hit.imageUrl.split('?')[0].toLowerCase();
     if (seenImg.has(normImg)) continue;
     const score = scoreImageHit(hit, queryTokens);
-    if (score < 12) continue;
+    if (score < minScore) continue;
     seenImg.add(normImg);
     scored.push({ hit, score });
   }
 
   scored.sort((a, b) => b.score - a.score);
 
-  // Pick top diverse results (avoid repeating the exact same source image/title)
   const chosen: VisualReferenceImage[] = [];
   const seenTitleKeys = new Set<string>();
 
