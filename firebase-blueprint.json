@@ -49,12 +49,20 @@
             "crimson",
             "cyan",
             "gold",
+            "electric-blue",
+            "magenta",
+            "lime",
+            "sky",
             "aurora-mix",
             "sunset-mix",
             "neon-mix",
             "ocean-prism",
             "crimson-gold",
-            "cosmic-mix"
+            "cosmic-mix",
+            "gemini-aura",
+            "northern-lights",
+            "berry-blaze",
+            "solar-flare"
           ],
           "description": "Selected solid or 2–3 color mixed UI accent theme.",
           "maxLength": 20

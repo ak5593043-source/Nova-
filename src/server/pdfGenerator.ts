@@ -109,8 +109,16 @@ function normalizeLatexForKatex(rawLatex: string): string {
     .replace(/\\begin\{gather\*?\}/g, '\\begin{gathered}')
     .replace(/\\end\{gather\*?\}/g, '\\end{gathered}');
 
-  // Normalize common Unicode math chars that LLMs mix into LaTeX blocks
+  // Normalize chemical equations \ce{...} and common LaTeX macros unsupported out-of-the-box in plain KaTeX
   expr = expr
+    .replace(/\\ce\{([^{}]+)\}/g, (_m, chem: string) => {
+      const formattedChem = chem
+        .replace(/<=>|<->/g, ' \\rightleftharpoons ')
+        .replace(/->/g, ' \\rightarrow ')
+        .replace(/([A-Za-z)\]])(\d+)/g, '$1_{$2}');
+      return `\\mathrm{${formattedChem}}`;
+    })
+    .replace(/\\cancel\{([^{}]+)\}/g, '\\not{$1}')
     .replace(/\\degree\b/g, '^{\\circ}')
     .replace(/\\implies\b/g, '\\Rightarrow ')
     .replace(/\\iff\b/g, '\\Leftrightarrow ')
@@ -133,6 +141,7 @@ function normalizeLatexForKatex(rawLatex: string): string {
     .replace(/∫/g, '\\int ')
     .replace(/⇒/g, '\\Rightarrow ')
     .replace(/→/g, '\\rightarrow ')
+    .replace(/⇔/g, '\\Leftrightarrow ')
     .replace(/∴/g, '\\therefore ')
     .replace(/∵/g, '\\because ')
     .replace(/√\(([^()]+)\)/g, '\\sqrt{$1}')
@@ -157,6 +166,29 @@ function normalizeLatexForKatex(rawLatex: string): string {
   }
 
   return expr.trim();
+}
+
+type SemanticTone = 'formula' | 'important' | 'concept' | 'example' | 'warning' | 'neutral';
+
+function classifyTopicTone(rawText: string): SemanticTone {
+  const s = (rawText || '').trim();
+  if (!s) return 'neutral';
+  if (/^(?:formula|formulas|equation|equations|derivation|theorem|law|laws|identity|identities|relation|unit|si\s*unit|सूत्र|समीकरण|प्रमेय|नियम)\b/i.test(s) || /\b(?:formula|equation|theorem|derivation|सूत्र|समीकरण)\b/i.test(s)) {
+    return 'formula';
+  }
+  if (/^(?:warning|caution|mistake|common\s*mistake|exception|exceptions|disadvantage|cons|limitation|सावधानी|गलती|अपवाद|नुकसान)\b/i.test(s)) {
+    return 'warning';
+  }
+  if (/^(?:important|imp|vvi|very\s*important|exam\s*tip|exam\s*point|must\s*remember|remember|note|key\s*takeaway|summary|takeaway|highlight|महत्वपूर्ण|खास\s*बात|ध्यान\s*दें|याद\s*रखें|जरूरी)\b/i.test(s) || /\b(?:important|exam\s*tip|vvi|महत्वपूर्ण|खास\s*बात)\b/i.test(s)) {
+    return 'important';
+  }
+  if (/^(?:example|examples|solved\s*example|solution|answer|tip|tips|trick|shortcut|advantage|pros|benefit|application|applications|real[- ]world|उदाहरण|हल|उत्तर|फायदा|ट्रिक|उपयोग)\b/i.test(s) || /\b(?:example|solution|trick|application|उदाहरण)\b/i.test(s)) {
+    return 'example';
+  }
+  if (/^(?:definition|meaning|concept|key\s*point|key\s*points|overview|introduction|topic|principle|types|classification|working|mechanism|steps|परिभाषा|मुख्य\s*बिंदु|अर्थ|सिद्धांत|प्रकार|परिचय)\b/i.test(s)) {
+    return 'concept';
+  }
+  return 'neutral';
 }
 
 function isLikelyInlineMath(rawExpr: string, charAfterClosingDollar: string): boolean {
@@ -186,7 +218,7 @@ function renderKatexSafe(latex: string, displayMode: boolean): string {
   try {
     return katex.renderToString(normalized, {
       displayMode,
-      throwOnError: true,
+      throwOnError: false,
       strict: false,
       output: 'html',
       macros: {
@@ -202,6 +234,38 @@ function renderKatexSafe(latex: string, displayMode: boolean): string {
     const cleanUnicode = formatMathExpression(normalized);
     return `<span class="math-fallback">${escapeHtml(cleanUnicode || normalized)}</span>`;
   }
+}
+
+let cachedInlineKatexCss: string | null = null;
+function loadInlinedKatexCss(): string {
+  if (cachedInlineKatexCss !== null) return cachedInlineKatexCss;
+  const projectRootCandidates = [path.resolve(__dirname, '../..'), process.cwd()];
+  for (const rootDir of projectRootCandidates) {
+    const katexCssPath = path.resolve(rootDir, 'node_modules/katex/dist/katex.min.css');
+    const katexFontsDir = path.resolve(rootDir, 'node_modules/katex/dist/fonts');
+    if (fs.existsSync(katexCssPath)) {
+      const rawCss = fs.readFileSync(katexCssPath, 'utf8');
+      // Embed KaTeX .woff2 font files directly as base64 data URIs so Chromium headless renders
+      // textbook-sharp fractions, roots, integrals, and Greek symbols with zero font loading failures.
+      cachedInlineKatexCss = rawCss.replace(
+        /url\((['"]?)fonts\/([^)'"]+)\1\)/g,
+        (fullMatch, _q, fontFile: string) => {
+          const fontPath = path.join(katexFontsDir, fontFile);
+          if (fontFile.endsWith('.woff2') && fs.existsSync(fontPath)) {
+            const b64 = fs.readFileSync(fontPath).toString('base64');
+            return `url("data:font/woff2;base64,${b64}")`;
+          }
+          if (fs.existsSync(fontPath)) {
+            return `url("file://${fontPath}")`;
+          }
+          return fullMatch;
+        }
+      );
+      return cachedInlineKatexCss;
+    }
+  }
+  cachedInlineKatexCss = '';
+  return cachedInlineKatexCss;
 }
 
 /**
@@ -260,8 +324,16 @@ export function renderInlineMarkdownToHtml(rawLine: string): string {
 
   // Links [label](url)
   html = html.replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2">$1</a>');
-  // Bold **...** and __...__
-  html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  // Highlighted ==key phrase==
+  html = html.replace(/==([^=\n]+)==/g, '<mark class="topic-mark">$1</mark>');
+  // Bold **...** and __...__ with automatic semantic topic color badges
+  html = html.replace(/\*\*([^*]+)\*\*/g, (_m, inner: string) => {
+    const tone = classifyTopicTone(inner);
+    if (tone !== 'neutral') {
+      return `<strong class="topic-label tone-${tone}">${inner}</strong>`;
+    }
+    return `<strong>${inner}</strong>`;
+  });
   html = html.replace(/__([^_]+)__/g, '<strong>$1</strong>');
   // Italic *...*
   html = html.replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
@@ -435,19 +507,24 @@ export function buildPrintablePdfHtml(input: PdfGenerationInput): string {
       continue;
     }
 
-    // Headings
+    // Headings (color-coded by topic semantics for clear scannability)
     const hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
     if (hMatch) {
       flushList();
       const level = Math.min(4, hMatch[1].length);
-      htmlBlocks.push(`<h${level}>${renderInlineMarkdownToHtml(hMatch[2])}</h${level}>`);
+      const tone = classifyTopicTone(hMatch[2]);
+      const cls = tone !== 'neutral' ? ` class="heading-tone-${tone}"` : '';
+      htmlBlocks.push(`<h${level}${cls}>${renderInlineMarkdownToHtml(hMatch[2])}</h${level}>`);
       continue;
     }
 
-    // Blockquote
+    // Blockquote (color-coded callout card)
     if (trimmed.startsWith('> ')) {
       flushList();
-      htmlBlocks.push(`<blockquote>${renderInlineMarkdownToHtml(trimmed.slice(2))}</blockquote>`);
+      const body = trimmed.slice(2);
+      const tone = classifyTopicTone(body);
+      const cls = tone !== 'neutral' ? ` class="callout-${tone}"` : '';
+      htmlBlocks.push(`<blockquote${cls}>${renderInlineMarkdownToHtml(body)}</blockquote>`);
       continue;
     }
 
@@ -485,23 +562,8 @@ export function buildPrintablePdfHtml(input: PdfGenerationInput): string {
   flushList();
   flushTable();
 
-  // Inline local KaTeX CSS with resolved font URLs (works regardless of cwd)
-  let katexCss = '';
-  const projectRootCandidates = [
-    path.resolve(__dirname, '../..'),
-    process.cwd(),
-  ];
-  for (const rootDir of projectRootCandidates) {
-    const katexCssPath = path.resolve(rootDir, 'node_modules/katex/dist/katex.min.css');
-    const katexFontsDir = path.resolve(rootDir, 'node_modules/katex/dist/fonts');
-    if (fs.existsSync(katexCssPath)) {
-      katexCss = fs.readFileSync(katexCssPath, 'utf8').replace(
-        /url\((['"]?)fonts\//g,
-        (_m, q) => `url(${q}file://${katexFontsDir}/`
-      );
-      break;
-    }
-  }
+  // Inline local KaTeX CSS with base64-embedded .woff2 fonts so every formula renders crisply
+  const katexCss = loadInlinedKatexCss();
 
   const fontFaces: string[] = [];
   if (fs.existsSync(FONT_PATHS.notoRegular)) {
@@ -574,10 +636,36 @@ body {
   color: #64748b;
 }
 
-h1 { font-size: 15.5pt; color: #0f172a; margin: 18px 0 8px 0; font-weight: 700; break-after: avoid; }
-h2 { font-size: 13.5pt; color: #0f172a; margin: 15px 0 6px 0; font-weight: 700; break-after: avoid; }
-h3 { font-size: 11.8pt; color: #1e293b; margin: 12px 0 5px 0; font-weight: 700; break-after: avoid; }
+h1 { font-size: 15.5pt; color: #0369a1; margin: 18px 0 8px 0; font-weight: 700; break-after: avoid; border-bottom: 1.5px solid #e0f2fe; padding-bottom: 4px; }
+h2 { font-size: 13.5pt; color: #0f766e; margin: 15px 0 6px 0; font-weight: 700; break-after: avoid; padding-left: 8px; border-left: 3.5px solid #14b8a6; }
+h3 { font-size: 11.8pt; color: #4338ca; margin: 12px 0 5px 0; font-weight: 700; break-after: avoid; }
 h4 { font-size: 11pt; color: #334155; margin: 10px 0 4px 0; font-weight: 700; break-after: avoid; }
+
+h2.heading-tone-formula, h3.heading-tone-formula { color: #5b21b6; border-left-color: #7c3aed; }
+h2.heading-tone-important, h3.heading-tone-important { color: #b45309; border-left-color: #d97706; }
+h2.heading-tone-example, h3.heading-tone-example { color: #047857; border-left-color: #10b981; }
+h2.heading-tone-warning, h3.heading-tone-warning { color: #be123c; border-left-color: #e11d48; }
+h2.heading-tone-concept, h3.heading-tone-concept { color: #0369a1; border-left-color: #0284c7; }
+
+.topic-label {
+  display: inline;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-weight: 700;
+}
+.topic-label.tone-formula { background: #ede9fe; color: #5b21b6; }
+.topic-label.tone-important { background: #fef3c7; color: #b45309; }
+.topic-label.tone-concept { background: #e0f2fe; color: #0369a1; }
+.topic-label.tone-example { background: #d1fae5; color: #047857; }
+.topic-label.tone-warning { background: #ffe4e6; color: #be123c; }
+
+.topic-mark {
+  background: #fef08a;
+  color: #713f12;
+  padding: 1px 4px;
+  border-radius: 3px;
+  font-weight: 600;
+}
 
 p {
   margin: 0 0 9px 0;
@@ -596,18 +684,23 @@ li {
 blockquote {
   margin: 10px 0;
   padding: 8px 12px;
-  border-left: 3.5px solid #0f766e;
-  background: #f8fafc;
-  color: #334155;
+  border-left: 3.5px solid #0284c7;
+  background: #f0f9ff;
+  color: #1e293b;
   border-radius: 0 6px 6px 0;
 }
+blockquote.callout-formula { border-left-color: #7c3aed; background: #f5f3ff; }
+blockquote.callout-important { border-left-color: #d97706; background: #fffbeb; }
+blockquote.callout-example { border-left-color: #059669; background: #ecfdf5; }
+blockquote.callout-warning { border-left-color: #e11d48; background: #fff1f2; }
 
 .formula-card {
   margin: 12px 0;
-  padding: 11px 14px;
-  background: #f8fafc;
-  border-left: 3.5px solid #0f766e;
-  border-radius: 6px;
+  padding: 12px 14px;
+  background: #f5f3ff;
+  border: 1px solid #ddd6fe;
+  border-left: 4px solid #6d28d9;
+  border-radius: 7px;
   text-align: center;
   break-inside: avoid;
   overflow-x: auto;
@@ -714,12 +807,12 @@ blockquote {
 <body>
   <div class="doc-header">
     <h1 class="doc-title">${renderInlineMarkdownToHtml(title)}</h1>
-    <div class="doc-meta">Generated by NOVA • ${escapeHtml(dateLabel)}</div>
+    <div class="doc-meta">Generated by Xenosh • ${escapeHtml(dateLabel)}</div>
   </div>
   <main>
     ${htmlBlocks.join('\n')}
   </main>
-  <div class="doc-footer">NOVA Personal AI Assistant • Developed by Jagjit</div>
+  <div class="doc-footer">Xenosh Personal AI Assistant • Developed by Jagjit</div>
 </body>
 </html>`;
 }
@@ -934,25 +1027,51 @@ export async function generatePdfBufferFallback(input: PdfGenerationInput): Prom
           continue;
         }
 
-        // Headings
+        // Headings (semantic multi-color styling in PDFKit fallback too)
         const hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
         if (hMatch) {
           const level = hMatch[1].length;
           const size = level === 1 ? 15 : level === 2 ? 13 : 11.5;
           const headingText = formatInlineMathInText(hMatch[2])
             .replace(/\*\*([^*]+)\*\*/g, '$1')
+            .replace(/==([^=]+)==/g, '$1')
             .replace(/`([^`]+)`/g, '$1');
+          const tone = classifyTopicTone(headingText);
+          const headingColor =
+            tone === 'formula'
+              ? '#5B21B6'
+              : tone === 'important'
+              ? '#B45309'
+              : tone === 'example'
+              ? '#047857'
+              : tone === 'warning'
+              ? '#BE123C'
+              : level === 1
+              ? '#0369A1'
+              : '#0F766E';
           doc.moveDown(0.3);
-          doc.font(containsDevanagari(headingText) ? bodyFont : boldFont).fontSize(size).fillColor('#0F172A').text(headingText, { lineGap: 3 });
+          doc.font(containsDevanagari(headingText) ? bodyFont : boldFont).fontSize(size).fillColor(headingColor).text(headingText, { lineGap: 3 });
           doc.moveDown(0.15);
           continue;
         }
 
         const formatted = formatInlineMathInText(trimmed)
           .replace(/\*\*([^*]+)\*\*/g, '$1')
+          .replace(/==([^=]+)==/g, '$1')
           .replace(/`([^`]+)`/g, '$1');
+        const lineTone = classifyTopicTone(formatted);
+        const lineColor =
+          lineTone === 'important'
+            ? '#92400E'
+            : lineTone === 'formula'
+            ? '#4C1D95'
+            : lineTone === 'warning'
+            ? '#9F1239'
+            : lineTone === 'example'
+            ? '#065F46'
+            : '#1F2937';
         const lineFont = containsDevanagari(formatted) ? bodyFont : mathFont;
-        doc.font(lineFont).fontSize(11).fillColor('#1F2937').text(formatted, { lineGap: 3.5 });
+        doc.font(lineFont).fontSize(11).fillColor(lineColor).text(formatted, { lineGap: 3.5 });
       }
 
       if (inMathBlock && mathBuffer.length > 0) {

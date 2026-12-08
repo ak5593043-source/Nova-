@@ -254,6 +254,15 @@ export function buildCloudUserProfileFields(
     totalMemChars += trimmed.length;
   }
 
+  const parsedVoiceRate = Number(settings.voiceRate);
+  const safeVoiceRate = Number.isFinite(parsedVoiceRate)
+    ? Math.max(0.5, Math.min(2.0, parsedVoiceRate))
+    : 1.0;
+  const parsedVoiceVolume = Number(settings.voiceVolume ?? 1.0);
+  const safeVoiceVolume = Number.isFinite(parsedVoiceVolume)
+    ? Math.max(0.0, Math.min(1.0, parsedVoiceVolume))
+    : 1.0;
+
   return {
     uid: user.uid,
     displayName: String(user.displayName || 'NOVA User').slice(0, 120),
@@ -276,8 +285,8 @@ export function buildCloudUserProfileFields(
     maleVoiceURI: String(settings.maleVoiceURI || DEFAULT_SETTINGS.maleVoiceURI || 'elevenlabs:KWuQEGxZQtpWhRutt6g6').slice(0, 120),
     femaleVoiceURI: String(settings.femaleVoiceURI || DEFAULT_SETTINGS.femaleVoiceURI || 'elevenlabs:RDWdsTU6N02BFftbIEAp').slice(0, 120),
     voiceTone: validVoice,
-    voiceRate: Math.max(0.5, Math.min(2.0, Number(settings.voiceRate) || 1.0)),
-    voiceVolume: Math.max(0.0, Math.min(1.0, Number(settings.voiceVolume ?? 1.0))),
+    voiceRate: safeVoiceRate,
+    voiceVolume: safeVoiceVolume,
     autoSpeak: Boolean(settings.autoSpeak),
     webSearchDefault: Boolean(settings.webSearchDefault),
     customInstructions: String(settings.customInstructions || '').slice(0, 50000),
@@ -291,6 +300,21 @@ export function buildCloudUserProfileFields(
     chatLockSecurityAnswerHash: String(settings.chatLockSecurityAnswerHash || '').slice(0, 64),
   };
 }
+
+export const USER_PROFILE_ALLOWED_KEYS = new Set<string>([
+  'uid', 'displayName', 'email', 'photoURL',
+  'theme', 'accentColor', 'language', 'model',
+  'routingMode', 'reasoningMode', 'preferredProvider',
+  'responseLength', 'responseStyle', 'learningPreference',
+  'memoryEnabled', 'reducedMotion', 'showProviderSwitchNotice',
+  'activeCharacter', 'maleVoiceURI', 'femaleVoiceURI',
+  'voiceTone', 'voiceRate', 'voiceVolume',
+  'autoSpeak', 'webSearchDefault', 'customInstructions',
+  'memories', 'emotionalMode', 'emotionalTone',
+  'addressUserAs', 'appMode', 'offlineMode',
+  'chatLockPinHash', 'chatLockSecurityQuestion', 'chatLockSecurityAnswerHash',
+  'createdAt', 'updatedAt',
+]);
 
 /**
  * Converts a Firestore conversation document back into a local Conversation object.

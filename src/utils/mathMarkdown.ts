@@ -25,6 +25,17 @@ export function normalizeMathExpression(rawExpr: string): string {
     .replace(/\\begin\{gather\*?\}/g, '\\begin{gathered}')
     .replace(/\\end\{gather\*?\}/g, '\\end{gathered}');
 
+  // Normalize mhchem \ce{...} chemical formulas into standard KaTeX \mathrm{...}
+  expr = expr.replace(/\\ce\{([^{}]+)\}/g, (_m, chem: string) => {
+    const converted = chem
+      .trim()
+      .replace(/<=>/g, ' \\rightleftharpoons ')
+      .replace(/<->/g, ' \\leftrightarrow ')
+      .replace(/->/g, ' \\rightarrow ')
+      .replace(/([A-Za-z)\]])(\d+)/g, '$1_{$2}');
+    return `\\mathrm{${converted}}`;
+  });
+
   // Normalize common Unicode math symbols mixed into LaTeX by LLMs
   expr = expr
     .replace(/\\degree\b/g, '^{\\circ}')

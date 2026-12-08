@@ -2010,12 +2010,12 @@ export default function App() {
 
       {/* Main Chat Workspace */}
       <div className="flex flex-1 flex-col h-full min-w-0 bg-[#FAFAF9] dark:bg-[#030912] relative transition-colors">
-        {/* Gemini-style wide velvety moving atmospheric fog behind the bottom chat bar */}
+        {/* Surface-bonded velvety moving atmospheric fog anchored behind the bottom chat bar */}
         <div
           aria-hidden="true"
           className={`nova-chat-bottom-fog ${
             isStreaming ? 'nova-chat-bottom-fog-working' : ''
-          } pointer-events-none absolute inset-x-0 bottom-0 z-0 h-52 sm:h-60`}
+          } pointer-events-none absolute inset-x-0 bottom-0 z-0 h-48 sm:h-56`}
         />
 
         {/* Top Floating Header: Menu · NOVA 2.1 Pro (5-Mode Dropdown) · New Chat */}
@@ -2033,7 +2033,7 @@ export default function App() {
           ref={chatContainerRef}
           onScroll={handleScroll}
           className={`nova-scroll-smooth relative z-10 flex-1 min-h-0 overflow-x-hidden overflow-y-auto flex flex-col pt-[calc(max(env(safe-area-inset-top,0px),var(--nova-status-bar-top,0px))+62px)] ${
-            isKeyboardOpen ? 'pb-[84px]' : 'pb-[122px]'
+            isKeyboardOpen ? 'pb-[90px]' : 'pb-[136px]'
           }`}
         >
           {/* Subtle Offline Network Notice */}
@@ -2198,9 +2198,9 @@ export default function App() {
           <button
             onClick={() => scrollToBottom(true)}
             aria-label="Scroll to bottom"
-            className={`nova-glass-surface nova-pop-in nova-press absolute ${
-              isKeyboardOpen ? 'bottom-24' : 'bottom-32'
-            } right-5 z-20 flex h-9 w-9 items-center justify-center rounded-full text-[#18181B] dark:text-white hover:scale-105 cursor-pointer`}
+            className={`nova-liquid-glass-btn nova-pop-in nova-press absolute ${
+              isKeyboardOpen ? 'bottom-24' : 'bottom-36'
+            } right-5 z-20 flex h-10 w-10 items-center justify-center rounded-full text-[#18181B] dark:text-white hover:scale-105 cursor-pointer`}
           >
             <ArrowDown className="h-4 w-4" />
           </button>

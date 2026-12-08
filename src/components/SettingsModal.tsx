@@ -813,7 +813,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="px-1 text-xs font-medium text-[#71717A] dark:text-[#9CA3AF]">
                   Single Colors
                 </div>
-                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {SOLID_ACCENT_THEMES.map((accent) => {
                     const active = draft.accentColor === accent.id;
                     return (
@@ -821,17 +821,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         key={accent.id}
                         type="button"
                         onClick={() => commitPatch({ accentColor: accent.id })}
-                        className={`flex items-center gap-2 rounded-xl border px-2.5 py-2.5 text-left text-xs font-medium transition-colors cursor-pointer ${
+                        className={`flex items-center gap-2.5 rounded-xl border px-2.5 py-2.5 text-left text-xs font-medium transition-colors cursor-pointer ${
                           active
                             ? 'border-current nova-accent-soft'
                             : 'border-black/[0.08] dark:border-white/[0.08] bg-white dark:bg-[#141922] text-[#3F3F46] dark:text-[#D4D4D8]'
                         }`}
                       >
                         <span
-                          className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full"
+                          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full ring-1 ring-black/15 dark:ring-white/25 shadow-xs"
                           style={{ background: accent.gradientCss }}
                         >
-                          {active && <Check className="h-2.5 w-2.5 text-white" strokeWidth={3} />}
+                          {active && <Check className="h-3 w-3 text-white drop-shadow-xs" strokeWidth={3} />}
                         </span>
                         <span className="truncate">{accent.name}</span>
                       </button>
@@ -860,14 +860,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         }`}
                       >
                         <span
-                          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full shadow-xs"
+                          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full ring-1 ring-black/15 dark:ring-white/25 shadow-xs"
                           style={{ background: accent.gradientCss }}
                         >
                           {active && <Check className="h-3 w-3 text-white drop-shadow-xs" strokeWidth={3} />}
                         </span>
                         <div className="min-w-0">
                           <div className="truncate font-semibold leading-tight">{accent.name}</div>
-                          <div className="text-[10px] opacity-65 leading-tight mt-0.5">
+                          <div className="text-[10px] opacity-70 leading-tight mt-0.5">
                             {accent.mixLabel}
                           </div>
                         </div>
@@ -876,18 +876,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   })}
                 </div>
 
-                {/* Live Gemini-Style Atmospheric Fog Glow Preview */}
-                <div className="relative overflow-hidden rounded-2xl border border-black/[0.06] dark:border-white/[0.08] bg-[#FAFAF9] dark:bg-[#030912] px-4 py-6 mt-1">
+                {/* Live Surface-Attached Atmospheric Fog Glow Preview */}
+                <div className="relative overflow-hidden rounded-2xl border border-black/[0.06] dark:border-white/[0.08] bg-[#FAFAF9] dark:bg-[#030912] px-4 pt-9 pb-4 mt-1">
                   <div
                     aria-hidden="true"
-                    className="nova-chat-bottom-fog pointer-events-none absolute inset-0 z-0"
+                    className="nova-chat-bottom-fog pointer-events-none absolute inset-x-0 bottom-0 h-28 z-0"
                   />
-                  <div className="nova-composer-raised relative z-10 flex items-center justify-between rounded-[24px] px-4 py-2.5 text-xs text-[#18181B] dark:text-white/90">
-                    <span className="font-medium">
+                  <div className="nova-composer-raised relative z-10 flex items-center justify-between rounded-[24px] px-4 py-2.5 text-xs text-[#18181B] dark:text-white/95">
+                    <div
+                      aria-hidden="true"
+                      className="nova-composer-glass-bg pointer-events-none absolute inset-0 rounded-[24px]"
+                    />
+                    <span className="relative z-10 font-medium">
                       Ambient fog glow · {activeAccentMeta.name}
                     </span>
                     <span
-                      className="h-3 w-3 rounded-full shrink-0"
+                      className="relative z-10 h-3.5 w-3.5 rounded-full shrink-0 ring-1 ring-black/10 dark:ring-white/20"
                       style={{ background: activeAccentMeta.gradientCss }}
                     />
                   </div>

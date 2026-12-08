@@ -10,11 +10,13 @@ import {
   query,
   where,
   getDoc,
+  getDocFromServer,
   setDoc,
   updateDoc,
   deleteDoc,
   onSnapshot,
   serverTimestamp,
+  Timestamp,
 } from 'firebase/firestore';
 import {
   auth,
@@ -39,6 +41,7 @@ import {
   mergeCloudAndLocalConversations,
   mergeCloudAndLocalMemories,
   sanitizeFirestoreId,
+  USER_PROFILE_ALLOWED_KEYS,
 } from '../utils/cloudSync.ts';
 import { resolveAccentColor } from '../utils/accentThemes.ts';
 
@@ -732,22 +735,45 @@ export function useCloudSync({
       const hash = JSON.stringify(fields);
       if (hash === lastUploadedSettingsHashRef.current) return;
 
-      try {
-        setSyncState('syncing');
-        const snap = await getDoc(userRef);
+      const writeProfileFromSnap = async (snap: Awaited<ReturnType<typeof getDoc>>) => {
         if (!snap.exists()) {
           await setDoc(userRef, {
             ...fields,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
-        } else {
-          const { uid: _uid, ...updatable } = fields;
-          await updateDoc(userRef, {
-            ...updatable,
+          return;
+        }
+        const existingData = (snap.data() || {}) as Record<string, unknown>;
+        const existingKeys = Object.keys(existingData);
+        const hasUnknownLegacyKey = existingKeys.some((k) => !USER_PROFILE_ALLOWED_KEYS.has(k));
+        const hasValidCreatedAt = existingData.createdAt instanceof Timestamp;
+        const hasInvalidAppMode =
+          'appMode' in existingData &&
+          existingData.appMode !== 'chat' &&
+          existingData.appMode !== 'conversation';
+        const hasInvalidUid = existingData.uid !== firebaseUser.uid;
+
+        if (hasUnknownLegacyKey || !hasValidCreatedAt || hasInvalidAppMode || hasInvalidUid) {
+          await setDoc(userRef, {
+            ...fields,
+            createdAt: hasValidCreatedAt ? existingData.createdAt : serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
+          return;
         }
+
+        const { uid: _uid, ...updatable } = fields;
+        await updateDoc(userRef, {
+          ...updatable,
+          updatedAt: serverTimestamp(),
+        });
+      };
+
+      try {
+        setSyncState('syncing');
+        const snap = await getDoc(userRef);
+        await writeProfileFromSnap(snap);
         lastUploadedSettingsHashRef.current = hash;
         setLastSyncedAt(Date.now());
         setSyncState('synced');
@@ -755,6 +781,35 @@ export function useCloudSync({
         if (!isOnlineRef.current || isFirestoreOfflineError(error)) {
           setSyncState('offline');
           return;
+        }
+        const errCode = String((error as { code?: string })?.code || '').toLowerCase();
+        const errMsg = String((error as { message?: string })?.message || '');
+        if (errCode === 'permission-denied' || /insufficient permissions/i.test(errMsg)) {
+          try {
+            const freshSnap = await getDocFromServer(userRef);
+            if (!freshSnap.exists()) {
+              await setDoc(userRef, {
+                ...fields,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+            } else {
+              const serverData = (freshSnap.data() || {}) as Record<string, unknown>;
+              const hasValidServerCreatedAt = serverData.createdAt instanceof Timestamp;
+              await setDoc(userRef, {
+                ...fields,
+                createdAt: hasValidServerCreatedAt ? serverData.createdAt : serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+            }
+            lastUploadedSettingsHashRef.current = hash;
+            setLastSyncedAt(Date.now());
+            setSyncState('synced');
+            setSyncError(null);
+            return;
+          } catch (retryError) {
+            error = retryError;
+          }
         }
         try {
           handleFirestoreError(error, OperationType.UPDATE, userPath);

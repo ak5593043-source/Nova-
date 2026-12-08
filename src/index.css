@@ -2,43 +2,51 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* ============================================================================
-   Xenosh Multi-Color Accent Engine (12 Solid + 6 Mixed 2–3 Color Fog Palettes)
+   Xenosh Multi-Color Accent Engine (16 Solid + 10 Mixed 2–3 Color Fog Palettes)
    ============================================================================ */
 @keyframes nova-bottom-fog-drift-a {
   0% {
-    transform: translate3d(-26%, 10%, 0) scale(1.04, 0.92) rotate(-3deg);
-    opacity: 0.78;
+    transform: translate3d(-11%, 4%, 0) scale(1.04, 0.98);
+    opacity: 0.84;
   }
-  33% {
-    transform: translate3d(8%, -12%, 0) scale(1.18, 1.12) rotate(2deg);
-    opacity: 1;
+  25% {
+    transform: translate3d(-2%, -3%, 0) scale(1.10, 1.04);
+    opacity: 0.96;
   }
-  66% {
-    transform: translate3d(26%, 4%, 0) scale(0.98, 1.08) rotate(4deg);
-    opacity: 0.88;
+  50% {
+    transform: translate3d(11%, 2%, 0) scale(1.06, 1.01);
+    opacity: 0.90;
+  }
+  75% {
+    transform: translate3d(2%, -2%, 0) scale(1.09, 1.05);
+    opacity: 0.98;
   }
   100% {
-    transform: translate3d(-26%, 10%, 0) scale(1.04, 0.92) rotate(-3deg);
-    opacity: 0.78;
+    transform: translate3d(-11%, 4%, 0) scale(1.04, 0.98);
+    opacity: 0.84;
   }
 }
 
 @keyframes nova-bottom-fog-drift-b {
   0% {
-    transform: translate3d(26%, -6%, 0) scale(1.12, 0.96) rotate(3deg);
-    opacity: 0.72;
+    transform: translate3d(12%, 2%, 0) scale(1.08, 0.98);
+    opacity: 0.78;
   }
-  38% {
-    transform: translate3d(-10%, 10%, 0) scale(0.94, 1.15) rotate(-2deg);
-    opacity: 0.98;
+  25% {
+    transform: translate3d(3%, -4%, 0) scale(1.03, 1.06);
+    opacity: 0.94;
   }
-  72% {
-    transform: translate3d(-24%, -8%, 0) scale(1.16, 1.04) rotate(-4deg);
-    opacity: 0.86;
+  50% {
+    transform: translate3d(-12%, 3%, 0) scale(1.10, 1.01);
+    opacity: 0.88;
+  }
+  75% {
+    transform: translate3d(-3%, -3%, 0) scale(1.05, 1.05);
+    opacity: 0.96;
   }
   100% {
-    transform: translate3d(26%, -6%, 0) scale(1.12, 0.96) rotate(3deg);
-    opacity: 0.72;
+    transform: translate3d(12%, 2%, 0) scale(1.08, 0.98);
+    opacity: 0.78;
   }
 }
 
@@ -51,18 +59,18 @@
   }
 }
 
-@keyframes nova-reply-fog-drift {
+@keyframes nova-reply-fog-surface-glide {
   0% {
-    transform: translate3d(-18%, -4px, 0) scale(0.95);
-    opacity: 0.52;
+    transform: translate3d(-6%, 0, 0) scale(1.02, 1);
+    opacity: 0.76;
   }
   50% {
-    transform: translate3d(24%, 8px, 0) scale(1.16);
-    opacity: 0.88;
+    transform: translate3d(6%, 0, 0) scale(1.06, 1.03);
+    opacity: 1;
   }
   100% {
-    transform: translate3d(-18%, -4px, 0) scale(0.95);
-    opacity: 0.52;
+    transform: translate3d(-6%, 0, 0) scale(1.02, 1);
+    opacity: 0.76;
   }
 }
 
@@ -348,6 +356,98 @@ html.dark[data-accent="gold"] {
   --nova-accent-glow: rgba(250, 204, 21, 0.22);
 }
 
+:root[data-accent="electric-blue"] {
+  --nova-accent: #2563EB;
+  --nova-accent-hover: #1D4ED8;
+  --nova-accent-text: #1D4ED8;
+  --nova-accent-on-solid: #FFFFFF;
+  --nova-accent-soft: rgba(37, 99, 235, 0.12);
+  --nova-accent-border: rgba(37, 99, 235, 0.34);
+  --nova-accent-secondary: #06B6D4;
+  --nova-accent-tertiary: #6366F1;
+  --nova-accent-glow: rgba(37, 99, 235, 0.20);
+}
+html.dark[data-accent="electric-blue"] {
+  --nova-accent: #3B82F6;
+  --nova-accent-hover: #60A5FA;
+  --nova-accent-text: #60A5FA;
+  --nova-accent-on-solid: #FFFFFF;
+  --nova-accent-soft: rgba(59, 130, 246, 0.18);
+  --nova-accent-border: rgba(59, 130, 246, 0.44);
+  --nova-accent-secondary: #22D3EE;
+  --nova-accent-tertiary: #818CF8;
+  --nova-accent-glow: rgba(59, 130, 246, 0.26);
+}
+
+:root[data-accent="magenta"] {
+  --nova-accent: #DB2777;
+  --nova-accent-hover: #BE185D;
+  --nova-accent-text: #BE185D;
+  --nova-accent-on-solid: #FFFFFF;
+  --nova-accent-soft: rgba(219, 39, 119, 0.12);
+  --nova-accent-border: rgba(219, 39, 119, 0.34);
+  --nova-accent-secondary: #F43F5E;
+  --nova-accent-tertiary: #EC4899;
+  --nova-accent-glow: rgba(236, 72, 153, 0.20);
+}
+html.dark[data-accent="magenta"] {
+  --nova-accent: #EC4899;
+  --nova-accent-hover: #F472B6;
+  --nova-accent-text: #F472B6;
+  --nova-accent-on-solid: #FFFFFF;
+  --nova-accent-soft: rgba(236, 72, 153, 0.18);
+  --nova-accent-border: rgba(244, 114, 182, 0.44);
+  --nova-accent-secondary: #FB7185;
+  --nova-accent-tertiary: #E879F9;
+  --nova-accent-glow: rgba(236, 72, 153, 0.26);
+}
+
+:root[data-accent="lime"] {
+  --nova-accent: #4D7C0F;
+  --nova-accent-hover: #3F6212;
+  --nova-accent-text: #4D7C0F;
+  --nova-accent-on-solid: #FFFFFF;
+  --nova-accent-soft: rgba(101, 163, 13, 0.13);
+  --nova-accent-border: rgba(101, 163, 13, 0.36);
+  --nova-accent-secondary: #22C55E;
+  --nova-accent-tertiary: #14B8A6;
+  --nova-accent-glow: rgba(132, 204, 22, 0.20);
+}
+html.dark[data-accent="lime"] {
+  --nova-accent: #A3E635;
+  --nova-accent-hover: #BEF264;
+  --nova-accent-text: #BEF264;
+  --nova-accent-on-solid: #1A2E05;
+  --nova-accent-soft: rgba(163, 230, 53, 0.18);
+  --nova-accent-border: rgba(163, 230, 53, 0.44);
+  --nova-accent-secondary: #4ADE80;
+  --nova-accent-tertiary: #2DD4BF;
+  --nova-accent-glow: rgba(163, 230, 53, 0.26);
+}
+
+:root[data-accent="sky"] {
+  --nova-accent: #0284C7;
+  --nova-accent-hover: #0369A1;
+  --nova-accent-text: #0284C7;
+  --nova-accent-on-solid: #FFFFFF;
+  --nova-accent-soft: rgba(2, 132, 199, 0.12);
+  --nova-accent-border: rgba(2, 132, 199, 0.34);
+  --nova-accent-secondary: #0EA5E9;
+  --nova-accent-tertiary: #22D3EE;
+  --nova-accent-glow: rgba(14, 165, 233, 0.20);
+}
+html.dark[data-accent="sky"] {
+  --nova-accent: #38BDF8;
+  --nova-accent-hover: #7DD3FC;
+  --nova-accent-text: #7DD3FC;
+  --nova-accent-on-solid: #082F49;
+  --nova-accent-soft: rgba(56, 189, 248, 0.18);
+  --nova-accent-border: rgba(56, 189, 248, 0.44);
+  --nova-accent-secondary: #22D3EE;
+  --nova-accent-tertiary: #60A5FA;
+  --nova-accent-glow: rgba(56, 189, 248, 0.26);
+}
+
 /* ── 2-Color & 3-Color Mixed Glow Palettes ────────────────────────────── */
 :root[data-accent="aurora-mix"] {
   --nova-accent: #0891B2;
@@ -370,6 +470,29 @@ html.dark[data-accent="aurora-mix"] {
   --nova-accent-secondary: #A855F7;
   --nova-accent-tertiary: #34D399;
   --nova-accent-glow: rgba(34, 211, 238, 0.24);
+}
+
+:root[data-accent="gemini-aura"] {
+  --nova-accent: #2563EB;
+  --nova-accent-hover: #1D4ED8;
+  --nova-accent-text: #2563EB;
+  --nova-accent-on-solid: #FFFFFF;
+  --nova-accent-soft: rgba(37, 99, 235, 0.12);
+  --nova-accent-border: rgba(139, 92, 246, 0.38);
+  --nova-accent-secondary: #8B5CF6;
+  --nova-accent-tertiary: #06B6D4;
+  --nova-accent-glow: rgba(59, 130, 246, 0.20);
+}
+html.dark[data-accent="gemini-aura"] {
+  --nova-accent: #60A5FA;
+  --nova-accent-hover: #93C5FD;
+  --nova-accent-text: #93C5FD;
+  --nova-accent-on-solid: #172554;
+  --nova-accent-soft: rgba(96, 165, 250, 0.18);
+  --nova-accent-border: rgba(168, 85, 247, 0.46);
+  --nova-accent-secondary: #A855F7;
+  --nova-accent-tertiary: #22D3EE;
+  --nova-accent-glow: rgba(96, 165, 250, 0.26);
 }
 
 :root[data-accent="sunset-mix"] {
@@ -485,6 +608,75 @@ html.dark[data-accent="cosmic-mix"] {
   --nova-accent-secondary: #F472B6;
   --nova-accent-tertiary: #38BDF8;
   --nova-accent-glow: rgba(167, 139, 250, 0.24);
+}
+
+:root[data-accent="northern-lights"] {
+  --nova-accent: #059669;
+  --nova-accent-hover: #047857;
+  --nova-accent-text: #059669;
+  --nova-accent-on-solid: #FFFFFF;
+  --nova-accent-soft: rgba(5, 150, 105, 0.12);
+  --nova-accent-border: rgba(6, 182, 212, 0.38);
+  --nova-accent-secondary: #06B6D4;
+  --nova-accent-tertiary: #6366F1;
+  --nova-accent-glow: rgba(16, 185, 129, 0.20);
+}
+html.dark[data-accent="northern-lights"] {
+  --nova-accent: #34D399;
+  --nova-accent-hover: #6EE7B7;
+  --nova-accent-text: #6EE7B7;
+  --nova-accent-on-solid: #022C22;
+  --nova-accent-soft: rgba(52, 211, 153, 0.18);
+  --nova-accent-border: rgba(34, 211, 238, 0.46);
+  --nova-accent-secondary: #22D3EE;
+  --nova-accent-tertiary: #818CF8;
+  --nova-accent-glow: rgba(52, 211, 153, 0.26);
+}
+
+:root[data-accent="berry-blaze"] {
+  --nova-accent: #DB2777;
+  --nova-accent-hover: #BE185D;
+  --nova-accent-text: #BE185D;
+  --nova-accent-on-solid: #FFFFFF;
+  --nova-accent-soft: rgba(219, 39, 119, 0.12);
+  --nova-accent-border: rgba(147, 51, 234, 0.38);
+  --nova-accent-secondary: #9333EA;
+  --nova-accent-tertiary: #F97316;
+  --nova-accent-glow: rgba(236, 72, 153, 0.20);
+}
+html.dark[data-accent="berry-blaze"] {
+  --nova-accent: #F472B6;
+  --nova-accent-hover: #F9A8D4;
+  --nova-accent-text: #F9A8D4;
+  --nova-accent-on-solid: #500724;
+  --nova-accent-soft: rgba(244, 114, 182, 0.18);
+  --nova-accent-border: rgba(168, 85, 247, 0.46);
+  --nova-accent-secondary: #A855F7;
+  --nova-accent-tertiary: #FB923C;
+  --nova-accent-glow: rgba(244, 114, 182, 0.26);
+}
+
+:root[data-accent="solar-flare"] {
+  --nova-accent: #EA580C;
+  --nova-accent-hover: #C2410C;
+  --nova-accent-text: #C2410C;
+  --nova-accent-on-solid: #FFFFFF;
+  --nova-accent-soft: rgba(234, 88, 12, 0.12);
+  --nova-accent-border: rgba(236, 72, 153, 0.38);
+  --nova-accent-secondary: #FACC15;
+  --nova-accent-tertiary: #EC4899;
+  --nova-accent-glow: rgba(249, 115, 22, 0.20);
+}
+html.dark[data-accent="solar-flare"] {
+  --nova-accent: #FACC15;
+  --nova-accent-hover: #FDE047;
+  --nova-accent-text: #FDE047;
+  --nova-accent-on-solid: #422006;
+  --nova-accent-soft: rgba(250, 204, 21, 0.18);
+  --nova-accent-border: rgba(249, 115, 22, 0.46);
+  --nova-accent-secondary: #FB923C;
+  --nova-accent-tertiary: #F472B6;
+  --nova-accent-glow: rgba(250, 204, 21, 0.26);
 }
 
 @layer base {
@@ -605,175 +797,290 @@ html.dark .nova-glass-glow:focus-within {
 }
 
 /* ============================================================================
-   Frosted Blur-Glass Bottom Chat Bar (Zero Hairline Artifacts / Zero Interior Glow)
-   Sits cleanly over the moving velvety bottom atmospheric fog (.nova-chat-bottom-fog)
+   Floating Liquid-Glass Bottom Chat Bar (High-Transparency Frosted Blur + Subtle Edge Glow)
+   Floats cleanly above the chat stream & moving bottom atmospheric fog
    ============================================================================ */
 .nova-composer-raised {
   position: relative;
   background: transparent;
   background-clip: padding-box;
-  border: 1px solid color-mix(in srgb, var(--nova-accent) 24%, rgba(15, 23, 42, 0.10));
+  border: 1px solid color-mix(in srgb, var(--nova-accent) 18%, rgba(255, 255, 255, 0.78));
   box-shadow:
-    0 8px 24px -10px rgba(15, 23, 42, 0.14),
-    0 0 16px -4px color-mix(in srgb, var(--nova-accent) 24%, transparent);
-  transition: border-color 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 200ms cubic-bezier(0.22, 1, 0.36, 1);
+    0 14px 32px -10px rgba(15, 23, 42, 0.22),
+    0 4px 12px -4px rgba(15, 23, 42, 0.10),
+    0 0 12px -4px color-mix(in srgb, var(--nova-accent) 18%, transparent);
+  transition: border-color 200ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 html.dark .nova-composer-raised {
   background: transparent;
   background-clip: padding-box;
-  border: 1px solid color-mix(in srgb, var(--nova-accent) 26%, rgba(255, 255, 255, 0.14));
+  border: 1px solid color-mix(in srgb, var(--nova-accent) 18%, rgba(255, 255, 255, 0.22));
   box-shadow:
-    0 10px 28px -10px rgba(0, 0, 0, 0.55),
-    0 0 18px -4px color-mix(in srgb, var(--nova-accent) 28%, transparent);
+    0 18px 38px -10px rgba(0, 0, 0, 0.72),
+    0 6px 16px -6px rgba(0, 0, 0, 0.48),
+    0 0 14px -4px color-mix(in srgb, var(--nova-accent) 22%, transparent);
 }
 
+/* High-transparency pure frosted blur glass interior */
 .nova-composer-glass-bg {
-  background: rgba(255, 255, 255, 0.62);
-  -webkit-backdrop-filter: blur(12px) saturate(165%);
-  backdrop-filter: blur(12px) saturate(165%);
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.36) 0%,
+    rgba(255, 255, 255, 0.22) 100%
+  );
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  backdrop-filter: blur(22px) saturate(165%);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.85),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.36),
+    inset 1px 0 1px rgba(255, 255, 255, 0.28),
+    inset -1px 0 1px rgba(255, 255, 255, 0.28);
 }
 
 html.dark .nova-composer-glass-bg {
-  background: rgba(18, 22, 32, 0.56);
-  -webkit-backdrop-filter: blur(12px) saturate(165%);
-  backdrop-filter: blur(12px) saturate(165%);
+  background: linear-gradient(
+    180deg,
+    rgba(22, 26, 36, 0.30) 0%,
+    rgba(14, 18, 26, 0.22) 100%
+  );
+  -webkit-backdrop-filter: blur(22px) saturate(175%);
+  backdrop-filter: blur(22px) saturate(175%);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.22),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.09),
+    inset 1px 0 1px rgba(255, 255, 255, 0.07),
+    inset -1px 0 1px rgba(255, 255, 255, 0.07);
 }
 
 .nova-composer-raised:focus-within {
-  border-color: color-mix(in srgb, var(--nova-accent) 36%, rgba(15, 23, 42, 0.12));
+  border-color: color-mix(in srgb, var(--nova-accent) 34%, rgba(255, 255, 255, 0.84));
   box-shadow:
-    0 8px 24px -10px rgba(15, 23, 42, 0.16),
-    0 0 20px -4px color-mix(in srgb, var(--nova-accent) 32%, transparent);
+    0 16px 34px -10px rgba(15, 23, 42, 0.24),
+    0 4px 12px -4px rgba(15, 23, 42, 0.12),
+    0 0 16px -4px color-mix(in srgb, var(--nova-accent) 26%, transparent);
 }
 
 html.dark .nova-composer-raised:focus-within {
-  border-color: color-mix(in srgb, var(--nova-accent) 38%, rgba(255, 255, 255, 0.18));
+  border-color: color-mix(in srgb, var(--nova-accent) 32%, rgba(255, 255, 255, 0.28));
   box-shadow:
-    0 10px 28px -10px rgba(0, 0, 0, 0.60),
-    0 0 22px -4px color-mix(in srgb, var(--nova-accent) 36%, transparent);
+    0 18px 40px -10px rgba(0, 0, 0, 0.78),
+    0 6px 16px -6px rgba(0, 0, 0, 0.52),
+    0 0 18px -4px color-mix(in srgb, var(--nova-accent) 30%, transparent);
 }
 
 .nova-composer-working {
-  border-color: color-mix(in srgb, var(--nova-accent) 34%, rgba(15, 23, 42, 0.12));
+  border-color: color-mix(in srgb, var(--nova-accent) 36%, rgba(255, 255, 255, 0.84));
 }
 
 html.dark .nova-composer-working {
-  border-color: color-mix(in srgb, var(--nova-accent) 36%, rgba(255, 255, 255, 0.16));
+  border-color: color-mix(in srgb, var(--nova-accent) 34%, rgba(255, 255, 255, 0.26));
 }
 
-/* Inner circular subtle buttons inside bottom bar (+ and Mic) */
+/* Inner circular Liquid-Glass buttons inside bottom bar (+ and Mic) */
 .nova-composer-inner-btn {
-  background: transparent;
-  border: 1px solid transparent;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.34) 0%,
+    rgba(255, 255, 255, 0.18) 100%
+  );
+  border: 1px solid color-mix(in srgb, var(--nova-accent) 12%, rgba(15, 23, 42, 0.09));
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.78),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.24),
+    0 2px 6px -3px rgba(15, 23, 42, 0.12);
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
 }
 
 .nova-composer-inner-btn:hover {
-  background: rgba(15, 23, 42, 0.06);
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.52) 0%,
+    rgba(255, 255, 255, 0.30) 100%
+  );
+  border-color: color-mix(in srgb, var(--nova-accent) 24%, rgba(15, 23, 42, 0.12));
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.90),
+    0 0 10px -4px color-mix(in srgb, var(--nova-accent) 22%, transparent);
 }
 
 html.dark .nova-composer-inner-btn {
-  background: transparent;
-  border: 1px solid transparent;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.08) 0%,
+    rgba(255, 255, 255, 0.03) 100%
+  );
+  border: 1px solid color-mix(in srgb, var(--nova-accent) 12%, rgba(255, 255, 255, 0.18));
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.22),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.07),
+    0 4px 10px -4px rgba(0, 0, 0, 0.42);
 }
 
 html.dark .nova-composer-inner-btn:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(255, 255, 255, 0.06) 100%
+  );
+  border-color: color-mix(in srgb, var(--nova-accent) 24%, rgba(255, 255, 255, 0.26));
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.30),
+    0 0 10px -3px color-mix(in srgb, var(--nova-accent) 26%, transparent);
 }
 
-/* Detached circular Frosted Blur-Glass Live Voice / Send / Stop button */
+/* Detached circular Liquid-Glass Live Voice / Send / Stop orb */
 .nova-send-orb {
   position: relative;
   border-radius: 9999px;
   background-clip: padding-box;
-  -webkit-backdrop-filter: blur(12px) saturate(165%);
-  backdrop-filter: blur(12px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(185%);
+  backdrop-filter: blur(22px) saturate(185%);
   transform: translate3d(0, 0, 0);
   backface-visibility: hidden;
-  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease, box-shadow 200ms ease;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease, border-color 180ms ease, box-shadow 200ms ease;
 }
 
 .nova-send-orb-active,
 .nova-send-orb-live {
-  background: color-mix(in srgb, var(--nova-accent) 18%, rgba(255, 255, 255, 0.46));
+  background: radial-gradient(
+    130% 130% at 28% 18%,
+    rgba(255, 255, 255, 0.48) 0%,
+    color-mix(in srgb, var(--nova-accent) 12%, rgba(255, 255, 255, 0.26)) 56%,
+    color-mix(in srgb, var(--nova-accent) 14%, rgba(240, 244, 248, 0.20)) 100%
+  );
   color: var(--nova-accent-text);
-  border: 1px solid color-mix(in srgb, var(--nova-accent) 32%, rgba(15, 23, 42, 0.10));
+  border: 1px solid color-mix(in srgb, var(--nova-accent) 22%, rgba(255, 255, 255, 0.80));
   box-shadow:
-    0 6px 20px -8px rgba(15, 23, 42, 0.16),
-    0 0 14px -4px color-mix(in srgb, var(--nova-accent) 26%, transparent);
+    0 14px 30px -10px rgba(15, 23, 42, 0.22),
+    0 4px 10px -4px rgba(15, 23, 42, 0.10),
+    0 0 12px -4px color-mix(in srgb, var(--nova-accent) 22%, transparent),
+    inset 0 1.5px 1.5px rgba(255, 255, 255, 0.90),
+    inset 0 -1px 1.5px rgba(255, 255, 255, 0.40),
+    inset 1px 0 1.5px rgba(255, 255, 255, 0.32),
+    inset -1px 0 1.5px rgba(255, 255, 255, 0.32);
 }
 
 html.dark .nova-send-orb-active,
 html.dark .nova-send-orb-live {
-  background: color-mix(in srgb, var(--nova-accent) 26%, rgba(16, 22, 36, 0.44));
+  background: radial-gradient(
+    130% 130% at 30% 18%,
+    rgba(255, 255, 255, 0.10) 0%,
+    color-mix(in srgb, var(--nova-accent) 10%, rgba(24, 28, 38, 0.30)) 52%,
+    rgba(14, 18, 26, 0.34) 100%
+  );
   color: #FFFFFF;
-  border: 1px solid color-mix(in srgb, var(--nova-accent) 36%, rgba(255, 255, 255, 0.16));
+  border: 1px solid color-mix(in srgb, var(--nova-accent) 20%, rgba(255, 255, 255, 0.24));
   box-shadow:
-    0 8px 24px -8px rgba(0, 0, 0, 0.55),
-    0 0 16px -4px color-mix(in srgb, var(--nova-accent) 32%, transparent);
+    0 16px 34px -10px rgba(0, 0, 0, 0.72),
+    0 5px 14px -6px rgba(0, 0, 0, 0.48),
+    0 0 14px -4px color-mix(in srgb, var(--nova-accent) 24%, transparent),
+    inset 0 1.5px 1.5px rgba(255, 255, 255, 0.28),
+    inset 0 -1px 1.5px rgba(255, 255, 255, 0.12),
+    inset 1px 0 1.5px rgba(255, 255, 255, 0.10),
+    inset -1px 0 1.5px rgba(255, 255, 255, 0.10);
 }
 
-/* Soft moving ambient fog behind Xenosh reply area — pre-softened gradients (0 Gaussian blur pass = 60–120fps) */
+/* Surface-attached ambient wash grounded directly beneath Xenosh's reply header & prose (zero floating detached blob) */
 .nova-reply-fog {
   position: absolute;
-  top: -18px;
-  left: -28px;
-  width: min(460px, 94%);
-  height: 148px;
-  border-radius: 9999px;
+  top: -10px;
+  left: -16px;
+  right: -16px;
+  height: 112px;
   pointer-events: none;
   z-index: 0;
-  background:
-    radial-gradient(
-      52% 62% at 24% 44%,
-      color-mix(in srgb, var(--nova-accent) 18%, transparent) 0%,
-      color-mix(in srgb, var(--nova-accent) 8%, transparent) 42%,
-      transparent 76%
-    ),
-    radial-gradient(
-      50% 58% at 70% 52%,
-      color-mix(in srgb, var(--nova-accent-secondary) 14%, transparent) 0%,
-      color-mix(in srgb, var(--nova-accent-secondary) 6%, transparent) 44%,
-      transparent 78%
-    ),
-    radial-gradient(
-      48% 54% at 48% 58%,
-      color-mix(in srgb, var(--nova-accent-tertiary) 11%, transparent) 0%,
-      transparent 76%
-    );
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    rgba(0, 0, 0, 0.92) 22%,
+    rgba(0, 0, 0, 0.68) 62%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    rgba(0, 0, 0, 0.92) 22%,
+    rgba(0, 0, 0, 0.68) 62%,
+    transparent 100%
+  );
   opacity: 0;
-  transition: opacity 420ms ease;
+  transition: opacity 480ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-html.dark .nova-reply-fog {
+.nova-reply-fog::before {
+  content: '';
+  position: absolute;
+  inset: -12% -10%;
   background:
     radial-gradient(
-      52% 62% at 24% 44%,
-      color-mix(in srgb, var(--nova-accent) 24%, transparent) 0%,
-      color-mix(in srgb, var(--nova-accent) 10%, transparent) 42%,
-      transparent 76%
-    ),
-    radial-gradient(
-      50% 58% at 70% 52%,
-      color-mix(in srgb, var(--nova-accent-secondary) 20%, transparent) 0%,
-      color-mix(in srgb, var(--nova-accent-secondary) 8%, transparent) 44%,
+      46% 78% at 14% 26%,
+      color-mix(in srgb, var(--nova-accent) 16%, transparent) 0%,
+      color-mix(in srgb, var(--nova-accent) 7%, transparent) 46%,
       transparent 78%
     ),
     radial-gradient(
-      48% 54% at 48% 58%,
-      color-mix(in srgb, var(--nova-accent-tertiary) 14%, transparent) 0%,
+      44% 72% at 48% 34%,
+      color-mix(in srgb, var(--nova-accent-secondary) 12%, transparent) 0%,
+      color-mix(in srgb, var(--nova-accent-secondary) 5%, transparent) 48%,
+      transparent 78%
+    ),
+    radial-gradient(
+      38% 66% at 80% 28%,
+      color-mix(in srgb, var(--nova-accent-tertiary) 9%, transparent) 0%,
+      transparent 76%
+    );
+  will-change: transform, opacity;
+  backface-visibility: hidden;
+}
+
+html.dark .nova-reply-fog::before {
+  background:
+    radial-gradient(
+      46% 78% at 14% 26%,
+      color-mix(in srgb, var(--nova-accent) 22%, transparent) 0%,
+      color-mix(in srgb, var(--nova-accent) 9%, transparent) 46%,
+      transparent 78%
+    ),
+    radial-gradient(
+      44% 72% at 48% 34%,
+      color-mix(in srgb, var(--nova-accent-secondary) 17%, transparent) 0%,
+      color-mix(in srgb, var(--nova-accent-secondary) 7%, transparent) 48%,
+      transparent 78%
+    ),
+    radial-gradient(
+      38% 66% at 80% 28%,
+      color-mix(in srgb, var(--nova-accent-tertiary) 12%, transparent) 0%,
       transparent 76%
     );
 }
 
 .nova-reply-fog-active {
-  opacity: 0.82;
-  animation: nova-reply-fog-drift 3.1s ease-in-out infinite;
+  opacity: 0.92;
+}
+
+.nova-reply-fog-active::before {
+  animation: nova-reply-fog-surface-glide 5.2s ease-in-out infinite;
 }
 
 .nova-send-orb-active:hover,
 .nova-send-orb-live:hover {
-  transform: scale(1.03);
+  transform: scale(1.04);
+  box-shadow:
+    0 16px 32px -10px rgba(15, 23, 42, 0.24),
+    0 0 16px -4px color-mix(in srgb, var(--nova-accent) 28%, transparent),
+    inset 0 1.5px 1.5px rgba(255, 255, 255, 0.94),
+    inset 0 -1px 1.5px rgba(255, 255, 255, 0.45);
+}
+
+html.dark .nova-send-orb-active:hover,
+html.dark .nova-send-orb-live:hover {
+  box-shadow:
+    0 18px 36px -10px rgba(0, 0, 0, 0.78),
+    0 0 18px -4px color-mix(in srgb, var(--nova-accent) 32%, transparent),
+    inset 0 1.5px 1.5px rgba(255, 255, 255, 0.34),
+    inset 0 -1px 1.5px rgba(255, 255, 255, 0.14);
 }
 
 .nova-send-orb-active:active,
@@ -782,27 +1089,35 @@ html.dark .nova-reply-fog {
 }
 
 .nova-send-orb-idle {
-  background: rgba(255, 255, 255, 0.30);
-  border: 1px solid rgba(15, 23, 42, 0.10);
+  background: rgba(255, 255, 255, 0.24);
+  border: 1px solid rgba(15, 23, 42, 0.09);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.72);
   color: #A1A1AA;
 }
 
 html.dark .nova-send-orb-idle {
-  background: rgba(14, 20, 32, 0.35);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(22, 26, 36, 0.26);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.18);
   color: rgba(255, 255, 255, 0.45);
 }
 
 .nova-send-orb-stop {
   background: rgba(24, 24, 27, 0.14);
   color: #18181B;
-  border: 1.5px solid rgba(24, 24, 27, 0.35);
+  border: 1.5px solid rgba(24, 24, 27, 0.32);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.72),
+    0 8px 20px -8px rgba(15, 23, 42, 0.18);
 }
 
 html.dark .nova-send-orb-stop {
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(26, 30, 40, 0.34);
   color: #FFFFFF;
-  border: 1.5px solid rgba(255, 255, 255, 0.45);
+  border: 1.5px solid rgba(255, 255, 255, 0.34);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.26),
+    0 12px 26px -8px rgba(0, 0, 0, 0.66);
 }
 
 /* Subtle top header atmospheric fade */
@@ -824,26 +1139,68 @@ html.dark .nova-top-aura {
   );
 }
 
-/* Clean frosted glass header bars with subtle theme-tinted edge glow */
-.nova-header-glass {
+/* High-transparency Liquid-Glass floating buttons & header capsule with crisp specular rim + subtle edge glow */
+.nova-header-glass,
+.nova-liquid-glass-btn {
   position: relative;
-  background: rgba(255, 255, 255, 0.64);
-  -webkit-backdrop-filter: blur(12px) saturate(160%);
-  backdrop-filter: blur(12px) saturate(160%);
-  border: 1px solid color-mix(in srgb, var(--nova-accent) 18%, rgba(15, 23, 42, 0.08));
+  background: radial-gradient(
+    130% 130% at 28% 16%,
+    rgba(255, 255, 255, 0.48) 0%,
+    rgba(255, 255, 255, 0.26) 62%,
+    rgba(245, 247, 250, 0.20) 100%
+  );
+  -webkit-backdrop-filter: blur(22px) saturate(175%);
+  backdrop-filter: blur(22px) saturate(175%);
+  border: 1px solid color-mix(in srgb, var(--nova-accent) 14%, rgba(255, 255, 255, 0.78));
   box-shadow:
-    0 6px 18px -10px rgba(15, 23, 42, 0.12),
-    0 0 12px -5px color-mix(in srgb, var(--nova-accent) 20%, transparent);
+    0 10px 26px -10px rgba(15, 23, 42, 0.18),
+    0 0 0 0.5px rgba(15, 23, 42, 0.06),
+    0 0 10px -4px color-mix(in srgb, var(--nova-accent) 16%, transparent),
+    inset 0 1.5px 1.5px rgba(255, 255, 255, 0.90),
+    inset 0 -1px 1.5px rgba(255, 255, 255, 0.36),
+    inset 1px 0 1px rgba(255, 255, 255, 0.28),
+    inset -1px 0 1px rgba(255, 255, 255, 0.28);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms ease, box-shadow 200ms ease;
 }
 
-html.dark .nova-header-glass {
-  background: rgba(14, 20, 32, 0.56);
-  -webkit-backdrop-filter: blur(12px) saturate(160%);
-  backdrop-filter: blur(12px) saturate(160%);
-  border: 1px solid color-mix(in srgb, var(--nova-accent) 22%, rgba(255, 255, 255, 0.10));
+html.dark .nova-header-glass,
+html.dark .nova-liquid-glass-btn {
+  background: radial-gradient(
+    130% 130% at 30% 18%,
+    rgba(255, 255, 255, 0.09) 0%,
+    rgba(24, 28, 38, 0.28) 54%,
+    rgba(14, 18, 26, 0.32) 100%
+  );
+  -webkit-backdrop-filter: blur(22px) saturate(185%);
+  backdrop-filter: blur(22px) saturate(185%);
+  border: 1px solid color-mix(in srgb, var(--nova-accent) 15%, rgba(255, 255, 255, 0.22));
   box-shadow:
-    0 8px 20px -10px rgba(0, 0, 0, 0.65),
-    0 0 14px -5px color-mix(in srgb, var(--nova-accent) 24%, transparent);
+    0 12px 28px -10px rgba(0, 0, 0, 0.68),
+    0 0 12px -4px color-mix(in srgb, var(--nova-accent) 18%, transparent),
+    inset 0 1.5px 1.5px rgba(255, 255, 255, 0.26),
+    inset 0 -1px 1.5px rgba(255, 255, 255, 0.10),
+    inset 1px 0 1.5px rgba(255, 255, 255, 0.09),
+    inset -1px 0 1.5px rgba(255, 255, 255, 0.09);
+}
+
+.nova-header-glass:hover,
+.nova-liquid-glass-btn:hover {
+  border-color: color-mix(in srgb, var(--nova-accent) 26%, rgba(255, 255, 255, 0.86));
+  box-shadow:
+    0 12px 28px -10px rgba(15, 23, 42, 0.22),
+    0 0 14px -4px color-mix(in srgb, var(--nova-accent) 22%, transparent),
+    inset 0 1.5px 1.5px rgba(255, 255, 255, 0.94),
+    inset 0 -1px 1.5px rgba(255, 255, 255, 0.42);
+}
+
+html.dark .nova-header-glass:hover,
+html.dark .nova-liquid-glass-btn:hover {
+  border-color: color-mix(in srgb, var(--nova-accent) 26%, rgba(255, 255, 255, 0.30));
+  box-shadow:
+    0 14px 30px -10px rgba(0, 0, 0, 0.74),
+    0 0 15px -4px color-mix(in srgb, var(--nova-accent) 26%, transparent),
+    inset 0 1.5px 1.5px rgba(255, 255, 255, 0.32),
+    inset 0 -1px 1.5px rgba(255, 255, 255, 0.14);
 }
 
 /* Ultra-transparent luminous glowing circular Mic ring for Live Voice Mode */
@@ -881,21 +1238,34 @@ html.dark .nova-header-glass {
     inset 0 1.5px 2px rgba(255, 255, 255, 0.9);
 }
 
-/* Gemini-style wide, velvety, smoothly moving atmospheric fog behind the bottom chat bar */
+/* Silky, surface-bonded bottom atmospheric fog anchored flush to the bottom screen edge */
 .nova-chat-bottom-fog {
   overflow: hidden;
   contain: strict;
   transform: translate3d(0, 0, 0);
   backface-visibility: hidden;
-  -webkit-mask-image: linear-gradient(to top, #000 0%, #000 58%, transparent 100%);
-  mask-image: linear-gradient(to top, #000 0%, #000 58%, transparent 100%);
+  -webkit-mask-image: linear-gradient(
+    to top,
+    #000 0%,
+    rgba(0, 0, 0, 0.92) 28%,
+    rgba(0, 0, 0, 0.48) 62%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to top,
+    #000 0%,
+    rgba(0, 0, 0, 0.92) 28%,
+    rgba(0, 0, 0, 0.48) 62%,
+    transparent 100%
+  );
+  transition: opacity 400ms ease;
 }
 
 .nova-chat-bottom-fog::before,
 .nova-chat-bottom-fog::after {
   content: '';
   position: absolute;
-  inset: -26% -28% -30% -28%;
+  inset: -14% -22% -18% -22%;
   pointer-events: none;
   will-change: transform, opacity;
   backface-visibility: hidden;
@@ -904,73 +1274,82 @@ html.dark .nova-header-glass {
 .nova-chat-bottom-fog::before {
   background:
     radial-gradient(
-      38% 66% at 24% 84%,
-      color-mix(in srgb, var(--nova-accent) 42%, transparent) 0%,
-      color-mix(in srgb, var(--nova-accent) 18%, transparent) 42%,
-      transparent 74%
+      44% 76% at 20% 96%,
+      color-mix(in srgb, var(--nova-accent) 52%, transparent) 0%,
+      color-mix(in srgb, var(--nova-accent) 32%, transparent) 32%,
+      color-mix(in srgb, var(--nova-accent) 13%, transparent) 58%,
+      transparent 82%
     ),
     radial-gradient(
-      36% 64% at 76% 86%,
-      color-mix(in srgb, var(--nova-accent-secondary) 36%, transparent) 0%,
-      color-mix(in srgb, var(--nova-accent-secondary) 14%, transparent) 44%,
-      transparent 76%
+      42% 74% at 80% 96%,
+      color-mix(in srgb, var(--nova-accent-secondary) 48%, transparent) 0%,
+      color-mix(in srgb, var(--nova-accent-secondary) 28%, transparent) 34%,
+      color-mix(in srgb, var(--nova-accent-secondary) 11%, transparent) 60%,
+      transparent 84%
     );
-  animation: nova-bottom-fog-drift-a 4.4s ease-in-out infinite;
+  animation: nova-bottom-fog-drift-a 8.8s ease-in-out infinite;
 }
 
 .nova-chat-bottom-fog::after {
   background:
     radial-gradient(
-      42% 70% at 50% 90%,
-      color-mix(in srgb, var(--nova-accent-tertiary) 36%, transparent) 0%,
-      color-mix(in srgb, var(--nova-accent-tertiary) 14%, transparent) 44%,
-      transparent 76%
+      50% 80% at 50% 100%,
+      color-mix(in srgb, var(--nova-accent-tertiary) 46%, transparent) 0%,
+      color-mix(in srgb, var(--nova-accent-tertiary) 26%, transparent) 36%,
+      color-mix(in srgb, var(--nova-accent-tertiary) 10%, transparent) 60%,
+      transparent 84%
     ),
     radial-gradient(
-      34% 62% at 68% 78%,
-      color-mix(in srgb, var(--nova-accent) 30%, transparent) 0%,
-      transparent 72%
+      38% 68% at 64% 90%,
+      color-mix(in srgb, var(--nova-accent) 34%, transparent) 0%,
+      color-mix(in srgb, var(--nova-accent) 14%, transparent) 46%,
+      transparent 78%
     );
-  animation: nova-bottom-fog-drift-b 5.6s ease-in-out infinite;
+  animation: nova-bottom-fog-drift-b 11.2s ease-in-out infinite;
 }
 
 html.dark .nova-chat-bottom-fog::before {
   background:
     radial-gradient(
-      38% 68% at 24% 84%,
-      color-mix(in srgb, var(--nova-accent) 56%, transparent) 0%,
-      color-mix(in srgb, var(--nova-accent) 24%, transparent) 42%,
-      transparent 76%
+      44% 78% at 20% 96%,
+      color-mix(in srgb, var(--nova-accent) 66%, transparent) 0%,
+      color-mix(in srgb, var(--nova-accent) 40%, transparent) 34%,
+      color-mix(in srgb, var(--nova-accent) 16%, transparent) 60%,
+      transparent 84%
     ),
     radial-gradient(
-      36% 66% at 76% 86%,
-      color-mix(in srgb, var(--nova-accent-secondary) 50%, transparent) 0%,
-      color-mix(in srgb, var(--nova-accent-secondary) 20%, transparent) 44%,
-      transparent 76%
+      42% 76% at 80% 96%,
+      color-mix(in srgb, var(--nova-accent-secondary) 62%, transparent) 0%,
+      color-mix(in srgb, var(--nova-accent-secondary) 36%, transparent) 36%,
+      color-mix(in srgb, var(--nova-accent-secondary) 14%, transparent) 60%,
+      transparent 84%
     );
 }
 
 html.dark .nova-chat-bottom-fog::after {
   background:
     radial-gradient(
-      42% 72% at 50% 90%,
-      color-mix(in srgb, var(--nova-accent-tertiary) 44%, transparent) 0%,
-      color-mix(in srgb, var(--nova-accent-tertiary) 18%, transparent) 44%,
-      transparent 78%
+      50% 82% at 50% 100%,
+      color-mix(in srgb, var(--nova-accent-tertiary) 54%, transparent) 0%,
+      color-mix(in srgb, var(--nova-accent-tertiary) 30%, transparent) 36%,
+      color-mix(in srgb, var(--nova-accent-tertiary) 12%, transparent) 62%,
+      transparent 86%
     ),
     radial-gradient(
-      34% 64% at 68% 78%,
-      color-mix(in srgb, var(--nova-accent) 38%, transparent) 0%,
-      transparent 74%
+      38% 70% at 64% 90%,
+      color-mix(in srgb, var(--nova-accent) 44%, transparent) 0%,
+      color-mix(in srgb, var(--nova-accent) 18%, transparent) 46%,
+      transparent 80%
     );
 }
 
+/* Smooth living acceleration anchored right to the bottom surface while Xenosh is replying */
 .nova-chat-bottom-fog-working::before {
-  animation-duration: 2.3s;
+  animation-duration: 4.8s;
 }
 
 .nova-chat-bottom-fog-working::after {
-  animation-duration: 2.9s;
+  animation-duration: 6.2s;
 }
 
 /* Rising luminous nocturnal aura for Live Voice Mode overlay */
@@ -1390,7 +1769,8 @@ html[data-reduced-motion="true"] *::after {
   .nova-typewriter-cursor,
   .nova-chat-bottom-fog::before,
   .nova-chat-bottom-fog::after,
-  .nova-reply-fog-active {
+  .nova-reply-fog-active,
+  .nova-reply-fog-active::before {
     animation: none !important;
   }
 }

@@ -450,14 +450,17 @@ export async function parseDocumentBuffer(
     }
   }
 
-  // 7. PDF DOCUMENTS (Lightweight pure-Node extraction + Gemini multimodal PDF fallback)
+  // 7. PDF DOCUMENTS (Gemini multimodal math/formula-aware PDF reading first + pure-Node fallback)
   if (mimetype === 'application/pdf' || ext === 'pdf') {
     try {
       const localParsed = extractPdfTextLightweight(buffer);
       let text = localParsed.text;
 
-      // If PDF uses embedded fonts/CID streams or scanned images where raw text is sparse, use Gemini PDF reading
-      if (text.length < 40 && size <= 15 * 1024 * 1024) {
+      // Prefer Gemini 2.5 Flash native multimodal PDF reading whenever available (<= 15MB)
+      // so printed/LaTeX/KaTeX math, physics, and chemistry formulas (fractions, integrals,
+      // roots, Greek symbols, subscripts/superscripts) and tables are transcribed accurately
+      // instead of getting mangled by raw PDF stream extraction.
+      if (size <= 15 * 1024 * 1024) {
         try {
           const gemini = getGeminiClient();
           if (gemini) {
@@ -472,13 +475,15 @@ export async function parseDocumentBuffer(
                     },
                   },
                   {
-                    text: 'Extract all readable text, headings, and tables cleanly from this PDF document verbatim. Preserve structure without adding commentary.',
+                    text:
+                      'Extract ALL readable text, headings, numbered points, tables, and EVERY mathematical, physics, or chemistry formula from this PDF verbatim. ' +
+                      'CRITICAL FORMULA RULE: Accurately transcribe every equation, fraction, square root, integral, summation, matrix, vector, Greek symbol, chemical equation, subscript, and superscript using clean standard LaTeX ($...$ for inline formulas and $$...$$ for display equations) so zero mathematical meaning is lost. Preserve exact structure without adding commentary.',
                   },
                 ],
               },
             });
             const aiText = response.text?.trim();
-            if (aiText && aiText.length > text.length) {
+            if (aiText && aiText.length >= Math.min(20, text.length)) {
               text = aiText;
             }
           }

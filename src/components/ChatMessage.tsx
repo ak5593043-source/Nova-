@@ -69,6 +69,96 @@ function extractPlainText(node: React.ReactNode): string {
   return '';
 }
 
+type TopicTone = 'formula' | 'important' | 'concept' | 'example' | 'warning' | 'topic' | 'neutral';
+
+function classifyTopicTone(rawText: string, allowGenericTopic = false): TopicTone {
+  const clean = (rawText || '').trim();
+  if (!clean) return 'neutral';
+
+  if (
+    /\b(formula|formulas|equation|equations|theorem|proof|derivation|identity|identities|law|rule|constant|si\s*unit|unit|reaction|chemical\s*equation)\b|सूत्र|समीकरण|प्रमेय|नियम|अभिक्रिया/i.test(
+      clean
+    )
+  ) {
+    return 'formula';
+  }
+  if (
+    /\b(important|key\s*points?|key\s*takeaway|takeaway|exam\s*tip|tip|note|remember|highlight|summary|conclusion|vvi|imp|shortcut|trick|must\s*know|board\s*exam)\b|महत्वपूर्ण|खास\s*बात|याद\s*रखें|निष्कर्ष|सारांश|जरूरी|मुख्य\s*बिंदु/i.test(
+      clean
+    )
+  ) {
+    return 'important';
+  }
+  if (
+    /\b(warning|caution|common\s*mistake|mistake|error|avoid|exception|limitation|limitations|disadvantage|disadvantages|cons|side\s*effects?|risk|don't)\b|सावधानी|गलती|अपवाद|सीमाएं|नुकसान|खतरा/i.test(
+      clean
+    )
+  ) {
+    return 'warning';
+  }
+  if (
+    /\b(example|examples|solution|solved|final\s*answer|answer|output|result|case\s*study|practical|application|applications|uses|benefits|pros|advantage|advantages)\b|उदाहरण|हल|उत्तर|परिणाम|उपयोग|फायदे|लाभ/i.test(
+      clean
+    )
+  ) {
+    return 'example';
+  }
+  if (
+    /\b(definition|meaning|concept|overview|introduction|what\s+is|mechanism|process|steps?|working|types?|classification|properties|features|structure|function|functions|difference|comparison|causes?|effects?)\b|परिभाषा|अर्थ|प्रकार|गुण|प्रक्रिया|चरण|संरचना|कार्य|अंतर|कारण/i.test(
+      clean
+    )
+  ) {
+    return 'concept';
+  }
+  // Point-by-point topic lead-ins like "Light Reaction:" or "Step 1:"
+  if (allowGenericTopic && clean.length <= 52 && /[:—–-]\s*$/.test(clean)) {
+    return 'topic';
+  }
+  return 'neutral';
+}
+
+const HEADING_TONE_CLASS: Record<TopicTone, string> = {
+  formula: 'text-violet-700 dark:text-violet-300',
+  important: 'text-amber-700 dark:text-amber-300',
+  concept: 'text-sky-700 dark:text-sky-300',
+  example: 'text-emerald-700 dark:text-emerald-300',
+  warning: 'text-rose-700 dark:text-rose-300',
+  topic: 'text-teal-700 dark:text-teal-300',
+  neutral: 'text-indigo-700 dark:text-indigo-300',
+};
+
+const STRONG_TONE_CLASS: Record<TopicTone, string> = {
+  formula:
+    'font-semibold text-violet-700 dark:text-violet-300 bg-violet-500/[0.09] dark:bg-violet-400/[0.14] rounded-md px-1.5 py-0.5',
+  important:
+    'font-semibold text-amber-800 dark:text-amber-300 bg-amber-500/[0.13] dark:bg-amber-400/[0.15] rounded-md px-1.5 py-0.5',
+  concept:
+    'font-semibold text-sky-700 dark:text-sky-300 bg-sky-500/[0.09] dark:bg-sky-400/[0.14] rounded-md px-1.5 py-0.5',
+  example:
+    'font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-500/[0.10] dark:bg-emerald-400/[0.14] rounded-md px-1.5 py-0.5',
+  warning:
+    'font-semibold text-rose-700 dark:text-rose-300 bg-rose-500/[0.10] dark:bg-rose-400/[0.14] rounded-md px-1.5 py-0.5',
+  topic: 'font-semibold text-teal-700 dark:text-teal-300',
+  neutral: 'font-semibold text-[#18181B] dark:text-white',
+};
+
+const BLOCKQUOTE_TONE_CLASS: Record<TopicTone, string> = {
+  formula:
+    'bg-violet-50/85 dark:bg-violet-950/35 border-violet-200/80 dark:border-violet-400/25 text-violet-950 dark:text-violet-100',
+  important:
+    'bg-amber-50/90 dark:bg-amber-950/35 border-amber-200/90 dark:border-amber-400/25 text-amber-950 dark:text-amber-100',
+  concept:
+    'bg-sky-50/85 dark:bg-sky-950/35 border-sky-200/80 dark:border-sky-400/25 text-sky-950 dark:text-sky-100',
+  example:
+    'bg-emerald-50/85 dark:bg-emerald-950/35 border-emerald-200/80 dark:border-emerald-400/25 text-emerald-950 dark:text-emerald-100',
+  warning:
+    'bg-rose-50/85 dark:bg-rose-950/35 border-rose-200/80 dark:border-rose-400/25 text-rose-950 dark:text-rose-100',
+  topic:
+    'bg-teal-50/80 dark:bg-teal-950/30 border-teal-200/80 dark:border-teal-400/25 text-teal-950 dark:text-teal-100',
+  neutral:
+    'bg-[#F5F5F4] dark:bg-[#15191E] border-[#E7E5E4] dark:border-[#252A32] text-[#3F3F46] dark:text-[#D4D4D8]',
+};
+
 const EXPLICIT_VISUAL_DIAGRAM_RE =
   /\b(diagram|diagrams|flowchart|flow\s*chart|sequence\s*diagram|mind\s*map|block\s*diagram|circuit\s+diagram|ray\s+diagram|architecture\s+diagram|system\s+diagram|er\s+diagram|bar\s*chart|pie\s*chart|line\s*chart|scatter\s*plot|chart|graph|plot|draw\s+(?:a|an|me)?\s*(?:diagram|chart|graph|flowchart|svg|circuit|map)|svg\s*(?:diagram|illustration)|show\s+(?:me\s+)?(?:a\s+|an\s+|the\s+)?(?:image|images|photo|photos|picture|pictures|diagram|diagrams|map|chart|visuals?)|with\s+(?:image|images|photo|photos|picture|pictures|diagram|diagrams|visuals?)|(?:image|images|photo|photos|picture|pictures|pic|pics|map|chart|diagram|visuals?)\s*(?:dikhao|dikha\s*do|bhejo|batao|banao|bana\s*do|ke\s*sath|saath|bhi|use\s*karo|chahiye|de\s*do)|visual(?:ize|ly\s+show|ly\s+explain|s?\s*dikhao)|tasveer|chitra)\b|डायग्राम|फ्लोचार्ट|ग्राफ|चार्ट|चित्र|तस्वीर|मैप\s*बना/i;
 
@@ -756,32 +846,58 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({
                         {children}
                       </li>
                     ),
-                    strong: ({ children }) => (
-                      <strong className="font-semibold text-[#18181B] dark:text-white">
-                        {children}
-                      </strong>
-                    ),
+                    strong: ({ children }) => {
+                      const plain = extractPlainText(children);
+                      const tone = plain.length <= 64 ? classifyTopicTone(plain, true) : 'neutral';
+                      return <strong className={STRONG_TONE_CLASS[tone]}>{children}</strong>;
+                    },
                     hr: () => <hr className="my-4 border-t border-[#E7E5E4]/80 dark:border-white/10" />,
-                    h1: ({ children }) => (
-                      <h1 className="text-[19px] font-semibold text-[#18181B] dark:text-white mt-5 first:mt-0 mb-2 tracking-tight">
-                        {children}
-                      </h1>
-                    ),
-                    h2: ({ children }) => (
-                      <h2 className="text-[17px] font-semibold text-[#18181B] dark:text-white mt-4 first:mt-0 mb-1.5 tracking-tight">
-                        {children}
-                      </h2>
-                    ),
-                    h3: ({ children }) => (
-                      <h3 className="text-[15.5px] font-semibold text-[#18181B] dark:text-white mt-3.5 first:mt-0 mb-1">
-                        {children}
-                      </h3>
-                    ),
-                    blockquote: ({ children }) => (
-                      <blockquote className="rounded-xl bg-[#F5F5F4] dark:bg-[#15191E] border border-[#E7E5E4] dark:border-[#252A32] px-4 py-2.5 my-3 text-[#52525B] dark:text-[#A1A1AA] italic">
-                        {children}
-                      </blockquote>
-                    ),
+                    h1: ({ children }) => {
+                      const tone = classifyTopicTone(extractPlainText(children));
+                      const colorCls =
+                        tone === 'neutral'
+                          ? 'text-sky-700 dark:text-sky-300'
+                          : HEADING_TONE_CLASS[tone];
+                      return (
+                        <h1
+                          className={`text-[19px] font-semibold mt-5 first:mt-0 mb-2.5 pb-1.5 border-b border-black/[0.07] dark:border-white/[0.09] tracking-tight ${colorCls}`}
+                        >
+                          {children}
+                        </h1>
+                      );
+                    },
+                    h2: ({ children }) => {
+                      const tone = classifyTopicTone(extractPlainText(children));
+                      return (
+                        <h2
+                          className={`text-[17px] font-semibold mt-4 first:mt-0 mb-1.5 tracking-tight ${HEADING_TONE_CLASS[tone]}`}
+                        >
+                          {children}
+                        </h2>
+                      );
+                    },
+                    h3: ({ children }) => {
+                      const tone = classifyTopicTone(extractPlainText(children));
+                      const colorCls =
+                        tone === 'neutral'
+                          ? 'text-teal-700 dark:text-teal-300'
+                          : HEADING_TONE_CLASS[tone];
+                      return (
+                        <h3 className={`text-[15.5px] font-semibold mt-3.5 first:mt-0 mb-1 ${colorCls}`}>
+                          {children}
+                        </h3>
+                      );
+                    },
+                    blockquote: ({ children }) => {
+                      const tone = classifyTopicTone(extractPlainText(children));
+                      return (
+                        <blockquote
+                          className={`rounded-xl border px-4 py-2.5 my-3 not-italic ${BLOCKQUOTE_TONE_CLASS[tone]}`}
+                        >
+                          {children}
+                        </blockquote>
+                      );
+                    },
                     table: ({ children }) => (
                       <div className="my-3.5 overflow-x-auto rounded-xl border border-[#E7E5E4] dark:border-[#252A32]">
                         <table className="w-full text-left border-collapse text-[14px]">{children}</table>

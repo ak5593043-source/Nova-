@@ -340,14 +340,14 @@ const ChatInputInner: React.FC<ChatInputProps> = ({
   return (
     <div
       style={{
-        paddingBottom:
+        bottom:
           !isAndroidApk && isKeyboardOpen
-            ? '8px'
-            : 'calc(max(env(safe-area-inset-bottom, 0px), var(--nova-nav-bar-bottom, 0px)) + 12px)',
+            ? '10px'
+            : 'calc(max(env(safe-area-inset-bottom, 0px), var(--nova-nav-bar-bottom, 0px)) + 20px)',
       }}
-      className="pointer-events-none absolute inset-x-0 bottom-0 z-30 w-full px-2.5 sm:px-4 pt-2"
+      className="pointer-events-none absolute inset-x-0 z-30 w-full px-3.5 sm:px-5 pt-2"
     >
-      <div className="mx-auto w-full max-w-[960px]">
+      <div className="mx-auto w-full max-w-[920px]">
         {/* Upload error notice */}
         {uploadError && (
           <div className="pointer-events-auto mb-2 flex items-center justify-between rounded-full bg-red-50/90 dark:bg-red-950/75 backdrop-blur-md border border-red-200 dark:border-red-900/60 px-4 py-1.5 text-xs text-red-700 dark:text-red-300 shadow-sm">

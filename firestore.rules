@@ -36,7 +36,9 @@ service cloud.firestore {
       return val is string && val.size() <= 20 && val in [
         'teal', 'rose', 'violet', 'ocean', 'emerald', 'amber',
         'coral', 'indigo', 'fuchsia', 'crimson', 'cyan', 'gold',
-        'aurora-mix', 'sunset-mix', 'neon-mix', 'ocean-prism', 'crimson-gold', 'cosmic-mix'
+        'electric-blue', 'magenta', 'lime', 'sky',
+        'aurora-mix', 'sunset-mix', 'neon-mix', 'ocean-prism', 'crimson-gold', 'cosmic-mix',
+        'gemini-aura', 'northern-lights', 'berry-blaze', 'solar-flare'
       ];
     }
 
@@ -235,11 +237,14 @@ service cloud.firestore {
         && isValidId(userId)
         && isOwner(userId)
         && isValidUserProfile(incoming(), userId)
-        && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
+        && (!('uid' in existing()) || incoming().uid == existing().uid)
+        && (
+          ('createdAt' in existing() && existing().createdAt is timestamp && incoming().createdAt == existing().createdAt)
+          || ((!('createdAt' in existing()) || !(existing().createdAt is timestamp)) && incoming().createdAt == request.time)
+        )
         && incoming().updatedAt == request.time
         && (
-          // Action: Update Profile, AI Routing, Personalization & Preferences
+          // Action 1: Update Profile, AI Routing, Personalization & Preferences
           incoming().diff(existing()).affectedKeys().hasOnly([
             'displayName', 'email', 'photoURL',
             'theme', 'accentColor', 'language', 'model',
@@ -254,6 +259,38 @@ service cloud.firestore {
             'chatLockPinHash', 'chatLockSecurityQuestion', 'chatLockSecurityAnswerHash',
             'updatedAt'
           ])
+          ||
+          // Action 2: Clean Schema Self-Healing (removes deprecated legacy fields while strictly validating full target schema)
+          (
+            incoming().diff(existing()).addedKeys().hasOnly([
+              'uid', 'displayName', 'email', 'photoURL',
+              'theme', 'accentColor', 'language', 'model',
+              'routingMode', 'reasoningMode', 'preferredProvider',
+              'responseLength', 'responseStyle', 'learningPreference',
+              'memoryEnabled', 'reducedMotion', 'showProviderSwitchNotice',
+              'activeCharacter', 'maleVoiceURI', 'femaleVoiceURI',
+              'voiceTone', 'voiceRate', 'voiceVolume',
+              'autoSpeak', 'webSearchDefault', 'customInstructions',
+              'memories', 'emotionalMode', 'emotionalTone',
+              'addressUserAs', 'appMode', 'offlineMode',
+              'chatLockPinHash', 'chatLockSecurityQuestion', 'chatLockSecurityAnswerHash',
+              'createdAt', 'updatedAt'
+            ])
+            && incoming().diff(existing()).changedKeys().hasOnly([
+              'displayName', 'email', 'photoURL',
+              'theme', 'accentColor', 'language', 'model',
+              'routingMode', 'reasoningMode', 'preferredProvider',
+              'responseLength', 'responseStyle', 'learningPreference',
+              'memoryEnabled', 'reducedMotion', 'showProviderSwitchNotice',
+              'activeCharacter', 'maleVoiceURI', 'femaleVoiceURI',
+              'voiceTone', 'voiceRate', 'voiceVolume',
+              'autoSpeak', 'webSearchDefault', 'customInstructions',
+              'memories', 'emotionalMode', 'emotionalTone',
+              'addressUserAs', 'appMode', 'offlineMode',
+              'chatLockPinHash', 'chatLockSecurityQuestion', 'chatLockSecurityAnswerHash',
+              'createdAt', 'updatedAt'
+            ])
+          )
         );
 
       allow delete: if isSignedIn() && isValidId(userId) && isOwner(userId);
