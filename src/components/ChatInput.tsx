@@ -169,16 +169,28 @@ export const ChatInput: React.FC<ChatInputProps> = ({
     };
   }, []);
 
-  // Gentle focus handling without fighting Android APK IME animations
+  // Auto-focus composer and open keyboard cleanly on app launch & New Chat
   useEffect(() => {
     if (disabled || suppressAutoFocus) return;
     firstTapConsumedRef.current = false;
     const isAndroidApk = typeof window !== 'undefined' && Boolean(window.NovaAndroidBridge);
 
-    // On web desktop/preview, place cursor smoothly on new chat; inside Android APK,
-    // wait for the user's explicit tap on the composer so IME never bounces unexpectedly.
     let rafId = 0;
-    if (!isAndroidApk) {
+    let t1: ReturnType<typeof setTimeout> | null = null;
+    let t2: ReturnType<typeof setTimeout> | null = null;
+
+    if (isAndroidApk) {
+      // Wait briefly for Android WebView layout & window focus, then focus + open native IME cleanly
+      t1 = setTimeout(() => {
+        focusComposerAndOpenKeyboard.current({ fromNative: false, trustedGesture: false });
+      }, 140);
+      t2 = setTimeout(() => {
+        const el = textareaRef.current;
+        if (el && document.activeElement !== el) {
+          focusComposerAndOpenKeyboard.current({ fromNative: false, trustedGesture: false });
+        }
+      }, 420);
+    } else {
       rafId = window.requestAnimationFrame(() => {
         focusComposerAndOpenKeyboard.current({ fromNative: false, trustedGesture: false });
       });
@@ -186,6 +198,8 @@ export const ChatInput: React.FC<ChatInputProps> = ({
 
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
+      if (t1) clearTimeout(t1);
+      if (t2) clearTimeout(t2);
     };
   }, [disabled, suppressAutoFocus, focusTrigger]);
 
@@ -313,7 +327,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
             {imageGenActive && (
               <div
                 data-testid="active-image-mode-chip"
-                className="nova-glass-surface nova-accent-soft flex items-center gap-2 rounded-full px-3 py-1 text-xs font-medium"
+                className="nova-glass-surface nova-accent-soft nova-pop-in flex items-center gap-2 rounded-full px-3 py-1 text-xs font-medium"
               >
                 <ImagePlus className="h-3.5 w-3.5 shrink-0" />
                 <span>Create Image</span>
@@ -447,7 +461,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
               {toolsOpen && (
                 <div
                   data-testid="composer-tools-popover"
-                  className="nova-glass-surface backdrop-blur-xl absolute bottom-13 left-0 z-40 w-60 rounded-2xl p-1.5 shadow-2xl space-y-0.5"
+                  className="nova-glass-surface nova-pop-in origin-bottom-left backdrop-blur-xl absolute bottom-13 left-0 z-40 w-60 rounded-2xl p-1.5 shadow-2xl space-y-0.5"
                 >
                   <button
                     type="button"

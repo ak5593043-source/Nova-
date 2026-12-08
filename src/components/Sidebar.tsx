@@ -110,16 +110,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <>
-      {isOpen && (
-        <div
-          className="fixed inset-0 z-40 bg-black/50 dark:bg-black/75 backdrop-blur-xs"
-          onClick={onClose}
-        />
-      )}
+      <div
+        aria-hidden={!isOpen}
+        className={`fixed inset-0 z-40 bg-black/50 dark:bg-black/75 backdrop-blur-xs transition-opacity duration-300 ease-out ${
+          isOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+        }`}
+        onClick={onClose}
+      />
 
       <aside
         data-testid="nova-sidebar"
-        className={`fixed inset-y-0 left-0 z-50 flex w-[296px] max-w-[86vw] flex-col border-r border-[#E7E5E4] dark:border-cyan-500/15 bg-[#F5F5F4] dark:bg-[#050A11] shadow-2xl transition-transform duration-200 ease-out ${
+        className={`fixed inset-y-0 left-0 z-50 flex w-[296px] max-w-[86vw] flex-col border-r border-[#E7E5E4] dark:border-cyan-500/15 bg-[#F5F5F4] dark:bg-[#050A11] shadow-2xl will-change-transform transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] ${
           isOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >

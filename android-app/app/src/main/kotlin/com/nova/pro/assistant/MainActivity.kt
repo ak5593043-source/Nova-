@@ -93,6 +93,8 @@ class MainActivity : AppCompatActivity() {
     private var globalLayoutListener: ViewTreeObserver.OnGlobalLayoutListener? = null
     private var nativeTts: TextToSpeech? = null
     private var isNativeTtsReady = false
+    private var hasTriggeredInitialKeyboard = false
+    private var pendingInitialKeyboard = false
 
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -449,6 +451,9 @@ class MainActivity : AppCompatActivity() {
                 injectRuntimeConfig(view)
                 flushPendingGoogleAuthToWeb()
                 notifyWebKeyboardState(lastImeVisible, lastNavBottomCssPx, lastImeBottomCssPx)
+                if (!hasTriggeredInitialKeyboard) {
+                    scheduleInitialKeyboardOpen()
+                }
             }
 
             override fun onReceivedError(
@@ -820,6 +825,26 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
+    private fun scheduleInitialKeyboardOpen() {
+        if (hasTriggeredInitialKeyboard || isFinishing || isDestroyed || !::webView.isInitialized) return
+        if (!hasWindowFocus()) {
+            pendingInitialKeyboard = true
+            return
+        }
+        hasTriggeredInitialKeyboard = true
+        pendingInitialKeyboard = false
+        webView.postDelayed({
+            if (isFinishing || isDestroyed || !::webView.isInitialized) return@postDelayed
+            webView.evaluateJavascript(
+                "(function(){try{if(typeof window.__novaFocusComposer==='function'){return JSON.stringify(window.__novaFocusComposer());}}catch(e){}return '{\"ok\":false}';})();"
+            ) { result ->
+                if (result != null && result.contains("\"ok\":true")) {
+                    showSoftKeyboard()
+                }
+            }
+        }, 180L)
+    }
+
     private fun showSoftKeyboard() {
         runOnUiThread {
             if (isFinishing || isDestroyed || !::webView.isInitialized) return@runOnUiThread
@@ -832,12 +857,12 @@ class MainActivity : AppCompatActivity() {
             val shown = imm?.showSoftInput(webView, InputMethodManager.SHOW_IMPLICIT) ?: false
             if (!shown) {
                 webView.postDelayed({
-                    if (!isFinishing && !isDestroyed && ::webView.isInitialized) {
+                    if (!isFinishing && !isDestroyed && ::webView.isInitialized && hasWindowFocus()) {
                         webView.requestFocus(View.FOCUS_DOWN)
                         WindowInsetsControllerCompat(window, webView).show(WindowInsetsCompat.Type.ime())
                         imm?.showSoftInput(webView, InputMethodManager.SHOW_IMPLICIT)
                     }
-                }, 180L)
+                }, 160L)
             }
         }
     }
@@ -861,8 +886,13 @@ class MainActivity : AppCompatActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && hasPageLoaded && !isGoogleSignInInProgress) {
-            flushPendingGoogleAuthToWeb()
+        if (hasFocus && hasPageLoaded) {
+            if (!isGoogleSignInInProgress) {
+                flushPendingGoogleAuthToWeb()
+            }
+            if (pendingInitialKeyboard && !hasTriggeredInitialKeyboard) {
+                scheduleInitialKeyboardOpen()
+            }
         }
     }
 

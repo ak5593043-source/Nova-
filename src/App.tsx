@@ -513,10 +513,31 @@ export default function App() {
     }
   }, [playVoiceGreetingAndListen]);
 
-  // Persist conversations locally per active account UID
+  // Persist conversations locally per active account UID (debounced during streaming to keep 60–120fps silky smooth)
+  const latestConversationsRef = useRef(conversations);
+  latestConversationsRef.current = conversations;
+  const latestUidRef = useRef<string | null>(cloudUser?.uid ?? null);
+  latestUidRef.current = cloudUser?.uid ?? null;
+
   useEffect(() => {
-    saveConversations(conversations, cloudUser?.uid ?? null);
-  }, [conversations, cloudUser?.uid]);
+    const delayMs = isStreaming ? 900 : 120;
+    const timer = window.setTimeout(() => {
+      saveConversations(latestConversationsRef.current, latestUidRef.current);
+    }, delayMs);
+    return () => window.clearTimeout(timer);
+  }, [conversations, cloudUser?.uid, isStreaming]);
+
+  useEffect(() => {
+    const flushNow = () => {
+      saveConversations(latestConversationsRef.current, latestUidRef.current);
+    };
+    window.addEventListener('pagehide', flushNow);
+    window.addEventListener('beforeunload', flushNow);
+    return () => {
+      window.removeEventListener('pagehide', flushNow);
+      window.removeEventListener('beforeunload', flushNow);
+    };
+  }, []);
 
   // Persist active ID locally per active account UID
   useEffect(() => {
@@ -535,28 +556,53 @@ export default function App() {
     }
   }, [conversations, activeId]);
 
+  const scrollRafRef = useRef<number>(0);
+  const showScrollBottomRef = useRef(false);
+
   const scrollToBottom = useCallback((smooth = true) => {
-    messagesEndRef.current?.scrollIntoView({
-      behavior: smooth ? 'smooth' : 'auto',
+    const container = chatContainerRef.current;
+    if (!container) return;
+    if (smooth) {
+      container.scrollTo({
+        top: container.scrollHeight,
+        behavior: 'smooth',
+      });
+      return;
+    }
+    if (scrollRafRef.current) return;
+    scrollRafRef.current = window.requestAnimationFrame(() => {
+      scrollRafRef.current = 0;
+      const el = chatContainerRef.current;
+      if (el) {
+        el.scrollTop = el.scrollHeight;
+      }
     });
   }, []);
 
   useEffect(() => {
-    if (isStreaming) {
+    return () => {
+      if (scrollRafRef.current) {
+        window.cancelAnimationFrame(scrollRafRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (isStreaming && !showScrollBottomRef.current) {
       scrollToBottom(false);
     }
   }, [activeConversation?.messages, isStreaming, scrollToBottom]);
 
-  const showScrollBottomRef = useRef(false);
-
-  const handleScroll = () => {
-    if (chatContainerRef.current) {
-      const { scrollTop, scrollHeight, clientHeight } = chatContainerRef.current;
-      const atBottom = scrollHeight - scrollTop - clientHeight < 100;
-      showScrollBottomRef.current = !atBottom;
-      setShowScrollBottom(!atBottom);
+  const handleScroll = useCallback(() => {
+    const el = chatContainerRef.current;
+    if (!el) return;
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 100;
+    const shouldShow = !atBottom;
+    if (showScrollBottomRef.current !== shouldShow) {
+      showScrollBottomRef.current = shouldShow;
+      setShowScrollBottom(shouldShow);
     }
-  };
+  }, []);
 
   const handleTypewriterProgress = useCallback(() => {
     if (!showScrollBottomRef.current) {
@@ -1961,7 +2007,7 @@ export default function App() {
         <div
           ref={chatContainerRef}
           onScroll={handleScroll}
-          className={`relative z-10 flex-1 min-h-0 overflow-x-hidden overflow-y-auto flex flex-col pt-[108px] sm:pt-[122px] ${
+          className={`nova-scroll-smooth relative z-10 flex-1 min-h-0 overflow-x-hidden overflow-y-auto flex flex-col pt-[108px] sm:pt-[122px] ${
             isKeyboardOpen ? 'pb-[84px]' : 'pb-[122px]'
           }`}
         >
@@ -2079,7 +2125,7 @@ export default function App() {
             <div className="flex flex-col py-2">
               {activeConversation.messages.map((message, idx) => (
                 <ChatMessage
-                  key={message.id ? `${message.id}-${idx}` : `msg-${idx}`}
+                  key={message.id || `msg-${idx}`}
                   message={message}
                   previousUserPrompt={
                     idx > 0 && activeConversation.messages[idx - 1]?.role === 'user'
@@ -2127,7 +2173,9 @@ export default function App() {
           <button
             onClick={() => scrollToBottom(true)}
             aria-label="Scroll to bottom"
-            className="nova-glass-surface absolute bottom-32 right-5 z-20 flex h-9 w-9 items-center justify-center rounded-full text-[#18181B] dark:text-white hover:scale-105 transition-transform cursor-pointer"
+            className={`nova-glass-surface nova-pop-in nova-press absolute ${
+              isKeyboardOpen ? 'bottom-24' : 'bottom-32'
+            } right-5 z-20 flex h-9 w-9 items-center justify-center rounded-full text-[#18181B] dark:text-white hover:scale-105 cursor-pointer`}
           >
             <ArrowDown className="h-4 w-4" />
           </button>

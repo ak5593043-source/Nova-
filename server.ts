@@ -1950,22 +1950,18 @@ ${visualList}
       }
     }
 
-    // 4a. Automatic Rich Multimodal Visuals (Mermaid.js Flowcharts, Chart.js Graphs, Sanitized SVG Diagrams, KaTeX)
-    const wantsRichVisualExplanation =
+    // 4a. Selective Rich Multimodal Visuals (Mermaid.js Flowcharts, Chart.js Graphs, Sanitized SVG Diagrams)
+    // Strictly activate ONLY when the user explicitly asks for a diagram, flowchart, chart, graph, plot, or visual illustration.
+    const explicitRichVisualRequest =
       !isVoiceMode &&
-      route.category !== 'simple' &&
       searchDecision.mode !== 'product' &&
-      (capabilityProfile.isStudy ||
-        capabilityProfile.isDataAnalysis ||
-        capabilityProfile.isDeepResearch ||
-        route.mathAnalysis.isMath ||
-        /\b(diagram|flowchart|flow\s*chart|chart|graph|plot|visual(?:ly|ize)?|architecture|workflow|lifecycle|how\s+does\s+.+\s+work|kaise\s+kaam\s+karta|explain\s+(?:in\s+detail|with\s+diagram|step\s*by\s*step)|compare|comparison|trend|growth|circuit|anatomy|structure\s+of|process\s+of|photosynthesis|heart|brain|algorithm|system\s+design|roadmap|timeline)\b|चित्र|डायग्राम|ग्राफ|चार्ट|फ्लोचार्ट|कैसे\s*काम\s*करता/i.test(
-          lastUserMessage
-        ));
+      /\b(diagram|diagrams|flowchart|flow\s*chart|sequence\s*diagram|mind\s*map|block\s*diagram|circuit\s*diagram|ray\s*diagram|architecture\s*diagram|system\s*diagram|er\s*diagram|bar\s*chart|pie\s*chart|line\s*chart|scatter\s*plot|chart|graph|plot|draw\s+(?:a|an|me)?\s*(?:diagram|chart|graph|flowchart|svg|circuit|map)|svg\s*(?:diagram|illustration)?|visual(?:ize|ly\s+show|ly\s+explain))\b|डायग्राम|फ्लोचार्ट|ग्राफ|चार्ट|चित्र\s*बना|मैप\s*बना/i.test(
+        lastUserMessage
+      );
 
-    if (wantsRichVisualExplanation) {
-      systemPrompt += `\n\nAUTOMATIC RICH MULTIMODAL VISUALS (ACTIVE — RENDERED NATIVELY IN UI):
-Your interface natively renders interactive diagrams, graphs, vector illustrations, and equations! Whenever a visual genuinely clarifies a complex concept, process, comparison, dataset, or science/math topic, automatically include ONE crisp visual block:
+    if (explicitRichVisualRequest) {
+      systemPrompt += `\n\nRICH MULTIMODAL VISUALS (USER EXPLICITLY REQUESTED A VISUAL — RENDERED NATIVELY IN UI):
+The user asked for a visual/diagram/chart. Include ONE crisp, accurate visual block that directly answers their request:
 1. **Flowcharts / Workflows / Architecture / Algorithms -> Mermaid.js** inside \`\`\`mermaid ... \`\`\` (use clean \`flowchart TD\` or \`sequenceDiagram\`, concise labels in quotes/brackets, no raw HTML).
 2. **Numeric Trends / Comparisons / Data / Math Plots -> Chart.js** inside \`\`\`chart ... \`\`\` with strict valid JSON:
    \`\`\`chart
@@ -1974,10 +1970,11 @@ Your interface natively renders interactive diagrams, graphs, vector illustratio
    (Supported types: \`line\`, \`bar\`, \`pie\`, \`doughnut\`, \`radar\`, \`polarArea\`, \`scatter\`.)
 3. **Educational Science / Anatomy / Physics / Geometry Diagrams -> Clean Vector SVG** inside \`\`\`svg ... \`\`\` with \`viewBox="0 0 640 360"\`, crisp shapes, arrows, and high-contrast readable labels (pure vector SVG only — no scripts or external image links).
 4. **Equations -> KaTeX** (\`$$ ... $$\` for block formulas, \`$...$\` for inline math).
-- NEVER draw ASCII/text box-art diagrams. Only include a visual when it genuinely adds clarity (skip visuals on short direct factual answers).`;
+- NEVER draw ASCII/text box-art diagrams.`;
     } else if (!wantVisualImages) {
-      systemPrompt += `\n\nVISUAL DIAGRAM DISCIPLINE:
-- Do NOT draw unsolicited ASCII/text diagrams, flowcharts, or box-art diagrams unless the user explicitly asks for one. Keep explanations clean, direct, and easy to read.`;
+      systemPrompt += `\n\nVISUAL DIAGRAM DISCIPLINE (STRICT):
+- Do NOT generate Mermaid flowcharts (\`\`\`mermaid), Chart.js JSON blocks (\`\`\`chart), SVG diagrams (\`\`\`svg), or ASCII/text box-art diagrams unless the user EXPLICITLY asks for a diagram, chart, graph, or flowchart.
+- Keep your reply clean, natural, direct, and easy to read (use KaTeX math notation only when writing mathematical or scientific formulas).`;
     }
 
     // 4b. Context-Aware Interactive Follow-Up Suggestions Protocol (non-voice substantive turns)

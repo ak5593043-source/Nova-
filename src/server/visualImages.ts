@@ -72,9 +72,6 @@ const CHAPTER_DIAGRAM_BOOST: Record<string, string[]> = {
   'molecular basis of inheritance': ['DNA double helix structure diagram', 'DNA replication fork diagram'],
 };
 
-const AUTO_HIGH_VISUAL_TOPIC_RE =
-  /\b(anatomy|human\s+(?:heart|brain|eye|ear|kidney|lungs|skeleton|digestive|nervous|circulatory)|photosynthesis|mitosis|meiosis|dna\s+(?:structure|double\s*helix)|bohr\s*(?:model|atom)|rutherford\s*(?:model|experiment)|ray\s+diagram|prism\s+refraction|convex\s+lens|concave\s+mirror|solar\s+system|water\s+cycle|carbon\s+cycle|nitrogen\s+cycle|volcano\s+structure|tectonic\s+plates|p-n\s*junction|carnot\s+engine|ac\s+generator|transformer\s+working|moving\s+coil\s+galvanometer|compound\s+microscope)\b/i;
-
 export interface VisualSearchIntent {
   mode: 'explicit' | 'auto' | 'none';
   maxImages: number;
@@ -101,18 +98,9 @@ export function resolveVisualSearchIntent(
     return { mode: 'none', maxImages: 0, minScore: 0 };
   }
 
-  // 1. User explicitly asked to see visuals/photos/diagrams -> search web and return up to 3 clean results
+  // Only fetch web reference images/diagrams when the user explicitly asks to see them
   if (EXPLICIT_IMAGE_OR_DIAGRAM_REQUEST_RE.test(q)) {
     return { mode: 'explicit', maxImages: 3, minScore: 18 };
-  }
-
-  // 2. Automatic visual aid ONLY for strongly visual scientific/anatomical/geographic concepts -> strictly 1-2 top picks
-  if (
-    !options.isCoding &&
-    !options.isPureMathEquation &&
-    (AUTO_HIGH_VISUAL_TOPIC_RE.test(q) || Boolean(understanding.academic.verifiedChapterTitle))
-  ) {
-    return { mode: 'auto', maxImages: 2, minScore: 44 };
   }
 
   return { mode: 'none', maxImages: 0, minScore: 0 };

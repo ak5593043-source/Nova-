@@ -331,7 +331,7 @@ const NovaWritingIndicator: React.FC<{
   );
 };
 
-export const ChatMessage: React.FC<ChatMessageProps> = ({
+const ChatMessageInner: React.FC<ChatMessageProps> = ({
   message,
   previousUserPrompt = '',
   isStreaming,
@@ -982,6 +982,20 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
     </div>
   );
 };
+
+export const ChatMessage = React.memo(ChatMessageInner, (prev, next) => {
+  if (prev.message !== next.message) return false;
+  if (prev.isStreaming !== next.isStreaming) return false;
+  if (prev.theme !== next.theme) return false;
+  if (prev.isLatestAssistant !== next.isLatestAssistant) return false;
+  if (prev.disableFollowUps !== next.disableFollowUps) return false;
+  if (prev.previousUserPrompt !== next.previousUserPrompt) return false;
+  const prevSpeaking = prev.activeSpeakingId === prev.message.id;
+  const nextSpeaking = next.activeSpeakingId === next.message.id;
+  if (prevSpeaking !== nextSpeaking) return false;
+  if (nextSpeaking && prev.playbackState !== next.playbackState) return false;
+  return true;
+});
 
 const CodeBlock: React.FC<{
   language: string;

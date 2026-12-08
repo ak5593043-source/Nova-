@@ -511,7 +511,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-xs p-0 sm:p-4"
+      className="nova-backdrop-fade fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-xs p-0 sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -520,7 +520,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label="Xenosh Settings"
-        className="flex h-[88dvh] sm:h-[640px] w-full sm:max-w-[520px] flex-col overflow-hidden rounded-t-3xl sm:rounded-2xl bg-[#FAFAF9] dark:bg-[#0D1117] border border-black/[0.08] dark:border-white/[0.1] shadow-2xl"
+        className="nova-modal-enter flex h-[88dvh] sm:h-[640px] w-full sm:max-w-[520px] flex-col overflow-hidden rounded-t-3xl sm:rounded-2xl bg-[#FAFAF9] dark:bg-[#0D1117] border border-black/[0.08] dark:border-white/[0.1] shadow-2xl"
       >
         {/* Clean ChatGPT-Style Modal Header */}
         <div className="flex shrink-0 items-center justify-between border-b border-black/[0.07] dark:border-white/[0.08] px-4 py-3.5">

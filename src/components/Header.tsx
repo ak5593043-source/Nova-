@@ -143,7 +143,7 @@ export const Header: React.FC<HeaderProps> = ({
               onClick={onOpenSidebar}
               aria-label="Open menu drawer"
               title="Menu"
-              className="nova-header-glass backdrop-blur-xl pointer-events-auto flex h-[40px] w-[40px] items-center justify-center rounded-full text-[#18181B] dark:text-white/95 hover:scale-[1.03] active:scale-95 transition-all cursor-pointer"
+              className="nova-header-glass nova-press backdrop-blur-xl pointer-events-auto flex h-[40px] w-[40px] items-center justify-center rounded-full text-[#18181B] dark:text-white/95 hover:scale-[1.03] cursor-pointer"
             >
               <Menu className="h-[19px] w-[19px]" strokeWidth={1.9} />
             </button>
@@ -160,7 +160,7 @@ export const Header: React.FC<HeaderProps> = ({
                 triggerHaptic(HAPTIC_PATTERNS.sendOrb);
                 setMenuOpen((prev) => !prev);
               }}
-              className="nova-header-glass backdrop-blur-xl inline-flex h-[40px] max-w-[calc(100vw-116px)] items-center gap-2 rounded-full pl-3.5 pr-3 text-[#18181B] dark:text-white hover:scale-[1.01] active:scale-[0.98] transition-all cursor-pointer"
+              className="nova-header-glass nova-press backdrop-blur-xl inline-flex h-[40px] max-w-[calc(100vw-116px)] items-center gap-2 rounded-full pl-3.5 pr-3 text-[#18181B] dark:text-white hover:scale-[1.01] cursor-pointer"
             >
               <span className="text-[13.5px] sm:text-[14px] font-bold tracking-tight whitespace-nowrap">
                 Xenosh 2.1 Pro
@@ -178,7 +178,7 @@ export const Header: React.FC<HeaderProps> = ({
               </span>
 
               <ChevronDown
-                className={`h-3.5 w-3.5 shrink-0 text-[#71717A] dark:text-slate-400 transition-transform duration-200 ${
+                className={`h-3.5 w-3.5 shrink-0 text-[#71717A] dark:text-slate-400 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                   menuOpen ? 'rotate-180' : ''
                 }`}
               />
@@ -188,7 +188,7 @@ export const Header: React.FC<HeaderProps> = ({
               <div
                 role="menu"
                 data-testid="nova-mode-dropdown"
-                className="absolute left-1/2 top-[48px] z-50 w-[286px] max-w-[calc(100vw-24px)] -translate-x-1/2 rounded-2xl border border-black/[0.08] dark:border-white/[0.12] bg-white/95 dark:bg-[#0B1220]/95 backdrop-blur-2xl p-1.5 shadow-[0_18px_48px_rgba(0,0,0,0.22)] dark:shadow-[0_20px_54px_rgba(0,0,0,0.65)]"
+                className="nova-dropdown-in absolute left-1/2 top-[48px] z-50 w-[286px] max-w-[calc(100vw-24px)] rounded-2xl border border-black/[0.08] dark:border-white/[0.12] bg-white/95 dark:bg-[#0B1220]/95 backdrop-blur-2xl p-1.5 shadow-[0_18px_48px_rgba(0,0,0,0.22)] dark:shadow-[0_20px_54px_rgba(0,0,0,0.65)]"
               >
                 <div className="px-3 pt-1.5 pb-2 border-b border-black/[0.06] dark:border-white/[0.08]">
                   <div className="text-[12px] font-bold tracking-tight text-[#18181B] dark:text-white">
@@ -258,7 +258,7 @@ export const Header: React.FC<HeaderProps> = ({
               onClick={onNewChat}
               aria-label="New conversation"
               title="New Chat"
-              className="nova-header-glass backdrop-blur-xl pointer-events-auto flex h-[40px] w-[40px] items-center justify-center rounded-full text-[#18181B] dark:text-white/95 hover:scale-[1.03] active:scale-95 transition-all cursor-pointer"
+              className="nova-header-glass nova-press backdrop-blur-xl pointer-events-auto flex h-[40px] w-[40px] items-center justify-center rounded-full text-[#18181B] dark:text-white/95 hover:scale-[1.03] cursor-pointer"
             >
               <SquarePen className="h-[17px] w-[17px]" strokeWidth={1.9} />
             </button>

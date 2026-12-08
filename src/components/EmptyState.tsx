@@ -19,7 +19,7 @@ export const EmptyState: React.FC<EmptyStateProps> = ({ userFirstName }) => {
       data-testid="nova-empty-state"
       className="relative flex flex-1 flex-col items-center justify-center px-5 sm:px-6 py-8 select-none"
     >
-      <div className="w-full max-w-[540px] flex flex-col items-center text-center">
+      <div className="nova-empty-enter w-full max-w-[540px] flex flex-col items-center text-center">
         <div className="inline-flex items-center gap-2 text-[11px] font-semibold tracking-[0.22em] uppercase nova-accent-text mb-2.5">
           <span>Xenosh 2.1 Pro</span>
         </div>

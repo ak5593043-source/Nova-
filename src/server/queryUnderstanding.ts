@@ -852,7 +852,7 @@ ${portalLinks}
     3. **Important Discoveries & Scientists** (where relevant, e.g., Rutherford, Bohr, Chadwick, Faraday)
     4. **Important Formulas & Derivations** (clean KaTeX math using $$...$$ and $...$, with explanations written as normal bullet text — NEVER inside fenced text code blocks or 4-space indented blocks)
     5. **Solved Examples / Numericals** (at least 1–2 clear step-by-step numericals when applicable)
-    6. **Real-World Applications & Visual Understanding** (explain using clear visual descriptions, comparison tables, and any visual diagrams shown above — NEVER draw crude ASCII art inside code blocks)
+    6. **Real-World Applications & Clear Comparisons** (explain using crisp real-world examples or a concise comparison table — NEVER draw unsolicited diagrams or ASCII art unless the user asks)
     7. **Exam-Important Points / Quick Revision Takeaways**
   - For a targeted follow-up question (like "Neutron kisne discover kiya?"), answer the exact question completely and clearly first, then add concise key context (year, experiment, properties, exam point) without rewriting the whole chapter.`);
     } else if (u.intent === 'deep_research' || u.intent === 'comparison' || u.intent === 'realtime_fact') {

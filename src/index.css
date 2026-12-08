@@ -589,15 +589,17 @@ html.dark .nova-glass-glow:focus-within {
    ============================================================================ */
 .nova-composer-raised {
   position: relative;
-  background: rgba(255, 255, 255, 0.52);
+  background: rgba(255, 255, 255, 0.56);
   background-clip: padding-box;
-  -webkit-backdrop-filter: blur(24px) saturate(190%);
-  backdrop-filter: blur(24px) saturate(190%);
+  -webkit-backdrop-filter: blur(20px) saturate(185%);
+  backdrop-filter: blur(20px) saturate(185%);
   border: 1px solid color-mix(in srgb, var(--nova-accent) 24%, rgba(15, 23, 42, 0.10));
   box-shadow:
     0 8px 24px -10px rgba(15, 23, 42, 0.14),
     0 0 16px -4px color-mix(in srgb, var(--nova-accent) 24%, transparent);
-  transition: border-color 180ms ease, box-shadow 200ms ease, background-color 180ms ease;
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
+  transition: border-color 200ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1), background-color 200ms ease;
 }
 
 html.dark .nova-composer-raised {
@@ -657,9 +659,11 @@ html.dark .nova-composer-inner-btn:hover {
   position: relative;
   border-radius: 9999px;
   background-clip: padding-box;
-  -webkit-backdrop-filter: blur(24px) saturate(190%);
-  backdrop-filter: blur(24px) saturate(190%);
-  transition: transform 140ms ease, background-color 180ms ease, box-shadow 180ms ease;
+  -webkit-backdrop-filter: blur(20px) saturate(185%);
+  backdrop-filter: blur(20px) saturate(185%);
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), background-color 200ms ease, box-shadow 220ms ease;
 }
 
 .nova-send-orb-active,
@@ -851,8 +855,9 @@ html.dark .nova-header-glass {
 /* Gemini-style wide, velvety, smoothly moving atmospheric fog behind the bottom chat bar */
 .nova-chat-bottom-fog {
   overflow: hidden;
-  contain: layout paint;
+  contain: strict;
   transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
   -webkit-mask-image: linear-gradient(to top, #000 0%, #000 58%, transparent 100%);
   mask-image: linear-gradient(to top, #000 0%, #000 58%, transparent 100%);
 }
@@ -864,6 +869,7 @@ html.dark .nova-header-glass {
   inset: -18% -18% -28% -18%;
   pointer-events: none;
   will-change: transform, opacity;
+  backface-visibility: hidden;
 }
 
 .nova-chat-bottom-fog::before {
@@ -878,8 +884,8 @@ html.dark .nova-header-glass {
       color-mix(in srgb, var(--nova-accent-secondary) 28%, transparent) 0%,
       transparent 72%
     );
-  filter: blur(32px);
-  animation: nova-bottom-fog-drift-a 6.8s ease-in-out infinite;
+  filter: blur(24px);
+  animation: nova-bottom-fog-drift-a 7.2s ease-in-out infinite;
 }
 
 .nova-chat-bottom-fog::after {
@@ -894,38 +900,38 @@ html.dark .nova-header-glass {
       color-mix(in srgb, var(--nova-accent) 24%, transparent) 0%,
       transparent 70%
     );
-  filter: blur(38px);
-  animation: nova-bottom-fog-drift-b 8.6s ease-in-out infinite;
+  filter: blur(26px);
+  animation: nova-bottom-fog-drift-b 9s ease-in-out infinite;
 }
 
 html.dark .nova-chat-bottom-fog::before {
   background:
     radial-gradient(
       70% 86% at 18% 86%,
-      color-mix(in srgb, var(--nova-accent) 46%, transparent) 0%,
+      color-mix(in srgb, var(--nova-accent) 44%, transparent) 0%,
       transparent 74%
     ),
     radial-gradient(
       68% 86% at 82% 88%,
-      color-mix(in srgb, var(--nova-accent-secondary) 40%, transparent) 0%,
+      color-mix(in srgb, var(--nova-accent-secondary) 38%, transparent) 0%,
       transparent 74%
     );
-  filter: blur(34px);
+  filter: blur(24px);
 }
 
 html.dark .nova-chat-bottom-fog::after {
   background:
     radial-gradient(
       74% 88% at 50% 94%,
-      color-mix(in srgb, var(--nova-accent-tertiary) 34%, transparent) 0%,
+      color-mix(in srgb, var(--nova-accent-tertiary) 32%, transparent) 0%,
       transparent 76%
     ),
     radial-gradient(
       58% 78% at 72% 82%,
-      color-mix(in srgb, var(--nova-accent) 32%, transparent) 0%,
+      color-mix(in srgb, var(--nova-accent) 30%, transparent) 0%,
       transparent 72%
     );
-  filter: blur(40px);
+  filter: blur(28px);
 }
 
 .nova-chat-bottom-fog-working::before {
@@ -1111,20 +1117,102 @@ html.dark .katex {
   color: #F4F4F5;
 }
 
-/* Subtle, calm message entrance and image generation shimmer */
+/* Silky GPU-composited spring motion system (60–120fps on Android WebView & Web) */
+.nova-scroll-smooth {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  touch-action: pan-y;
+}
+
 @keyframes nova-fade-up {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translate3d(0, 10px, 0) scale(0.988);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes nova-pop-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes nova-dropdown-in {
+  from {
+    opacity: 0;
+    transform: translate3d(-50%, -6px, 0) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0) scale(1);
+  }
+}
+
+@keyframes nova-modal-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 22px, 0) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes nova-backdrop-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
   }
 }
 
 .nova-msg-enter {
-  animation: nova-fade-up 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: nova-fade-up 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.nova-pop-in {
+  animation: nova-pop-in 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.nova-dropdown-in {
+  animation: nova-dropdown-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  transform-origin: top center;
+  will-change: transform, opacity;
+}
+
+.nova-modal-enter {
+  animation: nova-modal-enter 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.nova-backdrop-fade {
+  animation: nova-backdrop-fade 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.nova-empty-enter {
+  animation: nova-fade-up 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.nova-press {
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease, opacity 180ms ease;
+  backface-visibility: hidden;
+}
+
+.nova-press:active {
+  transform: scale(0.94);
 }
 
 .nova-img-shimmer {
@@ -1263,6 +1351,11 @@ html[data-reduced-motion="true"] *::after {
 
 @media (prefers-reduced-motion: reduce) {
   .nova-msg-enter,
+  .nova-pop-in,
+  .nova-dropdown-in,
+  .nova-modal-enter,
+  .nova-backdrop-fade,
+  .nova-empty-enter,
   .nova-shimmer-text,
   .nova-working-shine-text,
   .nova-working-shine-pill::after,

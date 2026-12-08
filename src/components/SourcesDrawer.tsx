@@ -64,12 +64,12 @@ export const SourcesDrawer: React.FC<SourcesDrawerProps> = ({ sources, onClose }
   return (
     <div
       data-testid="sources-drawer"
-      className="fixed inset-0 z-50 flex items-end sm:items-stretch sm:justify-end bg-black/45 dark:bg-black/65 backdrop-blur-xs"
+      className="nova-backdrop-fade fixed inset-0 z-50 flex items-end sm:items-stretch sm:justify-end bg-black/45 dark:bg-black/65 backdrop-blur-xs"
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:w-[390px] max-h-[82vh] sm:max-h-full sm:h-full flex flex-col rounded-t-3xl sm:rounded-none sm:rounded-l-3xl border-t sm:border-t-0 sm:border-l border-[#E7E5E4] dark:border-[#252A32] bg-white/95 dark:bg-[#12161C]/95 backdrop-blur-2xl shadow-2xl overflow-hidden text-[#18181B] dark:text-[#F4F4F5]"
+        className="nova-modal-enter w-full sm:w-[390px] max-h-[82vh] sm:max-h-full sm:h-full flex flex-col rounded-t-3xl sm:rounded-none sm:rounded-l-3xl border-t sm:border-t-0 sm:border-l border-[#E7E5E4] dark:border-[#252A32] bg-white/95 dark:bg-[#12161C]/95 backdrop-blur-2xl shadow-2xl overflow-hidden text-[#18181B] dark:text-[#F4F4F5]"
       >
         {/* Mobile grab handle */}
         <div className="flex justify-center pt-2.5 sm:hidden">
