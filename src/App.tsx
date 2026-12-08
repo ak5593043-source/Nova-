@@ -81,7 +81,7 @@ export default function App() {
     accentColor: AccentColor;
   } | null>(null);
 
-  const [input, setInput] = useState('');
+  const [clearInputSignal, setClearInputSignal] = useState(0);
   const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([]);
   const [isUploadingFile, setIsUploadingFile] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -408,7 +408,7 @@ export default function App() {
       if (text && text.trim()) {
         const spokenText = text.trim();
         lastInputModeRef.current = 'voice';
-        setInput('');
+        setClearInputSignal((n) => n + 1);
         setTimeout(() => {
           handleSendTrigger(spokenText, 'voice');
         }, 10);
@@ -639,7 +639,7 @@ export default function App() {
     stop();
     // Stay on a single clean New Conversation screen without creating empty duplicate items in history
     setActiveId(null);
-    setInput('');
+    setClearInputSignal((n) => n + 1);
     setAttachedFiles([]);
     setUploadError(null);
   };
@@ -702,7 +702,7 @@ export default function App() {
     setConversations([]);
     setActiveId(null);
     setUnlockedChatIds(new Set());
-    setInput('');
+    setClearInputSignal((n) => n + 1);
     setAttachedFiles([]);
     saveConversations([], activeAccountUidRef.current);
     saveActiveConversationId(null, activeAccountUidRef.current);
@@ -1838,7 +1838,7 @@ export default function App() {
 
   const handleSendTrigger = (customText?: string, source: 'voice' | 'text' = 'text') => {
     lastInputModeRef.current = source;
-    const textToSend = (customText !== undefined ? customText : input).trim();
+    const textToSend = (customText ?? '').trim();
     if (!textToSend && attachedFiles.length === 0) return;
 
     let convId = activeId;
@@ -1863,7 +1863,6 @@ export default function App() {
 
     const useImageGen = imageGenActive;
     const useAspect = imageAspectRatio;
-    setInput('');
     setAttachedFiles([]);
     setUploadError(null);
     setImageGenActive(false);
@@ -2183,10 +2182,9 @@ export default function App() {
 
         {/* Glowing Liquid-Glass Bottom Composer */}
         <ChatInput
-          input={input}
-          setInput={setInput}
-          onSend={() => handleSendTrigger(undefined, 'text')}
+          onSend={(text) => handleSendTrigger(text, 'text')}
           onStop={handleStop}
+          clearSignal={clearInputSignal}
           isStreaming={isStreaming}
           attachedFiles={attachedFiles}
           onAddFiles={handleAddFiles}

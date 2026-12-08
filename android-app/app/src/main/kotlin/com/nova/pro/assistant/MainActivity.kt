@@ -16,10 +16,12 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Base64
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
@@ -43,9 +45,9 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.credentials.ClearCredentialStateRequest
@@ -211,15 +213,14 @@ class MainActivity : AppCompatActivity() {
 
     private var lastImeVisible: Boolean = false
     private var lastNavBottomCssPx: Int = 0
-    private var isImeAnimating: Boolean = false
 
     /**
-     * Android 7–15 (targetSdk 35) Zero-Jump Edge-to-Edge & Soft Keyboard (IME) Resize:
-     * - Tracks `isImeAnimating` so OnApplyWindowInsetsListener NEVER prematurely snaps padding
-     *   to full IME height before WindowInsetsAnimationCompat.onProgress begins animating.
-     * - Subtracts `navInsets.bottom` from container bottom padding while ChatInput maintains a
-     *   constant `--nova-nav-bar-bottom + 12dp` bottom offset, eliminating the end-of-animation snap.
-     * - Restricts OnGlobalLayoutListener strictly to Android 7–10 (API < 30).
+     * Android 7–15 (targetSdk 35) Zero-Freeze Edge-to-Edge & Soft Keyboard (IME) Resize:
+     * - Applies container bottom padding ONCE per settled IME state (NEVER resizes Chromium WebView
+     *   60 times/sec inside WindowInsetsAnimationCompat.onProgress, which stalls the RenderThread
+     *   and freezes Gboard/IME on Android WebView).
+     * - Zero `isImeAnimating` lock so canceled IME gestures can never leave the keyboard stuck.
+     * - Consumes only the IME inset while passing system-bar/cutout insets cleanly to WebView.
      */
     private fun setupWindowInsetsAndKeyboardResize(container: View) {
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -234,90 +235,41 @@ class MainActivity : AppCompatActivity() {
             window.isStatusBarContrastEnforced = false
         }
 
-        fun applyInsetsToContainer(insets: WindowInsetsCompat, fromAnimationFrame: Boolean = false) {
+        ViewCompat.setOnApplyWindowInsetsListener(container) { _, insets ->
             val imeInsets = insets.getInsets(WindowInsetsCompat.Type.ime())
             val navInsets = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
             val imeBottomPx = imeInsets.bottom.coerceAtLeast(0)
             val navBottomPx = navInsets.bottom.coerceAtLeast(0)
             val imeVisible = insets.isVisible(WindowInsetsCompat.Type.ime()) && imeBottomPx > 0
 
-            // Subtract persistent nav inset so container padding + constant CSS bottom safe-area
-            // stays 1:1 locked to the top edge of the IME with zero jump or end-snap.
-            val targetContainerBottom = if (imeBottomPx > 0) {
+            val targetContainerBottom = if (imeVisible) {
                 (imeBottomPx - navBottomPx).coerceAtLeast(0)
             } else {
                 0
             }
 
-            if (container.paddingLeft != 0 ||
+            if (container.paddingBottom != targetContainerBottom ||
+                container.paddingLeft != 0 ||
                 container.paddingTop != 0 ||
-                container.paddingRight != 0 ||
-                container.paddingBottom != targetContainerBottom
+                container.paddingRight != 0
             ) {
                 container.setPadding(0, 0, 0, targetContainerBottom)
             }
 
-            // Push clean state updates to JS only when not mid-animation frame
-            if (!fromAnimationFrame) {
-                val density = resources.displayMetrics.density.coerceAtLeast(1f)
-                val imeCssPx = if (imeVisible) (imeBottomPx / density).toInt() else 0
-                val navCssPx = (navBottomPx / density).toInt().coerceIn(0, 72)
-                if (imeVisible != lastImeVisible || navCssPx != lastNavBottomCssPx || imeCssPx != lastImeBottomCssPx) {
-                    lastImeVisible = imeVisible
-                    lastNavBottomCssPx = navCssPx
-                    lastImeBottomCssPx = imeCssPx
-                    notifyWebKeyboardState(imeVisible, navCssPx, imeCssPx)
-                }
+            val density = resources.displayMetrics.density.coerceAtLeast(1f)
+            val imeCssPx = if (imeVisible) (imeBottomPx / density).toInt() else 0
+            val navCssPx = (navBottomPx / density).toInt().coerceIn(0, 72)
+            if (imeVisible != lastImeVisible || navCssPx != lastNavBottomCssPx || imeCssPx != lastImeBottomCssPx) {
+                lastImeVisible = imeVisible
+                lastNavBottomCssPx = navCssPx
+                lastImeBottomCssPx = imeCssPx
+                notifyWebKeyboardState(imeVisible, navCssPx, imeCssPx)
             }
+
+            WindowInsetsCompat.Builder(insets)
+                .setInsets(WindowInsetsCompat.Type.ime(), Insets.NONE)
+                .build()
         }
-
-        ViewCompat.setOnApplyWindowInsetsListener(container) { _, insets ->
-            // Do NOT snap container padding mid-animation; WindowInsetsAnimationCompat drives every frame smoothly.
-            if (!isImeAnimating) {
-                applyInsetsToContainer(insets, fromAnimationFrame = false)
-            }
-            WindowInsetsCompat.CONSUMED
-        }
-
-        // Smooth frame-by-frame native container lift on Android 11–15 (API 30–35)
-        ViewCompat.setWindowInsetsAnimationCallback(
-            container,
-            object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
-                override fun onPrepare(animation: WindowInsetsAnimationCompat) {
-                    if ((animation.typeMask and WindowInsetsCompat.Type.ime()) != 0) {
-                        isImeAnimating = true
-                    }
-                }
-
-                override fun onStart(
-                    animation: WindowInsetsAnimationCompat,
-                    bounds: WindowInsetsAnimationCompat.BoundsCompat
-                ): WindowInsetsAnimationCompat.BoundsCompat {
-                    if ((animation.typeMask and WindowInsetsCompat.Type.ime()) != 0) {
-                        isImeAnimating = true
-                    }
-                    return bounds
-                }
-
-                override fun onProgress(
-                    insets: WindowInsetsCompat,
-                    runningAnimations: MutableList<WindowInsetsAnimationCompat>
-                ): WindowInsetsCompat {
-                    applyInsetsToContainer(insets, fromAnimationFrame = true)
-                    return insets
-                }
-
-                override fun onEnd(animation: WindowInsetsAnimationCompat) {
-                    super.onEnd(animation)
-                    if ((animation.typeMask and WindowInsetsCompat.Type.ime()) != 0) {
-                        isImeAnimating = false
-                        ViewCompat.getRootWindowInsets(container)?.let {
-                            applyInsetsToContainer(it, fromAnimationFrame = false)
-                        }
-                    }
-                }
-            }
-        )
 
         // Legacy fallback strictly for Android 7–10 (API < 30) where WindowInsetsCompat.Type.ime() is unavailable
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
@@ -825,45 +777,99 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
-    private fun scheduleInitialKeyboardOpen() {
+    private fun scheduleInitialKeyboardOpen(attempt: Int = 0) {
         if (hasTriggeredInitialKeyboard || isFinishing || isDestroyed || !::webView.isInitialized) return
         if (!hasWindowFocus()) {
             pendingInitialKeyboard = true
             return
         }
-        hasTriggeredInitialKeyboard = true
         pendingInitialKeyboard = false
+        val delayMs = if (attempt == 0) 180L else 260L
         webView.postDelayed({
-            if (isFinishing || isDestroyed || !::webView.isInitialized) return@postDelayed
+            if (hasTriggeredInitialKeyboard || isFinishing || isDestroyed || !::webView.isInitialized) return@postDelayed
+            if (lastImeVisible) {
+                hasTriggeredInitialKeyboard = true
+                return@postDelayed
+            }
             webView.evaluateJavascript(
-                "(function(){try{if(typeof window.__novaFocusComposer==='function'){return JSON.stringify(window.__novaFocusComposer());}}catch(e){}return '{\"ok\":false}';})();"
-            ) { result ->
-                if (result != null && result.contains("\"ok\":true")) {
-                    showSoftKeyboard()
+                "(function(){try{if(typeof window.__novaFocusComposer==='function'){return window.__novaFocusComposer();}}catch(e){}return {ok:false};})();"
+            ) { rawResult ->
+                if (hasTriggeredInitialKeyboard || isFinishing || isDestroyed || !::webView.isInitialized) return@evaluateJavascript
+                try {
+                    val cleanJson = rawResult?.trim().orEmpty()
+                    val obj = if (cleanJson.startsWith("{")) JSONObject(cleanJson) else null
+                    val ok = obj?.optBoolean("ok", false) == true
+                    val cssX = obj?.optDouble("x", -1.0) ?: -1.0
+                    val cssY = obj?.optDouble("y", -1.0) ?: -1.0
+
+                    if (ok && cssX > 0.0 && cssY > 0.0) {
+                        hasTriggeredInitialKeyboard = true
+                        dispatchSyntheticComposerTap(cssX.toFloat(), cssY.toFloat())
+                    } else if (attempt < 6) {
+                        scheduleInitialKeyboardOpen(attempt + 1)
+                    }
+                } catch (_: Exception) {
+                    if (attempt < 6) {
+                        scheduleInitialKeyboardOpen(attempt + 1)
+                    }
                 }
             }
-        }, 180L)
+        }, delayMs)
+    }
+
+    /**
+     * Dispatches a single clean synthetic touch tap directly at the composer textarea's viewport
+     * coordinates so Chromium WebView treats it as an authentic user gesture, binds Android's
+     * InputConnection cleanly, and opens the soft keyboard reliably on cold launch.
+     */
+    private fun dispatchSyntheticComposerTap(cssX: Float, cssY: Float) {
+        runOnUiThread {
+            if (isFinishing || isDestroyed || !::webView.isInitialized || webView.width <= 0 || webView.height <= 0) {
+                return@runOnUiThread
+            }
+            val density = resources.displayMetrics.density.coerceAtLeast(1f)
+            val pxX = (cssX * density).coerceIn(8f, (webView.width - 8).toFloat())
+            val pxY = (cssY * density).coerceIn(8f, (webView.height - 8).toFloat())
+
+            webView.isFocusable = true
+            webView.isFocusableInTouchMode = true
+            if (!webView.hasFocus()) {
+                webView.requestFocus()
+            }
+
+            val downTime = SystemClock.uptimeMillis()
+            val downEvent = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, pxX, pxY, 0)
+            val upEvent = MotionEvent.obtain(downTime, downTime + 24L, MotionEvent.ACTION_UP, pxX, pxY, 0)
+            try {
+                webView.dispatchTouchEvent(downEvent)
+                webView.dispatchTouchEvent(upEvent)
+            } finally {
+                downEvent.recycle()
+                upEvent.recycle()
+            }
+
+            // Gentle safety nudge ONLY if IME didn't start opening after synthetic tap
+            webView.postDelayed({
+                if (!isFinishing && !isDestroyed && ::webView.isInitialized && hasWindowFocus() && !lastImeVisible) {
+                    val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                    WindowInsetsControllerCompat(window, webView).show(WindowInsetsCompat.Type.ime())
+                    imm?.showSoftInput(webView, InputMethodManager.SHOW_IMPLICIT)
+                }
+            }, 180L)
+        }
     }
 
     private fun showSoftKeyboard() {
         runOnUiThread {
-            if (isFinishing || isDestroyed || !::webView.isInitialized) return@runOnUiThread
+            if (isFinishing || isDestroyed || !::webView.isInitialized || lastImeVisible) return@runOnUiThread
             webView.isFocusable = true
             webView.isFocusableInTouchMode = true
-            webView.requestFocus(View.FOCUS_DOWN)
-
+            if (!webView.hasFocus()) {
+                webView.requestFocus()
+            }
             val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
             WindowInsetsControllerCompat(window, webView).show(WindowInsetsCompat.Type.ime())
-            val shown = imm?.showSoftInput(webView, InputMethodManager.SHOW_IMPLICIT) ?: false
-            if (!shown) {
-                webView.postDelayed({
-                    if (!isFinishing && !isDestroyed && ::webView.isInitialized && hasWindowFocus()) {
-                        webView.requestFocus(View.FOCUS_DOWN)
-                        WindowInsetsControllerCompat(window, webView).show(WindowInsetsCompat.Type.ime())
-                        imm?.showSoftInput(webView, InputMethodManager.SHOW_IMPLICIT)
-                    }
-                }, 160L)
-            }
+            imm?.showSoftInput(webView, InputMethodManager.SHOW_IMPLICIT)
         }
     }
 

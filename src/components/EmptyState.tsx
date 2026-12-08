@@ -9,7 +9,7 @@ interface EmptyStateProps {
  * - Pure typography-only minimal home canvas (no logo on the main screen).
  * - Zero cluttered pills, badges, or prompt card grids below the description.
  */
-export const EmptyState: React.FC<EmptyStateProps> = ({ userFirstName }) => {
+const EmptyStateInner: React.FC<EmptyStateProps> = ({ userFirstName }) => {
   const greeting = userFirstName
     ? `Hi ${userFirstName}, what can I help with?`
     : 'What can I help you with today?';
@@ -35,3 +35,5 @@ export const EmptyState: React.FC<EmptyStateProps> = ({ userFirstName }) => {
     </div>
   );
 };
+
+export const EmptyState = React.memo(EmptyStateInner);

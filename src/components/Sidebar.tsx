@@ -60,7 +60,7 @@ interface SidebarProps {
  * Phone PWA Install, Cloud Sync Account, Theme toggle, and Settings cleanly
  * on both desktop and mobile without any cluttered corner website icons.
  */
-export const Sidebar: React.FC<SidebarProps> = ({
+const SidebarInner: React.FC<SidebarProps> = ({
   isOpen,
   onClose,
   conversations,
@@ -112,7 +112,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     <>
       <div
         aria-hidden={!isOpen}
-        className={`fixed inset-0 z-40 bg-black/50 dark:bg-black/75 backdrop-blur-xs transition-opacity duration-300 ease-out ${
+        className={`fixed inset-0 z-40 bg-black/48 dark:bg-black/72 transition-opacity duration-250 ease-out ${
           isOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
         }`}
         onClick={onClose}
@@ -512,3 +512,5 @@ export const Sidebar: React.FC<SidebarProps> = ({
     </>
   );
 };
+
+export const Sidebar = React.memo(SidebarInner);

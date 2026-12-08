@@ -1,4 +1,4 @@
-import React, { useRef, useEffect, useLayoutEffect, useState } from 'react';
+import React, { useRef, useEffect, useState } from 'react';
 import {
   ArrowUp,
   Square,
@@ -26,10 +26,9 @@ import { requestNativeKeyboard } from '../utils/apiBase.ts';
 export type ImageAspectOption = '1:1' | '16:9' | '9:16';
 
 interface ChatInputProps {
-  input: string;
-  setInput: (val: string) => void;
-  onSend: () => void;
+  onSend: (text: string) => void;
   onStop: () => void;
+  clearSignal?: number;
   isStreaming: boolean;
   attachedFiles: AttachedFile[];
   onAddFiles: (files: FileList) => void;
@@ -57,15 +56,12 @@ interface ChatInputProps {
 
 /**
  * Glowing Transparent Liquid-Glass Bottom Composer + Separate Floating Action Orb.
- * - Ultra-clean pill: [+] Tools (Attach, Web Search, Thinking Mode, Create Image) + input + [Mic]
- * - Separate glowing right orb: shows Live Voice Mode when input is empty, and morphs into
- *   Send (↑) ONLY when the user has typed text or attached a file (or Stop ■ while streaming).
+ * Owns its own local draft text state so typing NEVER re-renders App.tsx or chat history.
  */
-export const ChatInput: React.FC<ChatInputProps> = ({
-  input,
-  setInput,
+const ChatInputInner: React.FC<ChatInputProps> = ({
   onSend,
   onStop,
+  clearSignal = 0,
   isStreaming,
   attachedFiles,
   onAddFiles,
@@ -90,11 +86,19 @@ export const ChatInput: React.FC<ChatInputProps> = ({
   focusTrigger,
   isKeyboardOpen = false,
 }) => {
+  const [input, setInput] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const [toolsOpen, setToolsOpen] = useState(false);
   const firstTapConsumedRef = useRef(false);
+
+  // Clear local draft when App signals New Chat / Clear All / Voice Send
+  useEffect(() => {
+    if (clearSignal > 0) {
+      setInput('');
+    }
+  }, [clearSignal]);
 
   const focusComposerAndOpenKeyboard = useRef<
     (opts?: { fromNative?: boolean; trustedGesture?: boolean }) => {
@@ -153,7 +157,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
     const rect = el.getBoundingClientRect();
     const visible = rect.width > 4 && rect.height > 4;
     return {
-      ok: visible && document.activeElement === el,
+      ok: visible,
       x: visible ? Math.round(rect.left + rect.width * 0.5) : undefined,
       y: visible ? Math.round(rect.top + rect.height * 0.5) : undefined,
     };
@@ -169,28 +173,23 @@ export const ChatInput: React.FC<ChatInputProps> = ({
     };
   }, []);
 
-  // Auto-focus composer and open keyboard cleanly on app launch & New Chat
+  // Coordinate initial focus without ever fighting Android's native synthetic-tap IME launch
+  const prevFocusTriggerRef = useRef<string | undefined>(focusTrigger);
   useEffect(() => {
+    const isTriggerChange = prevFocusTriggerRef.current !== focusTrigger;
+    prevFocusTriggerRef.current = focusTrigger;
     if (disabled || suppressAutoFocus) return;
     firstTapConsumedRef.current = false;
     const isAndroidApk = typeof window !== 'undefined' && Boolean(window.NovaAndroidBridge);
 
     let rafId = 0;
-    let t1: ReturnType<typeof setTimeout> | null = null;
-    let t2: ReturnType<typeof setTimeout> | null = null;
-
-    if (isAndroidApk) {
-      // Wait briefly for Android WebView layout & window focus, then focus + open native IME cleanly
-      t1 = setTimeout(() => {
+    if (!isAndroidApk) {
+      // On web browsers, focus textarea cleanly on mount & New Chat
+      rafId = window.requestAnimationFrame(() => {
         focusComposerAndOpenKeyboard.current({ fromNative: false, trustedGesture: false });
-      }, 140);
-      t2 = setTimeout(() => {
-        const el = textareaRef.current;
-        if (el && document.activeElement !== el) {
-          focusComposerAndOpenKeyboard.current({ fromNative: false, trustedGesture: false });
-        }
-      }, 420);
-    } else {
+      });
+    } else if (isTriggerChange && focusTrigger === 'new-chat') {
+      // Inside Android APK, MainActivity handles cold-launch synthetic tap; on explicit New Chat, focus gently
       rafId = window.requestAnimationFrame(() => {
         focusComposerAndOpenKeyboard.current({ fromNative: false, trustedGesture: false });
       });
@@ -198,13 +197,12 @@ export const ChatInput: React.FC<ChatInputProps> = ({
 
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
-      if (t1) clearTimeout(t1);
-      if (t2) clearTimeout(t2);
     };
   }, [disabled, suppressAutoFocus, focusTrigger]);
 
+  // Zero-jank textarea height sync: skips synchronous layout reflow completely on normal single-line typing
   const lastTextareaHeightRef = useRef<number>(36);
-  useLayoutEffect(() => {
+  useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
     const content = input || interimTranscript;
@@ -215,15 +213,24 @@ export const ChatInput: React.FC<ChatInputProps> = ({
       }
       return;
     }
-    const prevHeight = el.style.height;
-    el.style.height = 'auto';
-    const nextHeight = Math.max(36, Math.min(el.scrollHeight, 148));
-    if (nextHeight !== lastTextareaHeightRef.current) {
-      el.style.height = `${nextHeight}px`;
-      lastTextareaHeightRef.current = nextHeight;
-    } else {
-      el.style.height = prevHeight || `${nextHeight}px`;
+    // Fast path: short single-line input never overflows 36px — zero DOM reflow while typing!
+    if (!content.includes('\n') && content.length < 28 && lastTextareaHeightRef.current === 36) {
+      return;
     }
+    const rafId = window.requestAnimationFrame(() => {
+      const target = textareaRef.current;
+      if (!target) return;
+      const prevHeight = target.style.height;
+      target.style.height = 'auto';
+      const nextHeight = Math.max(36, Math.min(target.scrollHeight, 148));
+      if (nextHeight !== lastTextareaHeightRef.current) {
+        target.style.height = `${nextHeight}px`;
+        lastTextareaHeightRef.current = nextHeight;
+      } else {
+        target.style.height = prevHeight || `${nextHeight}px`;
+      }
+    });
+    return () => window.cancelAnimationFrame(rafId);
   }, [input, interimTranscript]);
 
   // Close Tools popover on outside click or Escape
@@ -245,13 +252,18 @@ export const ChatInput: React.FC<ChatInputProps> = ({
     };
   }, [toolsOpen]);
 
+  const submitCurrentMessage = () => {
+    const trimmed = input.trim();
+    if (isStreaming || isUploadingFile || (!trimmed && attachedFiles.length === 0)) return;
+    triggerHaptic(HAPTIC_PATTERNS.sendOrb);
+    setInput('');
+    onSend(trimmed);
+  };
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      if (!isStreaming && (input.trim() || attachedFiles.length > 0)) {
-        triggerHaptic(HAPTIC_PATTERNS.sendOrb);
-        onSend();
-      }
+      submitCurrentMessage();
     }
   };
 
@@ -308,7 +320,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
       <div className="mx-auto w-full max-w-[960px]">
         {/* Upload error notice */}
         {uploadError && (
-          <div className="pointer-events-auto mb-2 flex items-center justify-between rounded-full bg-red-50/90 dark:bg-red-950/75 backdrop-blur-xl border border-red-200 dark:border-red-900/60 px-4 py-1.5 text-xs text-red-700 dark:text-red-300 shadow-sm">
+          <div className="pointer-events-auto mb-2 flex items-center justify-between rounded-full bg-red-50/90 dark:bg-red-950/75 backdrop-blur-md border border-red-200 dark:border-red-900/60 px-4 py-1.5 text-xs text-red-700 dark:text-red-300 shadow-sm">
             <span className="truncate">{uploadError}</span>
             <button
               type="button"
@@ -461,7 +473,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
               {toolsOpen && (
                 <div
                   data-testid="composer-tools-popover"
-                  className="nova-glass-surface nova-pop-in origin-bottom-left backdrop-blur-xl absolute bottom-13 left-0 z-40 w-60 rounded-2xl p-1.5 shadow-2xl space-y-0.5"
+                  className="nova-glass-surface nova-pop-in origin-bottom-left absolute bottom-13 left-0 z-40 w-60 rounded-2xl p-1.5 shadow-2xl space-y-0.5"
                 >
                   <button
                     type="button"
@@ -605,11 +617,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
           ) : hasTypedOrAttached ? (
             <button
               type="button"
-              onClick={() => {
-                if (!canSend) return;
-                triggerHaptic(HAPTIC_PATTERNS.sendOrb);
-                onSend();
-              }}
+              onClick={submitCurrentMessage}
               disabled={!canSend}
               title="Send message"
               aria-label="Send message"
@@ -642,3 +650,5 @@ export const ChatInput: React.FC<ChatInputProps> = ({
     </div>
   );
 };
+
+export const ChatInput = React.memo(ChatInputInner);
