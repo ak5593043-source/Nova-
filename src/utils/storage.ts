@@ -76,9 +76,10 @@ export function loadSettings(accountId?: string | null): UserSettings {
     const parsed = JSON.parse(raw);
     const merged: UserSettings = { ...DEFAULT_SETTINGS, ...parsed };
 
-    // Auto-migrate stale legacy 8b default or removed OpenAI / Cerebras / Hugging Face models
+    // Auto-migrate stale legacy models
     if (
       merged.model === 'llama-3.1-8b-instant' ||
+      merged.model === 'llama-3.3-70b-versatile' ||
       merged.model === 'gpt-4o' ||
       merged.model === 'gpt-4o-mini' ||
       merged.model === 'o3-mini' ||
@@ -92,13 +93,11 @@ export function loadSettings(accountId?: string | null): UserSettings {
       merged.model = DEFAULT_SETTINGS.model;
     }
 
-    // Ensure preferredProvider only uses active engines (groq, openrouter, gemini, nvidia, mistral, pollinations, or auto)
+    // Ensure preferredProvider only uses the 4 active engines (gemini, groq, mistral, pollinations, or auto)
     if (
       merged.preferredProvider !== 'auto' &&
-      merged.preferredProvider !== 'groq' &&
-      merged.preferredProvider !== 'openrouter' &&
       merged.preferredProvider !== 'gemini' &&
-      merged.preferredProvider !== 'nvidia' &&
+      merged.preferredProvider !== 'groq' &&
       merged.preferredProvider !== 'mistral' &&
       merged.preferredProvider !== 'pollinations'
     ) {

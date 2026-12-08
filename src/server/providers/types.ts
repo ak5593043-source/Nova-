@@ -278,7 +278,7 @@ export function classifyProviderError(err: any): ClassifiedProviderError {
   if (
     status === 401 ||
     status === 403 ||
-    /API_KEY_INVALID|PERMISSION_DENIED|unauthorized|invalid api key|authentication/i.test(
+    /subscription|billing|payment required|upgrade plan|API_KEY_INVALID|PERMISSION_DENIED|unauthorized|invalid api key|authentication/i.test(
       rawMessage
     )
   ) {
@@ -286,13 +286,16 @@ export function classifyProviderError(err: any): ClassifiedProviderError {
       kind: 'auth',
       retryable: false,
       failoverable: true,
-      cooldownMs: 90_000,
+      cooldownMs: 180_000,
       message: rawMessage,
       httpStatus: status || 401,
     };
   }
 
-  if ((status && status >= 500) || /500|502|503|504|overloaded|internal error|unavailable/i.test(rawMessage)) {
+  if (
+    (status && status >= 500) ||
+    /500|502|503|504|overloaded|high demand|internal error|unavailable/i.test(rawMessage)
+  ) {
     return {
       kind: 'server_error',
       retryable: true,

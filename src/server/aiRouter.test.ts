@@ -2,8 +2,8 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { routeChatRequest, inferProviderFromModelId } from './aiRouter.ts';
 
-describe('Smart AI Auto Router 2.0 (Groq Fast Everyday · Gemini Complex/Long/Deep/Vision · Auto Failover)', () => {
-  it('routes simple greetings to Groq first with Gemini → Mistral → Pollinations automatic failover (no OpenRouter or NVIDIA)', () => {
+describe('Smart AI Auto Router 3.0 (Gemini Primary Multimodal · Groq Ultra-Fast · Mistral Fallback · Pollinations Image)', () => {
+  it('routes simple greetings to Groq ultra-fast first with Gemini → Mistral → Pollinations automatic failover', () => {
     const decision = routeChatRequest({
       messages: [{ role: 'user', content: 'Hello!' }],
       hasImages: false,
@@ -23,6 +23,34 @@ describe('Smart AI Auto Router 2.0 (Groq Fast Everyday · Gemini Complex/Long/De
       decision.candidates.some((c) => ['openrouter', 'nvidia'].includes(c.provider)),
       false
     );
+  });
+
+  it('routes general balanced explanations to Gemini primary first with Groq → Mistral → Pollinations backups', () => {
+    const decision = routeChatRequest({
+      messages: [{ role: 'user', content: 'Explain how photosynthesis works in plants with key stages' }],
+      hasImages: false,
+      routingMode: 'auto',
+      reasoningMode: 'balanced',
+    });
+
+    assert.equal(decision.candidates[0].provider, 'gemini');
+    assert.deepEqual(
+      decision.candidates.map((c) => c.provider),
+      ['gemini', 'groq', 'mistral', 'pollinations']
+    );
+  });
+
+  it('routes explicit fast mode to Groq first for instant answers', () => {
+    const decision = routeChatRequest({
+      messages: [{ role: 'user', content: 'Explain how photosynthesis works in plants' }],
+      hasImages: false,
+      routingMode: 'auto',
+      reasoningMode: 'fast',
+    });
+
+    assert.equal(decision.effectiveReasoningMode, 'fast');
+    assert.equal(decision.candidates[0].provider, 'groq');
+    assert.equal(decision.candidates[1].provider, 'gemini');
   });
 
   it('routes complex mathematics & physics reasoning to Gemini first with Groq → Mistral → Pollinations backups', () => {
@@ -113,7 +141,7 @@ describe('Smart AI Auto Router 2.0 (Groq Fast Everyday · Gemini Complex/Long/De
     assert.equal(longCtxDecision.candidates[1].provider, 'groq');
   });
 
-  it('routes image generation prompts or forced image mode to free AI Horde Image Provider', () => {
+  it('routes image generation prompts or forced image mode to Pollinations primary image engine', () => {
     const decision = routeChatRequest({
       messages: [{ role: 'user', content: 'A futuristic neon Tokyo street in rain 16:9' }],
       hasImages: false,
@@ -125,6 +153,7 @@ describe('Smart AI Auto Router 2.0 (Groq Fast Everyday · Gemini Complex/Long/De
     assert.equal(decision.category, 'image_gen');
     assert.equal(decision.imageGenAnalysis.isImageGen, true);
     assert.equal(decision.imageGenAnalysis.aspectRatio, '16:9');
+    assert.equal(decision.candidates[0].provider, 'pollinations');
   });
 
   it('honors preferredProvider=gemini while keeping automatic failover chain intact', () => {
@@ -196,7 +225,7 @@ describe('Smart AI Auto Router 2.0 (Groq Fast Everyday · Gemini Complex/Long/De
     assert.equal(voiceDecision.category, 'simple');
     assert.equal(voiceDecision.effectiveReasoningMode, 'fast');
     assert.equal(voiceDecision.candidates[0].provider, 'groq');
-    assert.equal(voiceDecision.candidates[0].model, 'llama-3.1-8b-instant');
+    assert.equal(voiceDecision.candidates[0].model, 'openai/gpt-oss-20b');
     assert.equal(voiceDecision.candidates[1].provider, 'gemini');
     assert.equal(voiceDecision.candidates[1].model, 'gemini-3.1-flash-lite');
     assert.equal(voiceDecision.candidates[2].provider, 'mistral');

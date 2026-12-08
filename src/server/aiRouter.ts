@@ -82,40 +82,41 @@ const ACTIVE_PROVIDERS = new Set<ProviderId>([
 
 function buildCandidatesForTier(
   tier: 'voice' | 'fast' | 'balanced' | 'reasoning' | 'vision',
-  primaryProvider: ProviderId = 'groq'
+  primaryProvider: ProviderId = 'gemini'
 ): ExecutionCandidate[] {
   const tierMap: Partial<Record<ProviderId, string>> = {
+    gemini:
+      tier === 'reasoning' || tier === 'vision'
+        ? 'gemini-4-hydrogen'
+        : 'gemini-3.1-flash-lite',
     groq:
       tier === 'vision'
         ? 'qwen/qwen3.8-27b'
-        : tier === 'voice'
-        ? 'llama-3.1-8b-instant'
-        : tier === 'fast'
+        : tier === 'voice' || tier === 'fast'
         ? 'openai/gpt-oss-20b'
         : 'openai/gpt-oss-120b',
-    gemini: tier === 'voice' ? 'gemini-3.1-flash-lite' : 'gemini-4-hydrogen',
     mistral: tier === 'vision' ? 'pixtral-12b-2409' : 'mistral-small-latest',
     pollinations: 'openai-fast',
   };
 
   // Automatic Free Multi-Engine Failover Order (only 1 engine executes; backups trigger ONLY on failure):
-  // - Fast / Everyday / Voice: Groq -> Gemini -> Mistral -> Pollinations
-  // - Vision / Complex Reasoning / Deep Research / Long Context: Gemini -> Groq -> Mistral -> Pollinations
+  // - Primary Intelligence / Multimodal / Balanced / Complex / Deep Research / Vision: Gemini -> Groq -> Mistral -> Pollinations
+  // - Fast / Simple / Live Voice: Groq -> Gemini -> Mistral -> Pollinations
   const baseOrder: ProviderId[] =
     tier === 'vision'
       ? ['gemini', 'groq', 'mistral']
-      : primaryProvider === 'gemini'
-      ? ['gemini', 'groq', 'mistral', 'pollinations']
-      : ['groq', 'gemini', 'mistral', 'pollinations'];
+      : primaryProvider === 'groq'
+      ? ['groq', 'gemini', 'mistral', 'pollinations']
+      : ['gemini', 'groq', 'mistral', 'pollinations'];
 
-  const safePrimary = ACTIVE_PROVIDERS.has(primaryProvider) ? primaryProvider : 'groq';
+  const safePrimary = ACTIVE_PROVIDERS.has(primaryProvider) ? primaryProvider : 'gemini';
   const prioritized = baseOrder.includes(safePrimary)
     ? [safePrimary, ...baseOrder.filter((p) => p !== safePrimary)]
     : baseOrder;
 
   return prioritized.map((provider) => ({
     provider,
-    model: tierMap[provider] || 'openai/gpt-oss-120b',
+    model: tierMap[provider] || 'gemini-4-hydrogen',
   }));
 }
 
@@ -164,14 +165,14 @@ export function routeChatRequest(input: SmartRouteInput): SmartRouteDecision {
       }
     : analyzeImageGenTask(messages, hasImages);
 
-  // 1. Image Generation Route (100% Free Zero-Key Multi-Engine: SD 3.5 Turbo → Z-Image Turbo → AI Horde)
+  // 1. Image Generation Route (100% Free Zero-Key: Pollinations Primary → SD 3.5 Turbo → Z-Image Turbo → AI Horde)
   if (imageGenAnalysis.isImageGen) {
     return {
       category: 'image_gen',
       effectiveReasoningMode: reasoningMode,
-      candidates: [{ provider: 'groq', model: 'sd35-turbo-free-image' }],
+      candidates: [{ provider: 'pollinations', model: 'pollinations-turbo-image' }],
       routingReason:
-        'Image generation detected → Free SD 3.5 Turbo (auto-failover: Z-Image Turbo → AI Horde)',
+        'Image generation detected → Pollinations Free HD (auto-failover: SD 3.5 Turbo → Z-Image Turbo → AI Horde)',
       recommendedTemperature: 0.7,
       codingAnalysis,
       mathAnalysis,
@@ -261,15 +262,15 @@ export function routeChatRequest(input: SmartRouteInput): SmartRouteDecision {
       ? 'fast'
       : 'balanced';
 
-  // 5. Smart Single-Target Primary Provider Selection
-  //    - Fast / Balanced / Emotional / Voice: Groq flagship first (ultra-low latency + expressive)
-  //    - Thinking / Pro / Deep Research / Long Context: Gemini flagship reasoning first
-  const shouldPreferGeminiForTask =
-    !isFastVoiceConversation &&
-    (isDeepResearch ||
-      isLongContext ||
-      effectiveReasoningMode === 'thinking' ||
-      effectiveReasoningMode === 'pro');
+  // 5. Smart AI Router 3.0 — Multimodal Primary vs Ultra-Fast Routing:
+  //    - Primary Intelligence, Multimodal, Balanced, Complex, Math, Hard Coding, Deep Research, PDF/Long-Context: Gemini first
+  //    - Ultra-Fast Responses (`fast` mode, simple greetings, Live Voice, quick coding snippets): Groq first
+  //    - Automatic Fallback Chain: Mistral -> Pollinations
+  const shouldPreferGroqForFastTask =
+    isFastVoiceConversation ||
+    effectiveReasoningMode === 'fast' ||
+    category === 'simple' ||
+    (category === 'coding' && !codingAnalysis.isHardCoding && !isLongContext && !isDeepResearch);
 
   const explicitProvider =
     preferredProvider && preferredProvider !== 'auto'
@@ -280,9 +281,9 @@ export function routeChatRequest(input: SmartRouteInput): SmartRouteDecision {
   let routingReason: string;
 
   if (routingMode === 'manual' && selectedModel && selectedModel !== 'auto') {
-    const rawTarget: ProviderId = explicitProvider || 'groq';
-    const targetProvider: ProviderId = ACTIVE_PROVIDERS.has(rawTarget) ? rawTarget : 'groq';
-    const normalizedModel = ACTIVE_PROVIDERS.has(rawTarget) ? selectedModel : 'openai/gpt-oss-120b';
+    const rawTarget: ProviderId = explicitProvider || 'gemini';
+    const targetProvider: ProviderId = ACTIVE_PROVIDERS.has(rawTarget) ? rawTarget : 'gemini';
+    const normalizedModel = ACTIVE_PROVIDERS.has(rawTarget) ? selectedModel : 'gemini-4-hydrogen';
     const fallbackChain = buildCandidatesForTier(tier, targetProvider).filter(
       (c) => c.provider !== targetProvider
     );
@@ -292,36 +293,36 @@ export function routeChatRequest(input: SmartRouteInput): SmartRouteDecision {
     const primaryProvider: ProviderId =
       preferredProvider && preferredProvider !== 'auto' && ACTIVE_PROVIDERS.has(preferredProvider)
         ? preferredProvider
-        : shouldPreferGeminiForTask
-        ? 'gemini'
-        : 'groq';
+        : shouldPreferGroqForFastTask
+        ? 'groq'
+        : 'gemini';
     candidates = buildCandidatesForTier(tier, primaryProvider);
 
     if (effectiveReasoningMode === 'pro') {
       routingReason =
-        'NOVA 2.1 Pro Flagship Mode → Gemini Pro Intelligence (auto-failover: Groq 120B → Mistral → Pollinations)';
+        'Xenosh Pro Mode → Gemini Primary Intelligence (auto-failover: Groq → Mistral → Pollinations)';
     } else if (effectiveReasoningMode === 'emotional') {
       routingReason =
-        'Emotional Companion Mode → Expressive High-EQ Engine (auto-failover: Gemini → Mistral → Pollinations)';
+        'Emotional Companion Mode → Gemini Expressive Engine (auto-failover: Groq → Mistral → Pollinations)';
     } else {
       const reasonMap: Record<RouteTaskCategory, string> = {
         simple: isFastVoiceConversation
           ? 'Voice mode → Ultra-Fast Groq Instant (auto-failover: Gemini → Mistral → Pollinations)'
-          : 'Fast everyday query → Groq (auto-failover: Gemini → Mistral → Pollinations)',
+          : 'Fast quick query → Groq (auto-failover: Gemini → Mistral → Pollinations)',
         complex: isDeepResearch
-          ? 'Deep research synthesis → Gemini Reasoning (auto-failover: Groq → Mistral → Pollinations)'
+          ? 'Deep research synthesis → Gemini Primary (auto-failover: Groq → Mistral → Pollinations)'
           : isLongContext
-          ? 'Long-context conversation → Gemini 1M Context (auto-failover: Groq → Mistral → Pollinations)'
-          : effectiveReasoningMode === 'thinking'
-          ? 'Complex reasoning → Gemini (auto-failover: Groq → Mistral → Pollinations)'
-          : 'Everyday balanced chat → Groq (auto-failover: Gemini → Mistral → Pollinations)',
+          ? 'Long-context / PDF analysis → Gemini 1M Context (auto-failover: Groq → Mistral → Pollinations)'
+          : effectiveReasoningMode === 'fast'
+          ? 'Fast mode → Groq Ultra-Fast (auto-failover: Gemini → Mistral → Pollinations)'
+          : 'Primary multimodal intelligence → Gemini (auto-failover: Groq → Mistral → Pollinations)',
         math_science:
-          'Math & Science reasoning → Gemini (auto-failover: Groq → Mistral → Pollinations)',
+          'Math & Science reasoning → Gemini Primary (auto-failover: Groq → Mistral → Pollinations)',
         coding: codingAnalysis.isHardCoding
-          ? 'Complex coding → Gemini Reasoning (auto-failover: Groq → Mistral → Pollinations)'
+          ? 'Complex coding → Gemini Primary (auto-failover: Groq → Mistral → Pollinations)'
           : 'Fast coding → Groq (auto-failover: Gemini → Mistral → Pollinations)',
         vision: 'Vision understanding → Gemini Multimodal (auto-failover: Groq → Mistral)',
-        image_gen: 'Image generation → Free SD 3.5 Turbo (auto-failover: Z-Image Turbo → AI Horde)',
+        image_gen: 'Image generation → Pollinations Free HD (auto-failover: SD 3.5 Turbo → Z-Image Turbo → AI Horde)',
       };
       routingReason = reasonMap[category];
     }

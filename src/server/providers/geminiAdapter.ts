@@ -45,8 +45,8 @@ const ALLOWED_GEMINI_MODELS = new Set(['gemini-4-hydrogen', 'gemini-3.1-flash-li
 export class GeminiProviderAdapter implements ProviderAdapter {
   readonly id = 'gemini' as const;
   readonly name = 'Google Gemini';
-  readonly role = 'backup' as const;
-  readonly engineRoleLabel = 'Priority #2 · Multimodal Vision & Reasoning';
+  readonly role = 'primary' as const;
+  readonly engineRoleLabel = 'Priority #1 · Primary Intelligence & Multimodal';
   readonly optional = false;
   readonly docsUrl = PROVIDER_DOCS_URLS.gemini;
   readonly supportsVision = true;
@@ -86,37 +86,44 @@ export class GeminiProviderAdapter implements ProviderAdapter {
       };
     }
 
-    const probeModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+    const probeModels = ['gemini-3.1-flash-lite', 'gemini-4-hydrogen'];
     let lastErr: any = null;
 
     for (const probeModel of probeModels) {
       try {
-        const modelInfo = await Promise.race([
-          gemini.models.get({ model: probeModel }),
+        const res = await Promise.race([
+          gemini.models.generateContent({
+            model: probeModel,
+            contents: 'Reply with OK only.',
+            config: { maxOutputTokens: 8 },
+          }),
           new Promise<never>((_, reject) =>
             setTimeout(
               () =>
                 reject(
-                  Object.assign(new Error('Google Gemini connection timed out (10s).'), {
+                  Object.assign(new Error('Google Gemini connection timed out (6s).'), {
                     status: 504,
                   })
                 ),
-              10_000
+              6_000
             )
           ),
         ]);
         const latencyMs = Date.now() - startedAt;
-        const displayName = modelInfo?.displayName || probeModel;
-        return {
-          ok: true,
-          latencyMs,
-          detail: `Connected (${displayName} + Vision ready)`,
-          httpStatus: 200,
-        };
+        const okText = String(res?.text || '').trim();
+        if (okText.length > 0) {
+          return {
+            ok: true,
+            latencyMs,
+            detail: `Working (${probeModel} + Vision ready)`,
+            httpStatus: 200,
+          };
+        }
       } catch (err: any) {
         lastErr = err;
         const status = Number(err?.status ?? err?.statusCode ?? 0);
-        if (status === 404) {
+        const msg = String(err?.message || '');
+        if (status === 404 || status === 503 || /high demand|overloaded|unavailable/i.test(msg)) {
           continue;
         }
         break;
@@ -133,8 +140,10 @@ export class GeminiProviderAdapter implements ProviderAdapter {
       latencyMs: Date.now() - startedAt,
       detail:
         status === 400 || status === 401 || status === 403 || /API_KEY_INVALID|PERMISSION_DENIED/i.test(clean)
-          ? 'Invalid or restricted Google AI Studio API key. Verify your key at aistudio.google.com/apikey.'
-          : clean,
+          ? 'Invalid or restricted Google AI Studio API key.'
+          : /high demand|overloaded|503/i.test(clean)
+          ? 'Temporarily busy (high demand on Gemini servers).'
+          : clean.slice(0, 140),
       httpStatus: status,
     };
   }
@@ -157,10 +166,18 @@ export class GeminiProviderAdapter implements ProviderAdapter {
     }
 
     const startedAt = Date.now();
-    const activeModel =
+    const requestedModel =
       params.model && ALLOWED_GEMINI_MODELS.has(params.model)
         ? params.model
-        : 'gemini-4-hydrogen';
+        : params.reasoningMode === 'thinking' || params.reasoningMode === 'pro'
+        ? 'gemini-4-hydrogen'
+        : 'gemini-3.1-flash-lite';
+
+    // Try requested Gemini model first, then automatically try the sibling Gemini model on 503/429/404 before failing over
+    const candidateModels =
+      requestedModel === 'gemini-4-hydrogen'
+        ? ['gemini-4-hydrogen', 'gemini-3.1-flash-lite']
+        : ['gemini-3.1-flash-lite', 'gemini-4-hydrogen'];
 
     const conversationText = params.messages
       .slice(-14)
@@ -184,8 +201,7 @@ export class GeminiProviderAdapter implements ProviderAdapter {
         }
       : conversationText;
 
-    // Gemini 4 Hydrogen supports LOW, MEDIUM, HIGH, XHIGH (never MINIMAL or deprecated sampling params)
-    // Use LOW for fast/balanced/emotional to keep time-to-first-token crisp, MEDIUM for thinking, HIGH for pro
+    // Gemini 4 Hydrogen supports LOW, MEDIUM, HIGH, XHIGH; omit thinkingConfig on flash-lite for crisp low latency
     const level =
       params.reasoningMode === 'pro'
         ? ThinkingLevel.HIGH
@@ -193,71 +209,90 @@ export class GeminiProviderAdapter implements ProviderAdapter {
         ? ThinkingLevel.MEDIUM
         : ThinkingLevel.LOW;
 
-    const config: Record<string, any> = {
-      systemInstruction: params.systemPrompt,
-      thinkingConfig: { thinkingLevel: level },
-    };
+    const connectTimeoutMs = 7_500;
+    let lastErr: any = null;
 
-    const connectTimeoutMs = 12_000;
-    let outputChars = 0;
+    for (let idx = 0; idx < candidateModels.length; idx++) {
+      const activeModel = candidateModels[idx];
+      const config: Record<string, any> =
+        activeModel === 'gemini-4-hydrogen'
+          ? {
+              systemInstruction: params.systemPrompt,
+              thinkingConfig: { thinkingLevel: level },
+            }
+          : {
+              systemInstruction: params.systemPrompt,
+            };
 
-    try {
-      const streamPromise = gemini.models.generateContentStream({
-        model: activeModel,
-        contents,
-        config,
-      });
+      let outputChars = 0;
 
-      const timeoutPromise = new Promise<never>((_, reject) => {
-        const timer = setTimeout(() => {
-          reject(
-            Object.assign(
-              new Error(`Gemini (${activeModel}) timed out waiting for response (${connectTimeoutMs}ms).`),
-              { status: 504 }
-            )
-          );
-        }, connectTimeoutMs);
-        streamPromise.finally(() => clearTimeout(timer)).catch(() => {});
-      });
+      try {
+        const streamPromise = gemini.models.generateContentStream({
+          model: activeModel,
+          contents,
+          config,
+        });
 
-      const stream = await Promise.race([streamPromise, timeoutPromise]);
-      const thinkFilter = new ThinkTagStreamFilter();
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          const timer = setTimeout(() => {
+            reject(
+              Object.assign(
+                new Error(`Gemini (${activeModel}) timed out waiting for response (${connectTimeoutMs}ms).`),
+                { status: 504 }
+              )
+            );
+          }, connectTimeoutMs);
+          streamPromise.finally(() => clearTimeout(timer)).catch(() => {});
+        });
 
-      for await (const chunk of stream) {
-        if (params.signal?.aborted) {
-          throw Object.assign(new Error('Request aborted'), { name: 'AbortError' });
-        }
-        const delta = chunk.text || '';
-        if (delta) {
-          const clean = thinkFilter.push(delta);
-          if (clean) {
-            outputChars += clean.length;
-            params.onDelta(clean);
+        const stream = await Promise.race([streamPromise, timeoutPromise]);
+        const thinkFilter = new ThinkTagStreamFilter();
+
+        for await (const chunk of stream) {
+          if (params.signal?.aborted) {
+            throw Object.assign(new Error('Request aborted'), { name: 'AbortError' });
+          }
+          const delta = chunk.text || '';
+          if (delta) {
+            const clean = thinkFilter.push(delta);
+            if (clean) {
+              outputChars += clean.length;
+              params.onDelta(clean);
+            }
           }
         }
-      }
 
-      const trailing = thinkFilter.flush();
-      if (trailing) {
-        outputChars += trailing.length;
-        params.onDelta(trailing);
-      }
+        const trailing = thinkFilter.flush();
+        if (trailing) {
+          outputChars += trailing.length;
+          params.onDelta(trailing);
+        }
 
-      if (outputChars === 0) {
-        throw new Error(`Gemini (${activeModel}) returned an empty stream.`);
-      }
+        if (outputChars === 0) {
+          throw new Error(`Gemini (${activeModel}) returned an empty stream.`);
+        }
 
-      return {
-        provider: 'gemini',
-        providerLabel: this.name,
-        model: activeModel,
-        outputChars,
-        latencyMs: Date.now() - startedAt,
-      };
-    } catch (err: any) {
-      // Let AIProviderManager cleanly fail over to Groq 120B / OpenAI Engine when Hydrogen is busy
-      classifyProviderError(err);
-      throw err;
+        return {
+          provider: 'gemini',
+          providerLabel: this.name,
+          model: activeModel,
+          outputChars,
+          latencyMs: Date.now() - startedAt,
+        };
+      } catch (err: any) {
+        lastErr = err;
+        if (outputChars > 0 || params.signal?.aborted) {
+          throw err;
+        }
+        const classified = classifyProviderError(err);
+        // On auth errors, no point trying a sibling Gemini model with the same key
+        if (classified.kind === 'auth') {
+          throw err;
+        }
+        // Otherwise try the sibling Gemini model before failing over to Groq/Mistral
+      }
     }
+
+    throw lastErr || new Error('Google Gemini is temporarily unavailable.');
   }
 }

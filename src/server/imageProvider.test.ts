@@ -21,14 +21,14 @@ function makeFakePngBuffer(size = 4096): Buffer {
   return buf;
 }
 
-describe('imageProvider — free zero-key multi-engine image pipeline', () => {
-  it('reports SD 3.5 Large Turbo, Z-Image Turbo, Pollinations Turbo, and AI Horde all configured with zero API keys', () => {
+describe('imageProvider — free zero-key multi-engine image pipeline (Pollinations Primary)', () => {
+  it('reports Pollinations Turbo primary + SD 3.5 Large Turbo, Z-Image Turbo, and AI Horde all configured with zero API keys', () => {
     const status = getImageProviderStatus();
-    assert.equal(status.primary.provider, 'sd35-turbo-image');
+    assert.equal(status.primary.provider, 'pollinations-image');
     assert.equal(status.primary.configured, true);
-    assert.equal(status.secondary.provider, 'z-image-turbo');
+    assert.equal(status.secondary.provider, 'sd35-turbo-image');
     assert.equal(status.secondary.configured, true);
-    assert.equal(status.tertiary.provider, 'pollinations-image');
+    assert.equal(status.tertiary.provider, 'z-image-turbo');
     assert.equal(status.tertiary.configured, true);
     assert.equal(status.quaternary.provider, 'aihorde-image');
     assert.equal(status.quaternary.configured, true);
@@ -78,12 +78,38 @@ describe('imageProvider — free zero-key multi-engine image pipeline', () => {
     assert.equal(parseGradioSseImageUrl(errSse, sdBase), null);
   });
 
-  it('uses SD 3.5 Large Turbo as fast primary engine when available', async () => {
+  it('uses Pollinations Turbo as primary engine when available', async () => {
+    const png = makeFakePngBuffer();
+    const fakeFetch: typeof fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith('https://image.pollinations.ai/prompt/')) {
+        return new Response(new Uint8Array(png), {
+          status: 200,
+          headers: { 'content-type': 'image/png', 'content-length': String(png.length) },
+        });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    }) as typeof fetch;
+
+    const result = await generateImageWithProvider(
+      { prompt: 'a glowing cyberpunk lotus in rain', aspectRatio: '16:9' },
+      { fetchFn: fakeFetch }
+    );
+    assert.equal(result.provider, 'pollinations-image');
+    assert.equal(result.images.length, 1);
+    assert.equal(result.images[0].mimeType, 'image/png');
+    assert.ok(result.images[0].dataUrl.startsWith('data:image/png;base64,'));
+  });
+
+  it('automatically fails over to SD 3.5 Large Turbo when Pollinations is unavailable', async () => {
     const webp = makeFakeWebpBuffer();
     const sdBase = 'https://stabilityai-stable-diffusion-3-5-large-turbo.hf.space';
 
     const fakeFetch: typeof fetch = (async (input: RequestInfo | URL) => {
       const url = String(input);
+      if (url.includes('image.pollinations.ai')) {
+        return new Response('Pollinations busy', { status: 503 });
+      }
       if (url === `${sdBase}/gradio_api/call/infer`) {
         return new Response(JSON.stringify({ event_id: 'ev1' }), { status: 200 });
       }
@@ -112,14 +138,14 @@ describe('imageProvider — free zero-key multi-engine image pipeline', () => {
     assert.ok(result.images[0].dataUrl.startsWith('data:image/webp;base64,'));
   });
 
-  it('automatically fails over to Z-Image Turbo when SD 3.5 Turbo is busy', async () => {
+  it('automatically fails over to Z-Image Turbo when Pollinations and SD 3.5 Turbo are busy', async () => {
     const png = makeFakePngBuffer();
     const sdBase = 'https://stabilityai-stable-diffusion-3-5-large-turbo.hf.space';
     const zBase = 'https://tongyi-mai-z-image-turbo.hf.space';
 
     const fakeFetch: typeof fetch = (async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.startsWith(sdBase)) {
+      if (url.includes('image.pollinations.ai') || url.startsWith(sdBase)) {
         return new Response('ZeroGPU busy', { status: 503 });
       }
       if (url === `${zBase}/gradio_api/call/generate`) {
@@ -149,7 +175,7 @@ describe('imageProvider — free zero-key multi-engine image pipeline', () => {
     assert.ok(result.images[0].dataUrl.startsWith('data:image/png;base64,'));
   });
 
-  it('automatically fails over to AI Horde when both SD 3.5 Turbo and Z-Image Turbo fail', async () => {
+  it('automatically fails over to AI Horde when Pollinations, SD 3.5 Turbo, and Z-Image Turbo fail', async () => {
     const webp = makeFakeWebpBuffer();
     const fakeFetch: typeof fetch = (async (input: RequestInfo | URL) => {
       const url = String(input);
@@ -195,6 +221,9 @@ describe('imageProvider — free zero-key multi-engine image pipeline', () => {
 
     const fakeFetch: typeof fetch = (async (input: RequestInfo | URL) => {
       const url = String(input);
+      if (url.includes('image.pollinations.ai')) {
+        return new Response('Pollinations busy', { status: 503 });
+      }
       if (url === `${sdBase}/gradio_api/call/infer`) {
         return new Response(JSON.stringify({ event_id: 'ev-prog' }), { status: 200 });
       }

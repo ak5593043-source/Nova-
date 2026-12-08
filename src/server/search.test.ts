@@ -9,7 +9,9 @@ import {
   parseBingShoppingHtml,
   extractResultsFromGroqExecutedTools,
   cleanSearchQuery,
+  buildAccurateSearchQueries,
   isSafePublicHttpUrl,
+  extractCleanWebpageText,
 } from './search.ts';
 import { extractShoppingPreferences, researchProducts } from './productResearch.ts';
 import { analyzeCapabilities, buildCapabilityDirectives } from './intelligenceOrchestrator.ts';
@@ -101,6 +103,73 @@ test('decideWebSearchNeed auto-triggers Hinglish explicit web search & real-worl
   });
   assert.equal(netPe.shouldSearch, true);
   assert.equal(netPe.mode, 'web');
+
+  const iplWinner = decideWebSearchNeed('who won ipl 2025', { enableWebSearch: false });
+  assert.equal(iplWinner.shouldSearch, true);
+  assert.equal(iplWinner.mode, 'web');
+
+  const biharCm = decideWebSearchNeed('bihar ka cm kaun hai', { enableWebSearch: false });
+  assert.equal(biharCm.shouldSearch, true);
+  assert.equal(biharCm.mode, 'web');
+
+  const gpt5Release = decideWebSearchNeed('chatgpt 5 release hua kya', { enableWebSearch: false });
+  assert.equal(gpt5Release.shouldSearch, true);
+  assert.equal(gpt5Release.mode, 'web');
+
+  const elonMusk = decideWebSearchNeed('elon musk kaun hai', { enableWebSearch: false });
+  assert.equal(elonMusk.shouldSearch, true);
+  assert.equal(elonMusk.mode, 'web');
+
+  const exam12 = decideWebSearchNeed('12th ka exam kab hai', { enableWebSearch: false });
+  assert.equal(exam12.shouldSearch, true);
+  assert.equal(exam12.mode, 'web');
+
+  const hindiExam = decideWebSearchNeed('12वीं का बोर्ड एग्जाम कब होगा', { enableWebSearch: false });
+  assert.equal(hindiExam.shouldSearch, true);
+  assert.equal(hindiExam.mode, 'web');
+
+  const queries2027 = buildAccurateSearchQueries(
+    '12th ka exam kab hai',
+    '12th ka exam kab hai',
+    new Date('2026-12-07T12:00:00Z')
+  );
+  assert.equal(queries2027.isExamDateQuery, true);
+  assert.equal(queries2027.targetExamYear, 2027);
+  const all2027 = [queries2027.primaryQuery, ...queries2027.subQueries];
+  assert.ok(all2027.some((q) => /CBSE Class 12.*2027/i.test(q)));
+  assert.ok(all2027.some((q) => /Bihar Board.*Class 12.*2027/i.test(q)));
+  assert.ok(all2027.some((q) => /UP Board.*Class 12.*2027/i.test(q)));
+
+  const bsebQueries = buildAccurateSearchQueries(
+    'bihar board 12th ka exam kab hai',
+    'bihar board 12th ka exam kab hai',
+    new Date('2026-12-07T12:00:00Z')
+  );
+  assert.equal(bsebQueries.isExamDateQuery, true);
+  assert.equal(bsebQueries.targetExamYear, 2027);
+  const allBseb = [bsebQueries.primaryQuery, ...bsebQueries.subQueries];
+  assert.ok(allBseb.some((q) => /Bihar Board.*Class 12.*2027/i.test(q)));
+});
+
+test('extractCleanWebpageText strips nav/header/footer noise and keeps article paragraphs & meta description', () => {
+  const sampleHtml = `<!doctype html><html><head>
+    <meta name="description" content="Official press brief summarizing the 2026 Bihar administration leadership update." />
+  </head><body>
+    <header><nav><a href="/">Home</a><a href="/login">Sign In</a></nav></header>
+    <aside>Trending Ads Subscribe Now</aside>
+    <article>
+      <p>The official secretariat confirmed the current Chief Minister profile and cabinet schedule for 2026.</p>
+      <p>Citizens can verify notices directly on the official state government portal with timestamped circulars.</p>
+    </article>
+    <footer>Copyright 2026 All Rights Reserved Privacy Policy</footer>
+  </body></html>`;
+
+  const clean = extractCleanWebpageText(sampleHtml, 1000);
+  assert.ok(clean.includes('Official press brief'));
+  assert.ok(clean.includes('current Chief Minister profile'));
+  assert.ok(!clean.includes('Sign In'));
+  assert.ok(!clean.includes('Trending Ads'));
+  assert.ok(!clean.includes('Privacy Policy'));
 });
 
 test('parseDuckDuckGoHtml preserves snippets after nested result__extras divs & extractResultsFromGroqExecutedTools parses tool results', () => {
@@ -239,6 +308,9 @@ test('decideWebSearchNeed suppresses web fetching on casual chat, personal memor
   const personal = decideWebSearchNeed('mere bare me kya jante ho?', { enableWebSearch: true });
   assert.equal(personal.shouldSearch, false);
 
+  const botIdentity = decideWebSearchNeed('tum kaun ho', { enableWebSearch: true });
+  assert.equal(botIdentity.shouldSearch, false);
+
   const coding = decideWebSearchNeed('write a React navbar component with Tailwind', {
     enableWebSearch: true,
     isCoding: true,
@@ -341,6 +413,7 @@ test('parseGoogleNewsRssXml parses headlines, publishers, dates, and URLs cleanl
   assert.equal(parsed[0].source, 'The Hindu');
   assert.equal(parsed[0].url, 'https://news.google.com/rss/articles/abc123');
   assert.ok(parsed[0].snippet.includes('Source: The Hindu'));
+  assert.ok(!parsed[0].snippet.includes('<a '), 'Should strip XML-escaped HTML tags from RSS descriptions');
 });
 
 test('cleanSearchQuery strips Hinglish conversational filler cleanly', () => {

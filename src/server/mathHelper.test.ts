@@ -33,7 +33,7 @@ describe('mathHelper detection, model routing, and precision mandate', () => {
     assert.equal(selectMathPreferredModel('gemini-4-hydrogen', complex), 'gemini-4-hydrogen');
 
     const basic = analyzeMathTask([{ role: 'user', content: 'Find 15% of 240' }]);
-    assert.equal(selectMathPreferredModel('llama-3.1-8b-instant', basic), 'llama-3.3-70b-versatile');
+    assert.equal(selectMathPreferredModel('llama-3.1-8b-instant', basic), 'openai/gpt-oss-20b');
   });
 
   it('builds a non-empty step-by-step verification mandate for math prompts', () => {

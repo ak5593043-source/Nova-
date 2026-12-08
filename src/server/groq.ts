@@ -18,40 +18,35 @@ export interface ModelOption {
 
 export const POPULAR_MODELS: ModelOption[] = [
   {
-    id: 'llama-3.3-70b-versatile',
-    name: 'Llama 3.3 70B Versatile (Recommended)',
-    description: 'High-accuracy coding, debugging, reasoning & multilingual replies',
-    provider: 'groq',
-  },
-  {
-    id: 'openai/gpt-oss-120b',
-    name: 'GPT-OSS 120B (Pro Architecture)',
-    description: '120B flagship architecture for hard coding, system design & algorithms',
-    provider: 'groq',
-  },
-  {
     id: 'gemini-4-hydrogen',
-    name: 'Gemini 4 Hydrogen (Deep Thinking + Vision)',
-    description: 'Deep step-by-step code architecture, debugging & multimodal vision',
+    name: 'Gemini 4 Hydrogen (Primary · Deep Thinking + Vision)',
+    description: 'Primary intelligence, deep reasoning, math, coding & multimodal vision',
     supportsVision: true,
     provider: 'gemini',
   },
   {
-    id: 'deepseek-r1-distill-llama-70b',
-    name: 'DeepSeek R1 Distill 70B',
-    description: 'Chain-of-thought mathematical, DSA & logical problem solving',
+    id: 'gemini-3.1-flash-lite',
+    name: 'Gemini 3.1 Flash Lite (Fast Multimodal)',
+    description: 'Fast everyday answers, web synthesis & multimodal understanding',
+    supportsVision: true,
+    provider: 'gemini',
+  },
+  {
+    id: 'openai/gpt-oss-120b',
+    name: 'GPT-OSS 120B (Groq Pro)',
+    description: '120B high-accuracy Groq engine for hard coding, math & architecture',
     provider: 'groq',
   },
   {
-    id: 'llama-3.1-8b-instant',
-    name: 'Llama 3.1 8B Instant',
-    description: 'Ultra-fast lightweight replies for casual chat',
+    id: 'openai/gpt-oss-20b',
+    name: 'GPT-OSS 20B (Groq Ultra-Fast)',
+    description: 'Ultra-fast Groq inference for instant chat & voice replies',
     provider: 'groq',
   },
   {
-    id: 'llama-3.2-11b-vision-preview',
-    name: 'Llama 3.2 11B Vision',
-    description: 'Multimodal vision and document comprehension model',
+    id: 'qwen/qwen3.8-27b',
+    name: 'Qwen 3.8 27B (Groq Vision + Reasoning)',
+    description: 'Multimodal vision, reasoning & multilingual comprehension on Groq',
     supportsVision: true,
     provider: 'groq',
   },
@@ -229,43 +224,58 @@ export async function fetchAvailableModels(): Promise<ModelOption[]> {
 }
 
 export const GROQ_FALLBACK_CANDIDATES = [
-  'openai/gpt-oss-120b',
   'openai/gpt-oss-20b',
+  'openai/gpt-oss-120b',
   'qwen/qwen3.8-27b',
-  'llama-3.3-70b-versatile',
-  'llama-3.1-8b-instant',
 ];
 
 const FAST_KNOWN_GROQ_MODELS = new Set([
   'openai/gpt-oss-120b',
   'openai/gpt-oss-20b',
   'qwen/qwen3.8-27b',
-  'llama-3.3-70b-versatile',
-  'llama-3.1-8b-instant',
 ]);
 
+const DEPRECATED_GROQ_MODEL_REPLACEMENTS: Record<string, string> = {
+  'llama-3.1-8b-instant': 'openai/gpt-oss-20b',
+  'llama3-8b-8192': 'openai/gpt-oss-20b',
+  'llama-3.3-70b-versatile': 'openai/gpt-oss-120b',
+  'llama3-70b-8192': 'openai/gpt-oss-120b',
+  'deepseek-r1-distill-llama-70b': 'openai/gpt-oss-120b',
+  'qwen/qwen3-32b': 'qwen/qwen3.8-27b',
+  'llama-3.2-11b-vision-preview': 'qwen/qwen3.8-27b',
+  'meta-llama/llama-4-scout-17b-16e-instruct': 'qwen/qwen3.8-27b',
+  'meta-llama/llama-4-maverick-17b-128e-instruct': 'qwen/qwen3.8-27b',
+};
+
+const NON_CHAT_GROQ_RE = /(whisper|prompt-guard|safeguard|orpheus|playai|tts|distil-whisper|guard)/i;
+
 export async function getWorkingGroqModel(groq: Groq, preferredModel: string): Promise<string> {
+  const normalizedPreferred =
+    DEPRECATED_GROQ_MODEL_REPLACEMENTS[String(preferredModel || '').trim()] ||
+    String(preferredModel || '').trim() ||
+    'openai/gpt-oss-20b';
+
   const now = Date.now();
   const isCacheFresh = cachedGroqModelIds && now - cachedGroqModelsAt < MODEL_CACHE_TTL_MS;
 
   if (!isCacheFresh) {
-    // Trigger background refresh without blocking first-token latency for standard known models
-    if (preferredModel && FAST_KNOWN_GROQ_MODELS.has(preferredModel)) {
+    // Trigger background refresh without blocking first-token latency for active known models
+    if (normalizedPreferred && FAST_KNOWN_GROQ_MODELS.has(normalizedPreferred)) {
       void refreshGroqModelsCache(groq);
-      if (cachedGroqModelIds && !cachedGroqModelIds.has(preferredModel)) {
+      if (cachedGroqModelIds && !cachedGroqModelIds.has(normalizedPreferred)) {
         for (const candidate of GROQ_FALLBACK_CANDIDATES) {
           if (cachedGroqModelIds.has(candidate)) return candidate;
         }
       }
-      return preferredModel;
+      return normalizedPreferred;
     }
     await refreshGroqModelsCache(groq);
   }
 
   const availableIds = cachedGroqModelIds;
   if (availableIds && availableIds.size > 0) {
-    if (availableIds.has(preferredModel)) {
-      return preferredModel;
+    if (availableIds.has(normalizedPreferred)) {
+      return normalizedPreferred;
     }
 
     for (const candidate of GROQ_FALLBACK_CANDIDATES) {
@@ -274,9 +284,12 @@ export async function getWorkingGroqModel(groq: Groq, preferredModel: string): P
       }
     }
 
-    const firstId = availableIds.values().next().value;
-    if (firstId) return firstId;
+    for (const id of availableIds) {
+      if (!NON_CHAT_GROQ_RE.test(id)) {
+        return id;
+      }
+    }
   }
 
-  return preferredModel || 'llama-3.3-70b-versatile';
+  return normalizedPreferred || 'openai/gpt-oss-20b';
 }

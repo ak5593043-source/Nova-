@@ -105,11 +105,16 @@ export function selectMathPreferredModel(
   if (clean === 'gemini-4-hydrogen') {
     return 'gemini-4-hydrogen';
   }
+  const isDeprecatedWeak =
+    !clean ||
+    clean === 'llama-3.1-8b-instant' ||
+    clean === 'llama3-8b-8192' ||
+    clean === 'llama-3.3-70b-versatile';
   if (!analysis.isMath) {
-    return clean || 'llama-3.3-70b-versatile';
+    return isDeprecatedWeak ? 'openai/gpt-oss-20b' : clean;
   }
-  if (!clean || clean === 'llama-3.1-8b-instant' || clean === 'llama3-8b-8192') {
-    return analysis.isComplexMath ? 'openai/gpt-oss-120b' : 'llama-3.3-70b-versatile';
+  if (isDeprecatedWeak) {
+    return analysis.isComplexMath ? 'openai/gpt-oss-120b' : 'openai/gpt-oss-20b';
   }
   return clean;
 }

@@ -279,12 +279,15 @@ export const ChatInput: React.FC<ChatInputProps> = ({
   const canSend = hasTypedOrAttached && !isStreaming && !isUploadingFile;
   const isThinkingActive = reasoningMode === 'thinking' || reasoningMode === 'pro';
 
+  const isAndroidApk = typeof window !== 'undefined' && Boolean(window.NovaAndroidBridge);
+
   return (
     <div
       style={{
-        paddingBottom: isKeyboardOpen
-          ? '8px'
-          : 'calc(max(env(safe-area-inset-bottom, 0px), var(--nova-nav-bar-bottom, 0px)) + 16px)',
+        paddingBottom:
+          !isAndroidApk && isKeyboardOpen
+            ? '8px'
+            : 'calc(max(env(safe-area-inset-bottom, 0px), var(--nova-nav-bar-bottom, 0px)) + 12px)',
       }}
       className="pointer-events-none absolute inset-x-0 bottom-0 z-30 w-full px-2.5 sm:px-4 pt-2"
     >
@@ -540,7 +543,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
               }
               disabled={disabled}
               aria-label="Type a message"
-              className="flex-1 min-w-0 resize-none bg-transparent px-2.5 py-[7px] text-[15px] text-[#18181B] dark:text-white placeholder-[#71717A] dark:placeholder-white/55 focus:outline-none leading-[22px] min-h-[36px] max-h-[152px] overflow-y-auto"
+              className="nova-no-scrollbar flex-1 min-w-0 resize-none appearance-none border-0 bg-transparent px-2.5 py-[7px] text-[15px] text-[#18181B] dark:text-white placeholder-[#71717A] dark:placeholder-white/55 outline-none ring-0 shadow-none focus:outline-none focus:ring-0 leading-[22px] min-h-[36px] max-h-[152px] overflow-y-auto"
             />
 
             {/* Right Inside Bar: Voice Dictation Mic */}

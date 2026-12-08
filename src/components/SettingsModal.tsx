@@ -85,9 +85,14 @@ interface ProviderStatusEntry {
   id: string;
   name: string;
   role: string;
+  engineRoleLabel?: string;
   configured: boolean;
+  verified?: boolean;
   status: string;
   lastLatencyMs: number | null;
+  lastTestMessage?: string | null;
+  lastError?: string | null;
+  cooldownRemainingSec?: number;
 }
 
 interface SettingsModalProps {
@@ -141,10 +146,8 @@ const REASONING_MODES: Array<{
 
 const PROVIDER_CHOICES: Array<{ id: ProviderId | 'auto'; label: string }> = [
   { id: 'auto', label: 'Auto (Recommended)' },
-  { id: 'groq', label: 'Groq' },
   { id: 'gemini', label: 'Google Gemini' },
-  { id: 'openrouter', label: 'OpenRouter' },
-  { id: 'nvidia', label: 'NVIDIA NIM' },
+  { id: 'groq', label: 'Groq' },
   { id: 'mistral', label: 'Mistral' },
   { id: 'pollinations', label: 'Pollinations' },
 ];
@@ -297,30 +300,76 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, page, onClose]);
 
-  const fetchProviders = useCallback(async () => {
-    if (!isOnline) return;
-    setLoadingProviders(true);
-    try {
-      const headers = await getAuthHeaders();
-      const res = await fetch(apiUrl('/api/providers'), { headers });
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data?.providers)) {
-          setProviders(data.providers);
+  const [testingProviders, setTestingProviders] = useState(false);
+  const [testingProviderId, setTestingProviderId] = useState<string | null>(null);
+  const hasAutoTestedRef = React.useRef(false);
+
+  const testProvidersLive = useCallback(
+    async (providerId: string = 'all') => {
+      if (!isOnline) return;
+      if (providerId === 'all') setTestingProviders(true);
+      else setTestingProviderId(providerId);
+      try {
+        const headers = await getAuthHeaders();
+        const res = await fetch(apiUrl('/api/providers/test'), {
+          method: 'POST',
+          headers: { ...headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ providerId }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data?.providers)) {
+            setProviders(data.providers);
+          }
         }
+      } catch {
+        // Keep current snapshot on transient error
+      } finally {
+        if (providerId === 'all') setTestingProviders(false);
+        else setTestingProviderId(null);
       }
-    } catch {
-      // Ignore silent status fetch errors
-    } finally {
-      setLoadingProviders(false);
-    }
-  }, [isOnline]);
+    },
+    [isOnline]
+  );
+
+  const fetchProviders = useCallback(
+    async (autoVerifyIfUnchecked = false) => {
+      if (!isOnline) return;
+      setLoadingProviders(true);
+      try {
+        const headers = await getAuthHeaders();
+        const res = await fetch(apiUrl('/api/providers/status'), { headers });
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data?.providers)) {
+            setProviders(data.providers);
+            const hasUnverifiedConfigured = data.providers.some(
+              (p: ProviderStatusEntry) =>
+                p.configured && !p.verified && p.status !== 'failed' && p.status !== 'unavailable'
+            );
+            if (autoVerifyIfUnchecked && hasUnverifiedConfigured && !hasAutoTestedRef.current) {
+              hasAutoTestedRef.current = true;
+              void testProvidersLive('all');
+            }
+          }
+        }
+      } catch {
+        // Ignore silent status fetch errors
+      } finally {
+        setLoadingProviders(false);
+      }
+    },
+    [isOnline, testProvidersLive]
+  );
 
   useEffect(() => {
-    if (isOpen && page === 'intelligence' && providers.length === 0) {
-      void fetchProviders();
+    if (isOpen && page === 'intelligence') {
+      void fetchProviders(true);
     }
-  }, [isOpen, page, providers.length, fetchProviders]);
+    if (!isOpen) {
+      hasAutoTestedRef.current = false;
+    }
+  }, [isOpen, page, fetchProviders]);
 
   if (!isOpen) return null;
 
@@ -991,47 +1040,137 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </div>
 
-              {/* Connected AI Engines Status */}
-              {providers.length > 0 && (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between px-1">
-                    <span className="text-xs font-medium text-[#71717A] dark:text-[#9CA3AF]">
-                      Connected Engines
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => void fetchProviders()}
-                      disabled={loadingProviders}
-                      className="text-xs nova-accent-text hover:underline cursor-pointer"
-                    >
-                      {loadingProviders ? 'Refreshing...' : 'Refresh'}
-                    </button>
-                  </div>
-                  <div className="overflow-hidden rounded-2xl border border-black/[0.07] dark:border-white/[0.08] bg-white dark:bg-[#141922] divide-y divide-black/[0.05] dark:divide-white/[0.05]">
-                    {providers.map((p) => (
-                      <div key={p.id} className="flex items-center justify-between px-4 py-2.5 text-xs">
-                        <div>
-                          <div className="font-medium text-[#18181B] dark:text-white">{p.name}</div>
-                          <div className="text-[11px] text-[#71717A] dark:text-[#9CA3AF]">{p.role}</div>
-                        </div>
-                        <span
-                          className={`text-[11px] font-medium ${
-                            p.configured
-                              ? 'text-emerald-600 dark:text-emerald-400'
-                              : 'text-[#A1A1AA]'
-                          }`}
-                        >
-                          {p.configured
-                            ? p.lastLatencyMs
-                              ? `Ready · ${p.lastLatencyMs}ms`
-                              : 'Ready'
-                            : 'Not set'}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
+              {/* Live AI Engine Working Status */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between px-1">
+                  <span className="text-xs font-medium text-[#71717A] dark:text-[#9CA3AF]">
+                    AI Engines · Live Status
+                    {providers.length > 0 && (
+                      <span className="ml-1.5 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                        (
+                        {
+                          providers.filter(
+                            (p) =>
+                              p.configured &&
+                              (p.status === 'active' || p.status === 'connected') &&
+                              Boolean(p.verified)
+                          ).length
+                        }
+                        /{providers.length} working)
+                      </span>
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void testProvidersLive('all')}
+                    disabled={loadingProviders || testingProviders}
+                    className="text-xs font-medium nova-accent-text hover:underline cursor-pointer disabled:opacity-50"
+                  >
+                    {testingProviders
+                      ? 'Checking...'
+                      : loadingProviders
+                      ? 'Loading...'
+                      : 'Check Working Status'}
+                  </button>
                 </div>
-              )}
+                <div className="overflow-hidden rounded-2xl border border-black/[0.07] dark:border-white/[0.08] bg-white dark:bg-[#141922] divide-y divide-black/[0.05] dark:divide-white/[0.05]">
+                  {providers.length === 0 ? (
+                    <div className="px-4 py-3 text-xs text-[#71717A] dark:text-[#9CA3AF]">
+                      {loadingProviders ? 'Checking active AI engines...' : 'Tap Check Working Status to inspect engines.'}
+                    </div>
+                  ) : (
+                    providers.map((p) => {
+                      const isWorking =
+                        p.configured &&
+                        (p.status === 'active' || p.status === 'connected') &&
+                        Boolean(p.verified);
+                      const isRateLimited = p.status === 'rate_limited' || p.status === 'cooldown';
+                      const isFailed =
+                        p.status === 'unavailable' ||
+                        p.status === 'failed' ||
+                        p.status === 'degraded';
+                      const isTestingThis = testingProviders || testingProviderId === p.id;
+                      const dotClass = !p.configured
+                        ? 'bg-[#A1A1AA]'
+                        : isWorking
+                        ? 'bg-emerald-500'
+                        : isRateLimited
+                        ? 'bg-amber-500'
+                        : isFailed
+                        ? 'bg-red-500'
+                        : 'bg-sky-500';
+                      const badgeText = !p.configured
+                        ? 'Not set'
+                        : isTestingThis
+                        ? 'Testing...'
+                        : isWorking
+                        ? p.lastLatencyMs
+                          ? `Working · ${p.lastLatencyMs}ms`
+                          : 'Working'
+                        : isRateLimited
+                        ? `Rate limited${p.cooldownRemainingSec ? ` · ${p.cooldownRemainingSec}s` : ''}`
+                        : isFailed
+                        ? 'Not working'
+                        : 'Ready · Tap Test';
+                      const badgeClass = !p.configured
+                        ? 'text-[#A1A1AA]'
+                        : isWorking
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : isRateLimited
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : isFailed
+                        ? 'text-red-500 dark:text-red-400'
+                        : 'text-sky-600 dark:text-sky-400';
+
+                      const detailLine =
+                        (isFailed || isRateLimited) && (p.lastError || p.lastTestMessage)
+                          ? p.lastError || p.lastTestMessage
+                          : isWorking && p.lastTestMessage
+                          ? p.lastTestMessage
+                          : p.engineRoleLabel || p.role;
+
+                      return (
+                        <div key={p.id} className="flex items-center justify-between gap-2 px-4 py-3 text-xs">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className={`h-2 w-2 rounded-full shrink-0 ${dotClass}`} />
+                              <span className="font-medium text-[#18181B] dark:text-white truncate">
+                                {p.name}
+                              </span>
+                            </div>
+                            <div
+                              className={`text-[11px] pl-4 truncate ${
+                                isFailed
+                                  ? 'text-red-500/85 dark:text-red-400/85'
+                                  : isRateLimited
+                                  ? 'text-amber-600/85 dark:text-amber-400/85'
+                                  : 'text-[#71717A] dark:text-[#9CA3AF]'
+                              }`}
+                            >
+                              {detailLine}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className={`text-[11px] font-medium ${badgeClass}`}>
+                              {badgeText}
+                            </span>
+                            {p.configured && (
+                              <button
+                                type="button"
+                                onClick={() => void testProvidersLive(p.id)}
+                                disabled={isTestingThis}
+                                className="rounded-lg border border-black/10 dark:border-white/10 px-2 py-0.5 text-[10.5px] font-medium text-[#52525B] dark:text-[#D4D4D8] hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer disabled:opacity-40"
+                              >
+                                Test
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
             </div>
           )}
 

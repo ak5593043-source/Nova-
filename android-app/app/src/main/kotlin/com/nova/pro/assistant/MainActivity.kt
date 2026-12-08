@@ -16,12 +16,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
-import android.os.SystemClock
 import android.provider.MediaStore
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Base64
-import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
@@ -88,7 +86,6 @@ class MainActivity : AppCompatActivity() {
     private var pendingWebPermissionRequest: PermissionRequest? = null
     private var isNetworkCallbackRegistered = false
     private var hasPageLoaded = false
-    private var pendingAutoKeyboard = false
     private var isGoogleSignInInProgress = false
     private var pendingGoogleIdToken: String? = null
     private var pendingGoogleAuthError: String? = null
@@ -212,13 +209,15 @@ class MainActivity : AppCompatActivity() {
 
     private var lastImeVisible: Boolean = false
     private var lastNavBottomCssPx: Int = 0
+    private var isImeAnimating: Boolean = false
 
     /**
-     * Android 7–15 (targetSdk 35) Rock-Solid Full-Screen Edge-to-Edge & Soft Keyboard (IME) Resize:
-     * - Native FrameLayout bottom padding is the SINGLE source of truth for IME height so WebView
-     *   resizes hardware-accelerated at 60fps with ZERO JS double-subtraction or jump/jitter.
-     * - Exposes exact navigation bar bottom inset as `--nova-nav-bar-bottom` CSS variable so the
-     *   bottom chat bar always rests smoothly above gesture pill / 3-button nav bar.
+     * Android 7–15 (targetSdk 35) Zero-Jump Edge-to-Edge & Soft Keyboard (IME) Resize:
+     * - Tracks `isImeAnimating` so OnApplyWindowInsetsListener NEVER prematurely snaps padding
+     *   to full IME height before WindowInsetsAnimationCompat.onProgress begins animating.
+     * - Subtracts `navInsets.bottom` from container bottom padding while ChatInput maintains a
+     *   constant `--nova-nav-bar-bottom + 12dp` bottom offset, eliminating the end-of-animation snap.
+     * - Restricts OnGlobalLayoutListener strictly to Android 7–10 (API < 30).
      */
     private fun setupWindowInsetsAndKeyboardResize(container: View) {
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -233,25 +232,34 @@ class MainActivity : AppCompatActivity() {
             window.isStatusBarContrastEnforced = false
         }
 
-        fun applyInsetsToContainer(insets: WindowInsetsCompat, isAnimating: Boolean = false) {
+        fun applyInsetsToContainer(insets: WindowInsetsCompat, fromAnimationFrame: Boolean = false) {
             val imeInsets = insets.getInsets(WindowInsetsCompat.Type.ime())
             val navInsets = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
-            val imeVisible = insets.isVisible(WindowInsetsCompat.Type.ime()) && imeInsets.bottom > 0
-            val bottomInset = if (imeVisible) imeInsets.bottom else 0
+            val imeBottomPx = imeInsets.bottom.coerceAtLeast(0)
+            val navBottomPx = navInsets.bottom.coerceAtLeast(0)
+            val imeVisible = insets.isVisible(WindowInsetsCompat.Type.ime()) && imeBottomPx > 0
+
+            // Subtract persistent nav inset so container padding + constant CSS bottom safe-area
+            // stays 1:1 locked to the top edge of the IME with zero jump or end-snap.
+            val targetContainerBottom = if (imeBottomPx > 0) {
+                (imeBottomPx - navBottomPx).coerceAtLeast(0)
+            } else {
+                0
+            }
 
             if (container.paddingLeft != 0 ||
                 container.paddingTop != 0 ||
                 container.paddingRight != 0 ||
-                container.paddingBottom != bottomInset
+                container.paddingBottom != targetContainerBottom
             ) {
-                container.setPadding(0, 0, 0, bottomInset)
+                container.setPadding(0, 0, 0, targetContainerBottom)
             }
 
-            // Only push clean state updates to JS when not mid-frame-animation to avoid layout thrashing
-            if (!isAnimating) {
+            // Push clean state updates to JS only when not mid-animation frame
+            if (!fromAnimationFrame) {
                 val density = resources.displayMetrics.density.coerceAtLeast(1f)
-                val imeCssPx = if (imeVisible) (imeInsets.bottom / density).toInt() else 0
-                val navCssPx = (navInsets.bottom / density).toInt().coerceIn(0, 72)
+                val imeCssPx = if (imeVisible) (imeBottomPx / density).toInt() else 0
+                val navCssPx = (navBottomPx / density).toInt().coerceIn(0, 72)
                 if (imeVisible != lastImeVisible || navCssPx != lastNavBottomCssPx || imeCssPx != lastImeBottomCssPx) {
                     lastImeVisible = imeVisible
                     lastNavBottomCssPx = navCssPx
@@ -262,64 +270,85 @@ class MainActivity : AppCompatActivity() {
         }
 
         ViewCompat.setOnApplyWindowInsetsListener(container) { _, insets ->
-            applyInsetsToContainer(insets, isAnimating = false)
+            // Do NOT snap container padding mid-animation; WindowInsetsAnimationCompat drives every frame smoothly.
+            if (!isImeAnimating) {
+                applyInsetsToContainer(insets, fromAnimationFrame = false)
+            }
             WindowInsetsCompat.CONSUMED
         }
 
-        // Smooth frame-by-frame native container lift on Android 11–15 (API 30–35) without JS bridge spam
+        // Smooth frame-by-frame native container lift on Android 11–15 (API 30–35)
         ViewCompat.setWindowInsetsAnimationCallback(
             container,
             object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+                override fun onPrepare(animation: WindowInsetsAnimationCompat) {
+                    if ((animation.typeMask and WindowInsetsCompat.Type.ime()) != 0) {
+                        isImeAnimating = true
+                    }
+                }
+
+                override fun onStart(
+                    animation: WindowInsetsAnimationCompat,
+                    bounds: WindowInsetsAnimationCompat.BoundsCompat
+                ): WindowInsetsAnimationCompat.BoundsCompat {
+                    if ((animation.typeMask and WindowInsetsCompat.Type.ime()) != 0) {
+                        isImeAnimating = true
+                    }
+                    return bounds
+                }
+
                 override fun onProgress(
                     insets: WindowInsetsCompat,
                     runningAnimations: MutableList<WindowInsetsAnimationCompat>
                 ): WindowInsetsCompat {
-                    applyInsetsToContainer(insets, isAnimating = true)
+                    applyInsetsToContainer(insets, fromAnimationFrame = true)
                     return insets
                 }
 
                 override fun onEnd(animation: WindowInsetsAnimationCompat) {
                     super.onEnd(animation)
-                    ViewCompat.getRootWindowInsets(container)?.let {
-                        applyInsetsToContainer(it, isAnimating = false)
+                    if ((animation.typeMask and WindowInsetsCompat.Type.ime()) != 0) {
+                        isImeAnimating = false
+                        ViewCompat.getRootWindowInsets(container)?.let {
+                            applyInsetsToContainer(it, fromAnimationFrame = false)
+                        }
                     }
                 }
             }
         )
 
-        // Fallback strictly for Android 7–10 & OEM ROMs where WindowInsetsCompat.Type.ime() reports 0
-        val decorView = window.decorView
-        val listener = ViewTreeObserver.OnGlobalLayoutListener {
-            val rootInsets = ViewCompat.getRootWindowInsets(container)
-            val reportedIme = rootInsets?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
-            if (reportedIme > 0) return@OnGlobalLayoutListener
+        // Legacy fallback strictly for Android 7–10 (API < 30) where WindowInsetsCompat.Type.ime() is unavailable
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            val decorView = window.decorView
+            val listener = ViewTreeObserver.OnGlobalLayoutListener {
+                val visibleRect = Rect()
+                decorView.getWindowVisibleDisplayFrame(visibleRect)
+                val screenHeight = decorView.rootView.height
+                if (screenHeight <= 0) return@OnGlobalLayoutListener
 
-            val visibleRect = Rect()
-            decorView.getWindowVisibleDisplayFrame(visibleRect)
-            val screenHeight = decorView.rootView.height
-            if (screenHeight <= 0) return@OnGlobalLayoutListener
+                val rootInsets = ViewCompat.getRootWindowInsets(container)
+                val navBottom = rootInsets?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
+                val obscuredBottomPx = (screenHeight - visibleRect.bottom).coerceAtLeast(0)
+                val isLikelyKeyboard = obscuredBottomPx > (screenHeight * 0.16f).toInt()
+                val targetBottom = if (isLikelyKeyboard) (obscuredBottomPx - navBottom).coerceAtLeast(0) else 0
 
-            val obscuredBottomPx = (screenHeight - visibleRect.bottom).coerceAtLeast(0)
-            val isLikelyKeyboard = obscuredBottomPx > (screenHeight * 0.16f).toInt()
-            val targetBottom = if (isLikelyKeyboard) obscuredBottomPx else 0
+                if (container.paddingBottom != targetBottom) {
+                    container.setPadding(0, 0, 0, targetBottom)
+                }
 
-            if (container.paddingBottom != targetBottom) {
-                container.setPadding(0, 0, 0, targetBottom)
+                val density = resources.displayMetrics.density.coerceAtLeast(1f)
+                val imeCssPx = if (isLikelyKeyboard) (obscuredBottomPx / density).toInt() else 0
+                val navCssPx = (navBottom / density).toInt().coerceIn(0, 72)
+                if (isLikelyKeyboard != lastImeVisible || navCssPx != lastNavBottomCssPx) {
+                    lastImeVisible = isLikelyKeyboard
+                    lastNavBottomCssPx = navCssPx
+                    lastImeBottomCssPx = imeCssPx
+                    notifyWebKeyboardState(isLikelyKeyboard, navCssPx, imeCssPx)
+                }
             }
-
-            val density = resources.displayMetrics.density.coerceAtLeast(1f)
-            val imeCssPx = if (isLikelyKeyboard) (targetBottom / density).toInt() else 0
-            val navBottom = rootInsets?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
-            val navCssPx = (navBottom / density).toInt().coerceIn(0, 72)
-            if (isLikelyKeyboard != lastImeVisible || navCssPx != lastNavBottomCssPx) {
-                lastImeVisible = isLikelyKeyboard
-                lastNavBottomCssPx = navCssPx
-                lastImeBottomCssPx = imeCssPx
-                notifyWebKeyboardState(isLikelyKeyboard, navCssPx, imeCssPx)
-            }
+            decorView.viewTreeObserver.addOnGlobalLayoutListener(listener)
+            globalLayoutListener = listener
         }
-        decorView.viewTreeObserver.addOnGlobalLayoutListener(listener)
-        globalLayoutListener = listener
 
         ViewCompat.requestApplyInsets(container)
     }
@@ -333,10 +362,6 @@ class MainActivity : AppCompatActivity() {
                 )
             }
         }
-    }
-
-    private fun notifyWebKeyboardHeight(imeCssPx: Int) {
-        notifyWebKeyboardState(imeCssPx > 40, lastNavBottomCssPx, imeCssPx)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -793,62 +818,6 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         })
-    }
-
-    private fun scheduleAutoKeyboardOpen(delayMs: Long) {
-        if (!::webView.isInitialized) return
-        webView.postDelayed({
-            if (isFinishing || isDestroyed || !::webView.isInitialized) return@postDelayed
-            if (!hasWindowFocus()) {
-                pendingAutoKeyboard = true
-                return@postDelayed
-            }
-            webView.evaluateJavascript(
-                "(function(){ return typeof window.__novaFocusComposer === 'function' ? window.__novaFocusComposer() : { ok: false }; })();"
-            ) { raw ->
-                try {
-                    val json = JSONObject(raw ?: "{}")
-                    if (json.optBoolean("ok", false)) {
-                        pendingAutoKeyboard = false
-                        val cssX = json.optDouble("x", -1.0)
-                        val cssY = json.optDouble("y", -1.0)
-                        if (cssX > 0 && cssY > 0) {
-                            tapWebViewComposerAndShowIme(cssX.toFloat(), cssY.toFloat())
-                        } else {
-                            showSoftKeyboard()
-                        }
-                    }
-                } catch (_: Exception) {
-                    // Ignore non-JSON transient states
-                }
-            }
-        }, delayMs)
-    }
-
-    private fun tapWebViewComposerAndShowIme(cssX: Float, cssY: Float) {
-        runOnUiThread {
-            if (isFinishing || isDestroyed || !::webView.isInitialized) return@runOnUiThread
-            webView.isFocusable = true
-            webView.isFocusableInTouchMode = true
-            webView.requestFocus(View.FOCUS_DOWN)
-
-            val density = resources.displayMetrics.density
-            val viewX = (cssX * density).coerceIn(1f, (webView.width - 1).coerceAtLeast(1).toFloat())
-            val viewY = (cssY * density).coerceIn(1f, (webView.height - 1).coerceAtLeast(1).toFloat())
-            val downTime = SystemClock.uptimeMillis()
-
-            val downEvent = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, viewX, viewY, 0)
-            val upEvent = MotionEvent.obtain(downTime, downTime + 35L, MotionEvent.ACTION_UP, viewX, viewY, 0)
-            try {
-                webView.dispatchTouchEvent(downEvent)
-                webView.dispatchTouchEvent(upEvent)
-            } finally {
-                downEvent.recycle()
-                upEvent.recycle()
-            }
-
-            showSoftKeyboard()
-        }
     }
 
     private fun showSoftKeyboard() {

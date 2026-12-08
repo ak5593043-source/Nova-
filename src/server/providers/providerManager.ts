@@ -83,13 +83,13 @@ export class AIProviderManager {
     this.sleepFn = sleepFn;
 
     // Automatic Free Multi-Engine Priority:
-    // 1. Groq (Priority #1 — Ultra-Fast Master + Native Vision)
-    // 2. Google Gemini (Priority #2 — Multimodal Vision & Reasoning)
-    // 3. Mistral AI (Priority #3 — Free Chat + Pixtral Vision)
-    // 4. Pollinations AI (Priority #4 — Zero-Key Free Unlimited Text)
+    // 1. Google Gemini (Priority #1 — Primary Intelligence, Multimodal Vision, PDF & Grounding)
+    // 2. Groq (Priority #2 — Ultra-Fast Responses & Voice)
+    // 3. Mistral AI (Priority #3 — Reliable Fallback Chat & Pixtral Vision)
+    // 4. Pollinations AI (Priority #4 — Zero-Key Free Unlimited Fallback)
     const list = adapters || [
-      new GroqProviderAdapter(),
       new GeminiProviderAdapter(),
+      new GroqProviderAdapter(),
       createMistralAdapter(),
       new PollinationsProviderAdapter(),
     ];

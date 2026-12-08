@@ -161,18 +161,35 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     }
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10_000);
-    const probePath = this.config.authTestPath || '/models';
+    const timer = setTimeout(() => controller.abort(), 7_500);
 
     try {
-      const res = await fetch(`${baseUrl}${probePath}`, {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          ...(this.config.extraHeaders ? this.config.extraHeaders() : {}),
-        },
-        signal: controller.signal,
-      });
+      // Run a tiny 1-token chat completion probe so subscription/quota/model blocks are caught honestly!
+      const useAuthPathOnly = Boolean(this.config.authTestPath);
+      const res = useAuthPathOnly
+        ? await fetch(`${baseUrl}${this.config.authTestPath}`, {
+            method: 'GET',
+            headers: {
+              Authorization: `Bearer ${apiKey}`,
+              ...(this.config.extraHeaders ? this.config.extraHeaders() : {}),
+            },
+            signal: controller.signal,
+          })
+        : await fetch(`${baseUrl}/chat/completions`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${apiKey}`,
+              ...(this.config.extraHeaders ? this.config.extraHeaders() : {}),
+            },
+            body: JSON.stringify({
+              model: this.defaultFastModel,
+              messages: [{ role: 'user', content: 'Reply OK' }],
+              max_tokens: 6,
+              stream: false,
+            }),
+            signal: controller.signal,
+          });
       const latencyMs = Date.now() - startedAt;
 
       if (!res.ok) {
@@ -181,20 +198,24 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
           extractCleanErrorMessage(bodyText || res.statusText || `HTTP ${res.status}`),
           accountId
         );
+        const isSubscription = /subscription|billing|payment|upgrade plan/i.test(cleanErr) || res.status === 402;
         const needsVerification =
-          res.status === 401 ||
-          res.status === 403 ||
-          /verify|verification|phone|account|unauthorized|invalid/i.test(cleanErr);
+          !isSubscription &&
+          (res.status === 401 ||
+            res.status === 403 ||
+            /verify|verification|phone|account|unauthorized|invalid/i.test(cleanErr));
 
         return {
           ok: false,
           latencyMs,
-          detail: needsVerification
+          detail: isSubscription
+            ? `${this.name}: subscription required on this API key.`
+            : needsVerification
             ? this.config.verificationErrorHint ||
               `Authentication failed (${res.status}): check your ${this.name} API key.`
             : res.status === 429
-            ? `${this.name} rate limit reached (429). Try again shortly.`
-            : cleanErr.slice(0, 180),
+            ? `${this.name} rate limit reached (429).`
+            : cleanErr.slice(0, 140),
           httpStatus: res.status,
         };
       }
@@ -207,17 +228,16 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
           ok: true,
           latencyMs,
           detail: label
-            ? `Connected (${label}${isFreeTier ? ' · Free Tier' : ''})`
-            : `Connected to ${this.name}${isFreeTier ? ' (Free Tier)' : ''}`,
+            ? `Working (${label}${isFreeTier ? ' · Free Tier' : ''})`
+            : `Working (${this.name}${isFreeTier ? ' · Free Tier' : ''})`,
           httpStatus: res.status,
         };
       }
 
-      const count = Array.isArray(json?.data) ? json.data.length : 0;
       return {
         ok: true,
         latencyMs,
-        detail: count > 0 ? `Connected (${count} models available)` : `Connected to ${this.name}`,
+        detail: `Working (${this.defaultFastModel} ready)`,
         httpStatus: res.status,
       };
     } catch (err: any) {
@@ -226,7 +246,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         return {
           ok: false,
           latencyMs,
-          detail: `${this.name} connection timed out (10s).`,
+          detail: `${this.name} connection timed out (7.5s).`,
           httpStatus: 504,
         };
       }

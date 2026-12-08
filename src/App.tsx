@@ -1903,7 +1903,7 @@ export default function App() {
   return (
     <div
       style={isKeyboardOpen && viewportHeightPx ? { height: `${viewportHeightPx}px` } : undefined}
-      className="fixed inset-0 flex h-[100dvh] w-full bg-[#FAFAF9] dark:bg-[#030912] text-[#18181B] dark:text-[#F4F4F5] overflow-hidden select-text transition-colors"
+      className="fixed inset-0 flex h-full w-full bg-[#FAFAF9] dark:bg-[#030912] text-[#18181B] dark:text-[#F4F4F5] overflow-hidden select-text transition-colors"
     >
       {/* ChatGPT-Style Three-Line Slide-Out Menu Drawer */}
       <Sidebar
@@ -1934,7 +1934,7 @@ export default function App() {
           aria-hidden="true"
           className={`nova-chat-bottom-fog ${
             isStreaming ? 'nova-chat-bottom-fog-working' : ''
-          } pointer-events-none absolute inset-x-0 bottom-0 z-0 h-52 sm:h-60 transition-all duration-300`}
+          } pointer-events-none absolute inset-x-0 bottom-0 z-0 h-52 sm:h-60`}
         />
 
         {/* Top Floating Header: Menu · NOVA 2.1 Pro (5-Mode Dropdown) · New Chat */}

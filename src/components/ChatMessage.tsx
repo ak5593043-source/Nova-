@@ -53,6 +53,11 @@ import { SourceFavicon } from './SourcesDrawer.tsx';
 import { ProductCardsGrid } from './ProductCardsGrid.tsx';
 import { VisualReferenceGallery } from './VisualReferenceGallery.tsx';
 import { FollowUpSuggestions } from './FollowUpSuggestions.tsx';
+import {
+  MermaidDiagramBlock,
+  ChartJsBlock,
+  EducationalSvgBlock,
+} from './RichVisualBlock.tsx';
 
 function extractPlainText(node: React.ReactNode): string {
   if (node == null || typeof node === 'boolean') return '';
@@ -639,6 +644,36 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
                           >
                             {children}
                           </code>
+                        );
+                      }
+
+                      if (rawLang === 'mermaid') {
+                        return (
+                          <MermaidDiagramBlock
+                            code={codeString}
+                            theme={theme}
+                            isStreaming={isActivelyWriting}
+                          />
+                        );
+                      }
+
+                      if (rawLang === 'chart' || rawLang === 'chartjs') {
+                        return (
+                          <ChartJsBlock
+                            code={codeString}
+                            theme={theme}
+                            isStreaming={isActivelyWriting}
+                          />
+                        );
+                      }
+
+                      if ((rawLang === 'svg' || rawLang === 'diagram') && /<svg\b/i.test(codeString)) {
+                        return (
+                          <EducationalSvgBlock
+                            code={codeString}
+                            theme={theme}
+                            isStreaming={isActivelyWriting}
+                          />
                         );
                       }
 

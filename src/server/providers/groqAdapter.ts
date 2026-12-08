@@ -18,8 +18,6 @@ import { ThinkTagStreamFilter } from './thinkFilter.ts';
 
 const GROQ_VISION_MODEL_CANDIDATES = [
   'qwen/qwen3.8-27b',
-  'meta-llama/llama-4-scout-17b-16e-instruct',
-  'meta-llama/llama-4-maverick-17b-128e-instruct',
 ];
 
 const groqModelCooldowns = new Map<string, number>();
@@ -77,8 +75,8 @@ function isGroqVisionModel(modelId: string): boolean {
 export class GroqProviderAdapter implements ProviderAdapter {
   readonly id = 'groq' as const;
   readonly name = 'Groq';
-  readonly role = 'primary' as const;
-  readonly engineRoleLabel = 'Priority #1 · Ultra-Fast Master + Vision';
+  readonly role = 'backup' as const;
+  readonly engineRoleLabel = 'Priority #2 · Ultra-Fast Engine & Voice';
   readonly optional = false;
   readonly docsUrl = PROVIDER_DOCS_URLS.groq;
   readonly supportsVision = true;
@@ -118,47 +116,62 @@ export class GroqProviderAdapter implements ProviderAdapter {
       };
     }
 
-    try {
-      const list = await Promise.race([
-        client.models.list(),
-        new Promise<never>((_, reject) =>
-          setTimeout(
-            () => reject(Object.assign(new Error('Groq API connection timed out (10s).'), { status: 504 })),
-            10_000
-          )
-        ),
-      ]);
-      const count = Array.isArray(list?.data) ? list.data.length : 0;
-      const latencyMs = Date.now() - startedAt;
-      return {
-        ok: true,
-        latencyMs,
-        detail: count > 0 ? `Connected (${count} models + Vision ready)` : 'Connected to Groq API',
-        httpStatus: 200,
-      };
-    } catch (err: any) {
-      const status = Number(err?.status ?? err?.statusCode ?? 0) || undefined;
-      const clean = scrubSecretsFromText(
-        extractCleanErrorMessage(err?.message || 'Groq connection test failed'),
-        accountId
-      );
-      return {
-        ok: false,
-        latencyMs: Date.now() - startedAt,
-        detail:
-          status === 401 || status === 403
-            ? 'Invalid Groq API key (401). Generate a valid key at console.groq.com/keys.'
-            : clean,
-        httpStatus: status,
-      };
+    const probeModels = ['qwen/qwen3.8-27b', 'openai/gpt-oss-20b', 'openai/gpt-oss-120b'];
+    let lastErr: any = null;
+
+    for (const probeModel of probeModels) {
+      try {
+        const res = await Promise.race([
+          client.chat.completions.create({
+            model: probeModel,
+            messages: [{ role: 'user', content: 'Reply OK' }],
+            max_completion_tokens: 16,
+          }),
+          new Promise<never>((_, reject) =>
+            setTimeout(
+              () => reject(Object.assign(new Error('Groq API connection timed out (6s).'), { status: 504 })),
+              6_000
+            )
+          ),
+        ]);
+        const latencyMs = Date.now() - startedAt;
+        const okContent = String(res?.choices?.[0]?.message?.content || '').trim();
+        if (okContent.length > 0 || res?.choices?.length) {
+          return {
+            ok: true,
+            latencyMs,
+            detail: `Working (${probeModel} ready)`,
+            httpStatus: 200,
+          };
+        }
+      } catch (err: any) {
+        lastErr = err;
+        const status = Number(err?.status ?? err?.statusCode ?? 0);
+        if (status === 401 || status === 403) break;
+      }
     }
+
+    const status = Number(lastErr?.status ?? lastErr?.statusCode ?? 0) || undefined;
+    const clean = scrubSecretsFromText(
+      extractCleanErrorMessage(lastErr?.message || 'Groq connection test failed'),
+      accountId
+    );
+    return {
+      ok: false,
+      latencyMs: Date.now() - startedAt,
+      detail:
+        status === 401 || status === 403
+          ? 'Invalid Groq API key (401).'
+          : clean.slice(0, 140),
+      httpStatus: status,
+    };
   }
 
   async listModels(accountId?: string | null): Promise<ProviderModelInfo[]> {
     if (!this.isConfigured(accountId)) return [];
     const raw = await fetchAvailableModels();
     return raw
-      .filter((m) => m.id !== 'gemini-4-hydrogen')
+      .filter((m) => m.provider !== 'gemini' && !m.id.startsWith('gemini-'))
       .map((m) => ({
         id: m.id,
         name: m.name,
@@ -316,7 +329,8 @@ export class GroqProviderAdapter implements ProviderAdapter {
           }
 
           if (outputChars === 0) {
-            throw new Error(`Groq (${activeModel}) returned empty response.`);
+            groqModelCooldowns.set(activeModel, Date.now() + 3 * 60_000);
+            throw Object.assign(new Error(`Groq (${activeModel}) returned empty response.`), { status: 503 });
           }
 
           return {
@@ -357,6 +371,17 @@ export class GroqProviderAdapter implements ProviderAdapter {
             break;
           }
 
+          // If Groq reports 404 / decommissioned / no access on this model, cool it down for 30 minutes
+          // so subsequent requests skip it immediately without repeating 404 failures.
+          const isModelNotFound =
+            status === 404 ||
+            /does not exist|decommissioned|not found|do not have access/i.test(
+              String(err?.message || '')
+            );
+          if (isModelNotFound) {
+            groqModelCooldowns.set(activeModel, Date.now() + 30 * 60_000);
+          }
+
           if (hasNextModel) {
             console.info(
               `[GroqAdapter] ${activeModel} unavailable (${status || 'err'}); switching to ${
@@ -372,7 +397,7 @@ export class GroqProviderAdapter implements ProviderAdapter {
 
           // Transient 404/413/5xx/overloaded on this Groq model -> try next Groq candidate model before leaving Groq
           if (
-            status === 404 ||
+            isModelNotFound ||
             status === 413 ||
             status >= 500 ||
             /model|decommissioned|access|overloaded|capacity|unavailable|too large/i.test(

@@ -112,15 +112,14 @@ export function analyzeCodingTask(
 }
 
 export const CODING_MODEL_PRIORITY = [
+  'gemini-4-hydrogen',
   'openai/gpt-oss-120b',
-  'llama-3.3-70b-versatile',
-  'deepseek-r1-distill-llama-70b',
-  'qwen/qwen3-32b',
-  'llama3-70b-8192',
+  'qwen/qwen3.8-27b',
+  'openai/gpt-oss-20b',
 ];
 
 /**
- * Selects the strongest model for coding prompts, upgrading weak 8B defaults automatically.
+ * Selects the strongest model for coding prompts, upgrading weak/deprecated defaults automatically.
  */
 export function selectCodingPreferredModel(
   requestedModel: string | undefined,
@@ -132,22 +131,28 @@ export function selectCodingPreferredModel(
     return 'gemini-4-hydrogen';
   }
 
+  const isDeprecatedOrEmpty =
+    !clean ||
+    clean === 'llama-3.1-8b-instant' ||
+    clean === 'llama3-8b-8192' ||
+    clean === 'llama-3.3-70b-versatile' ||
+    clean === 'qwen/qwen3-32b';
+
   if (analysis.isHardCoding) {
-    // Never downgrade hard coding to lightweight 8B models
-    if (!clean || clean === 'llama-3.1-8b-instant' || clean === 'llama3-8b-8192') {
+    if (isDeprecatedOrEmpty) {
       return 'openai/gpt-oss-120b';
     }
     return clean;
   }
 
   if (analysis.isCoding) {
-    if (!clean || clean === 'llama-3.1-8b-instant' || clean === 'llama3-8b-8192') {
-      return 'llama-3.3-70b-versatile';
+    if (isDeprecatedOrEmpty) {
+      return 'openai/gpt-oss-20b';
     }
     return clean;
   }
 
-  return clean || 'llama-3.3-70b-versatile';
+  return isDeprecatedOrEmpty ? 'openai/gpt-oss-20b' : clean;
 }
 
 /**

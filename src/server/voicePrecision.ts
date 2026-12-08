@@ -115,7 +115,7 @@ STRICT RULES:
 
   const userPrompt = `Language hint: ${language || 'auto (Hindi/Hinglish/English)'}\nRaw speech transcript:\n${localFixed}`;
 
-  // Priority #1: Ultra-fast Groq Llama 3.1 8B Instant (~150-300ms)
+  // Priority #1: Ultra-fast Groq GPT-OSS 20B (~150-300ms)
   if (groq) {
     try {
       const controller = new AbortController();
@@ -123,7 +123,7 @@ STRICT RULES:
       try {
         const completion = await groq.chat.completions.create(
           {
-            model: 'llama-3.1-8b-instant',
+            model: 'openai/gpt-oss-20b',
             temperature: 0.05,
             max_tokens: Math.min(320, Math.max(80, Math.ceil(localFixed.length * 1.5))),
             messages: [
@@ -150,11 +150,11 @@ STRICT RULES:
     }
   }
 
-  // Priority #2: Gemini 2.5 Flash fallback
+  // Priority #2: Gemini 3.1 Flash Lite fallback
   if (gemini) {
     try {
       const result = await gemini.models.generateContent({
-        model: 'gemini-2.5-flash',
+        model: 'gemini-3.1-flash-lite',
         contents: `${systemInstruction}\n\n${userPrompt}`,
         config: {
           temperature: 0.05,

@@ -78,22 +78,22 @@ export function getImageProviderStatus() {
   const backup = getBackupImageConfig();
   return {
     primary: {
+      provider: 'pollinations-image',
+      model: 'Pollinations Turbo',
+      configured: true,
+      note: '100% free zero-key primary HD image engine (~6–8s)',
+    },
+    secondary: {
       provider: 'sd35-turbo-image',
       model: 'Stable Diffusion 3.5 Large Turbo',
       configured: true,
-      note: '100% free zero-key 1024px HD image engine (~6s)',
+      note: '100% free zero-key 1024px HD failover engine (~6s)',
     },
-    secondary: {
+    tertiary: {
       provider: 'z-image-turbo',
       model: 'Z-Image Turbo',
       configured: true,
       note: '100% free zero-key 1024px PNG failover engine (~10s)',
-    },
-    tertiary: {
-      provider: 'pollinations-image',
-      model: 'Pollinations Turbo',
-      configured: true,
-      note: '100% free zero-key independent HD image failover (~8s)',
     },
     quaternary: {
       provider: 'aihorde-image',
@@ -858,32 +858,32 @@ export async function generateImageWithProvider(
       }
     : undefined;
 
-  // 1. Primary: 100% Free Zero-Key Stable Diffusion 3.5 Large Turbo (Fast ~6s, 1024px HD)
+  // 1. Primary: 100% Free Zero-Key Pollinations Turbo (Primary HD image engine)
+  const pollinationsImage = await generateImageWithPollinations(prompt, aspectRatio, fetchFn, onProgress);
+  if (pollinationsImage) {
+    return pollinationsImage;
+  }
+
+  // 2. Secondary: 100% Free Zero-Key Stable Diffusion 3.5 Large Turbo (Fast ~6s, 1024px HD)
+  onProgress?.({
+    progress: Math.max(highWaterPct, 15),
+    stage: 'Switching to Stable Diffusion 3.5 Turbo (Free HD)...',
+    engine: 'Stable Diffusion 3.5 Large Turbo',
+  });
   const sd35Image = await generateImageWithSd35Turbo(prompt, aspectRatio, fetchFn, onProgress);
   if (sd35Image) {
     return sd35Image;
   }
 
-  // 2. Secondary: 100% Free Zero-Key Z-Image Turbo (~10s, 1024px PNG)
+  // 3. Tertiary: 100% Free Zero-Key Z-Image Turbo (~10s, 1024px PNG)
   onProgress?.({
-    progress: Math.max(highWaterPct, 15),
+    progress: Math.max(highWaterPct, 18),
     stage: 'Switching to Z-Image Turbo (Free HD)...',
     engine: 'Z-Image Turbo',
   });
   const zImage = await generateImageWithZImageTurbo(prompt, aspectRatio, fetchFn, onProgress);
   if (zImage) {
     return zImage;
-  }
-
-  // 3. Tertiary: 100% Free Zero-Key Pollinations Turbo (independent non-HF engine, ~8s HD JPEG)
-  onProgress?.({
-    progress: Math.max(highWaterPct, 18),
-    stage: 'Switching to Pollinations Turbo (Free HD)...',
-    engine: 'Pollinations Turbo',
-  });
-  const pollinationsImage = await generateImageWithPollinations(prompt, aspectRatio, fetchFn, onProgress);
-  if (pollinationsImage) {
-    return pollinationsImage;
   }
 
   // 4. Quaternary: 100% Free Zero-Key AI Horde Distributed Diffusion Cluster

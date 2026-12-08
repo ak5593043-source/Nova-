@@ -52,13 +52,13 @@ test('analyzeCodingTask detects debugging prompts with stack traces', () => {
   assert.equal(dbg.taskType, 'debug');
 });
 
-test('selectCodingPreferredModel upgrades weak 8b model automatically for coding', () => {
+test('selectCodingPreferredModel upgrades weak/deprecated models automatically for coding', () => {
   const hardAnalysis = analyzeCodingTask([
     { role: 'user', content: 'Solve 0/1 Knapsack using Dynamic Programming in C++' },
   ]);
   assert.equal(selectCodingPreferredModel('llama-3.1-8b-instant', hardAnalysis), 'openai/gpt-oss-120b');
   assert.equal(selectCodingPreferredModel('gemini-4-hydrogen', hardAnalysis), 'gemini-4-hydrogen');
-  assert.equal(selectCodingPreferredModel('llama-3.3-70b-versatile', hardAnalysis), 'llama-3.3-70b-versatile');
+  assert.equal(selectCodingPreferredModel('llama-3.3-70b-versatile', hardAnalysis), 'openai/gpt-oss-120b');
 });
 
 test('buildHardCodingSystemMandate enforces zero-TODO complete runnable code', () => {
