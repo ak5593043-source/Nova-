@@ -127,10 +127,10 @@ const HeaderInner: React.FC<HeaderProps> = ({
       {/* Subtle Top Atmospheric Gradient */}
       <div
         aria-hidden="true"
-        className="nova-top-aura pointer-events-none absolute inset-x-0 top-0 h-[106px] sm:h-[116px] transition-all duration-300"
+        className="nova-top-aura pointer-events-none absolute inset-x-0 top-0 h-[76px] sm:h-[82px] transition-all duration-300"
       />
 
-      <div className="relative mx-auto w-full max-w-[860px] px-3 sm:px-6 pt-[calc(env(safe-area-inset-top)+2.9rem)] sm:pt-[calc(env(safe-area-inset-top)+2.8rem)]">
+      <div className="relative mx-auto w-full max-w-[860px] px-3 sm:px-6 pt-[calc(max(env(safe-area-inset-top,0px),var(--nova-status-bar-top,0px))+8px)] sm:pt-[calc(max(env(safe-area-inset-top,0px),var(--nova-status-bar-top,0px))+10px)]">
         <header
           data-testid="floating-island-header"
           className="relative flex h-[44px] w-full items-center justify-between gap-2"

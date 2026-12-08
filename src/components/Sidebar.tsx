@@ -125,7 +125,7 @@ const SidebarInner: React.FC<SidebarProps> = ({
         }`}
       >
         {/* Top Row: Brand Wordmark + Close Button */}
-        <div className="flex items-center justify-between px-4 pt-[calc(env(safe-area-inset-top)+3rem)] pb-3">
+        <div className="flex items-center justify-between px-4 pt-[calc(max(env(safe-area-inset-top,0px),var(--nova-status-bar-top,0px))+12px)] pb-3">
           <div className="flex items-center gap-2.5">
             <NovaLogo size={26} />
             <span className="text-sm font-bold tracking-[0.14em] text-[#18181B] dark:text-[#F4F4F5] select-none">
@@ -359,7 +359,7 @@ const SidebarInner: React.FC<SidebarProps> = ({
         </div>
 
         {/* Clean Footer: Smart Memory + Account + Theme + Settings */}
-        <div className="border-t border-[#E7E5E4] dark:border-cyan-500/15 p-3 pb-[calc(env(safe-area-inset-bottom)+2.75rem)] space-y-2">
+        <div className="border-t border-[#E7E5E4] dark:border-cyan-500/15 p-3 pb-[calc(max(env(safe-area-inset-bottom,0px),var(--nova-nav-bar-bottom,0px))+14px)] space-y-2">
 
           <button
             type="button"

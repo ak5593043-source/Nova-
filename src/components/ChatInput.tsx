@@ -92,6 +92,8 @@ const ChatInputInner: React.FC<ChatInputProps> = ({
   const popoverRef = useRef<HTMLDivElement>(null);
   const [toolsOpen, setToolsOpen] = useState(false);
   const firstTapConsumedRef = useRef(false);
+  const isComposingRef = useRef(false);
+  const prevContentLenRef = useRef(0);
 
   // Clear local draft when App signals New Chat / Clear All / Voice Send
   useEffect(() => {
@@ -200,34 +202,62 @@ const ChatInputInner: React.FC<ChatInputProps> = ({
     };
   }, [disabled, suppressAutoFocus, focusTrigger]);
 
-  // Zero-jank textarea height sync: skips synchronous layout reflow completely on normal single-line typing
+  // Zero-freeze textarea height sync:
+  // - Never mutates layout during active Android IME composition (swipe / Hinglish predictive typing)
+  // - Never resets height to 'auto' when typing forward (avoids WebView layout-collapse storms that freeze Gboard)
+  // - Only measures shrink when text was deleted or cleared
   const lastTextareaHeightRef = useRef<number>(36);
-  useEffect(() => {
-    const el = textareaRef.current;
-    if (!el) return;
-    const content = input || interimTranscript;
+  const syncTextareaHeight = (content: string) => {
+    const target = textareaRef.current;
+    if (!target) return;
     if (!content) {
+      prevContentLenRef.current = 0;
       if (lastTextareaHeightRef.current !== 36) {
-        el.style.height = '36px';
+        target.style.height = '36px';
         lastTextareaHeightRef.current = 36;
       }
       return;
     }
-    // Fast path: short single-line input never overflows 36px — zero DOM reflow while typing!
+    const prevLen = prevContentLenRef.current;
+    prevContentLenRef.current = content.length;
+
+    // Fast path: short single-line input never overflows 36px — zero DOM read/write!
     if (!content.includes('\n') && content.length < 28 && lastTextareaHeightRef.current === 36) {
       return;
     }
+
+    // Forward typing: grow cleanly from scrollHeight without collapsing to 'auto'
+    if (content.length >= prevLen) {
+      const needed = Math.max(36, Math.min(target.scrollHeight, 148));
+      if (needed > lastTextareaHeightRef.current + 2) {
+        target.style.height = `${needed}px`;
+        lastTextareaHeightRef.current = needed;
+      }
+      return;
+    }
+
+    // Backspace/delete: allow smooth shrink back down
+    const prevHeight = target.style.height;
+    target.style.height = 'auto';
+    const nextHeight = Math.max(36, Math.min(target.scrollHeight, 148));
+    if (nextHeight !== lastTextareaHeightRef.current) {
+      target.style.height = `${nextHeight}px`;
+      lastTextareaHeightRef.current = nextHeight;
+    } else {
+      target.style.height = prevHeight || `${nextHeight}px`;
+    }
+  };
+
+  useEffect(() => {
+    if (isComposingRef.current) return;
+    const content = input || interimTranscript;
+    if (!content) {
+      syncTextareaHeight('');
+      return;
+    }
     const rafId = window.requestAnimationFrame(() => {
-      const target = textareaRef.current;
-      if (!target) return;
-      const prevHeight = target.style.height;
-      target.style.height = 'auto';
-      const nextHeight = Math.max(36, Math.min(target.scrollHeight, 148));
-      if (nextHeight !== lastTextareaHeightRef.current) {
-        target.style.height = `${nextHeight}px`;
-        lastTextareaHeightRef.current = nextHeight;
-      } else {
-        target.style.height = prevHeight || `${nextHeight}px`;
+      if (!isComposingRef.current) {
+        syncTextareaHeight(content);
       }
     });
     return () => window.cancelAnimationFrame(rafId);
@@ -432,6 +462,11 @@ const ChatInputInner: React.FC<ChatInputProps> = ({
               isStreaming ? 'nova-composer-working' : ''
             } relative flex flex-1 min-w-0 min-h-[46px] items-end gap-1 rounded-[24px] px-2 py-[4px] transition-[border-color,box-shadow] duration-150`}
           >
+            {/* Dedicated frosted blur-glass layer behind textarea so Chromium Android IME InputConnection never stalls */}
+            <div
+              aria-hidden="true"
+              className="nova-composer-glass-bg pointer-events-none absolute inset-0 rounded-[24px]"
+            />
             <input
               ref={fileInputRef}
               type="file"
@@ -442,7 +477,7 @@ const ChatInputInner: React.FC<ChatInputProps> = ({
             />
 
             {/* Left [+] Tools Popover (Web Search, Attach File, Create Image) */}
-            <div className="flex shrink-0 items-center pb-[2px] relative" ref={popoverRef}>
+            <div className="relative z-10 flex shrink-0 items-center pb-[2px]" ref={popoverRef}>
               <button
                 type="button"
                 data-testid="composer-tools-btn"
@@ -554,6 +589,15 @@ const ChatInputInner: React.FC<ChatInputProps> = ({
               onPointerDown={() => {
                 firstTapConsumedRef.current = true;
               }}
+              onCompositionStart={() => {
+                isComposingRef.current = true;
+              }}
+              onCompositionEnd={(e) => {
+                isComposingRef.current = false;
+                const val = (e.target as HTMLTextAreaElement).value;
+                setInput(val);
+                window.requestAnimationFrame(() => syncTextareaHeight(val));
+              }}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder={
@@ -569,11 +613,11 @@ const ChatInputInner: React.FC<ChatInputProps> = ({
               }
               disabled={disabled}
               aria-label="Type a message"
-              className="nova-no-scrollbar flex-1 min-w-0 resize-none appearance-none border-0 bg-transparent px-2.5 py-[7px] text-[15px] text-[#18181B] dark:text-white placeholder-[#71717A] dark:placeholder-white/55 outline-none ring-0 shadow-none focus:outline-none focus:ring-0 leading-[22px] min-h-[36px] max-h-[152px] overflow-y-auto"
+              className="nova-no-scrollbar relative z-10 flex-1 min-w-0 resize-none appearance-none border-0 bg-transparent px-2.5 py-[7px] text-[15px] text-[#18181B] dark:text-white placeholder-[#71717A] dark:placeholder-white/55 outline-none ring-0 shadow-none focus:outline-none focus:ring-0 leading-[22px] min-h-[36px] max-h-[152px] overflow-y-auto"
             />
 
             {/* Right Inside Bar: Voice Dictation Mic */}
-            <div className="flex shrink-0 items-center pb-[2px]">
+            <div className="relative z-10 flex shrink-0 items-center pb-[2px]">
               <button
                 type="button"
                 onClick={() => {

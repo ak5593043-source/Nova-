@@ -1945,6 +1945,42 @@ export default function App() {
     ? conversations.find((c) => c.id === pinModalState.targetChatId)
     : null;
 
+  // Stable refs + memoized callbacks so React.memo(ChatInput/Header/Sidebar) NEVER re-renders during streaming tokens
+  const handleSendTriggerRef = useRef(handleSendTrigger);
+  handleSendTriggerRef.current = handleSendTrigger;
+  const isListeningRef = useRef(isListening);
+  isListeningRef.current = isListening;
+  const startListeningRefCb = useRef(startListening);
+  startListeningRefCb.current = startListening;
+  const stopListeningRefCb = useRef(stopListening);
+  stopListeningRefCb.current = stopListening;
+
+  const handleComposerSend = useCallback((text: string) => {
+    handleSendTriggerRef.current(text, 'text');
+  }, []);
+  const handleClearUploadError = useCallback(() => setUploadError(null), []);
+  const handleToggleWebSearch = useCallback(() => setIsWebSearchActive((prev) => !prev), []);
+  const handleToggleListening = useCallback(() => {
+    if (isListeningRef.current) stopListeningRefCb.current();
+    else void startListeningRefCb.current();
+  }, []);
+  const handleOpenSidebar = useCallback(() => setSidebarOpen(true), []);
+  const handleCloseSidebar = useCallback(() => setSidebarOpen(false), []);
+  const handleChangeReasoningMode = useCallback(
+    (mode: UserSettings['reasoningMode']) => {
+      const updated: UserSettings = {
+        ...settingsRef.current,
+        reasoningMode: mode,
+        emotionalMode: mode === 'emotional',
+      };
+      settingsRef.current = updated;
+      setSettings(updated);
+      saveSettings(updated, activeAccountUidRef.current);
+      void syncSettingsToCloud(updated);
+    },
+    [syncSettingsToCloud]
+  );
+
   return (
     <div
       style={isKeyboardOpen && viewportHeightPx ? { height: `${viewportHeightPx}px` } : undefined}
@@ -1953,7 +1989,7 @@ export default function App() {
       {/* ChatGPT-Style Three-Line Slide-Out Menu Drawer */}
       <Sidebar
         isOpen={sidebarOpen}
-        onClose={() => setSidebarOpen(false)}
+        onClose={handleCloseSidebar}
         conversations={conversations}
         activeId={activeId}
         unlockedIds={unlockedChatIds}
@@ -1985,19 +2021,9 @@ export default function App() {
         {/* Top Floating Header: Menu · NOVA 2.1 Pro (5-Mode Dropdown) · New Chat */}
         <Header
           onNewChat={handleNewChat}
-          onOpenSidebar={() => setSidebarOpen(true)}
+          onOpenSidebar={handleOpenSidebar}
           reasoningMode={settings.reasoningMode || 'balanced'}
-          onChangeReasoningMode={(mode) => {
-            const updated: UserSettings = {
-              ...settingsRef.current,
-              reasoningMode: mode,
-              emotionalMode: mode === 'emotional',
-            };
-            settingsRef.current = updated;
-            setSettings(updated);
-            saveSettings(updated, activeAccountUidRef.current);
-            void syncSettingsToCloud(updated);
-          }}
+          onChangeReasoningMode={handleChangeReasoningMode}
           activeCharacter={activeCharacter}
           chatTitle={activeConversation?.title}
         />
@@ -2006,7 +2032,7 @@ export default function App() {
         <div
           ref={chatContainerRef}
           onScroll={handleScroll}
-          className={`nova-scroll-smooth relative z-10 flex-1 min-h-0 overflow-x-hidden overflow-y-auto flex flex-col pt-[108px] sm:pt-[122px] ${
+          className={`nova-scroll-smooth relative z-10 flex-1 min-h-0 overflow-x-hidden overflow-y-auto flex flex-col pt-[calc(max(env(safe-area-inset-top,0px),var(--nova-status-bar-top,0px))+62px)] ${
             isKeyboardOpen ? 'pb-[84px]' : 'pb-[122px]'
           }`}
         >
@@ -2182,7 +2208,7 @@ export default function App() {
 
         {/* Glowing Liquid-Glass Bottom Composer */}
         <ChatInput
-          onSend={(text) => handleSendTrigger(text, 'text')}
+          onSend={handleComposerSend}
           onStop={handleStop}
           clearSignal={clearInputSignal}
           isStreaming={isStreaming}
@@ -2191,15 +2217,12 @@ export default function App() {
           onRemoveFile={handleRemoveFile}
           isUploadingFile={isUploadingFile}
           uploadError={uploadError}
-          onClearUploadError={() => setUploadError(null)}
+          onClearUploadError={handleClearUploadError}
           isWebSearchActive={isWebSearchActive}
-          onToggleWebSearch={() => setIsWebSearchActive((prev) => !prev)}
+          onToggleWebSearch={handleToggleWebSearch}
           isListening={isListening}
           interimTranscript={interimTranscript}
-          onToggleListening={() => {
-            if (isListening) stopListening();
-            else void startListening();
-          }}
+          onToggleListening={handleToggleListening}
           onOpenVoiceMode={openVoiceModeWithMic}
           imageGenActive={imageGenActive}
           imageAspectRatio={imageAspectRatio}

@@ -213,6 +213,9 @@ class MainActivity : AppCompatActivity() {
 
     private var lastImeVisible: Boolean = false
     private var lastNavBottomCssPx: Int = 0
+    private var lastStatusTopCssPx: Int = 0
+    private var pendingImeResizeRunnable: Runnable? = null
+    private var lastAppliedContainerBottomPx: Int = -1
 
     /**
      * Android 7–15 (targetSdk 35) Zero-Freeze Edge-to-Edge & Soft Keyboard (IME) Resize:
@@ -238,8 +241,12 @@ class MainActivity : AppCompatActivity() {
         ViewCompat.setOnApplyWindowInsetsListener(container) { _, insets ->
             val imeInsets = insets.getInsets(WindowInsetsCompat.Type.ime())
             val navInsets = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
+            val topBarsInsets = insets.getInsets(
+                WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.displayCutout()
+            )
             val imeBottomPx = imeInsets.bottom.coerceAtLeast(0)
             val navBottomPx = navInsets.bottom.coerceAtLeast(0)
+            val statusTopPx = topBarsInsets.top.coerceAtLeast(0)
             val imeVisible = insets.isVisible(WindowInsetsCompat.Type.ime()) && imeBottomPx > 0
 
             val targetContainerBottom = if (imeVisible) {
@@ -248,22 +255,41 @@ class MainActivity : AppCompatActivity() {
                 0
             }
 
-            if (container.paddingBottom != targetContainerBottom ||
-                container.paddingLeft != 0 ||
-                container.paddingTop != 0 ||
-                container.paddingRight != 0
-            ) {
-                container.setPadding(0, 0, 0, targetContainerBottom)
+            // While keyboard is already open, ignore minor toolbar/suggestion-bar height jitter (< 24px)
+            // so Gboard autofill/emoji bar fluctuations NEVER resize WebView mid-keystroke and freeze IME.
+            val prevApplied = if (lastAppliedContainerBottomPx >= 0) lastAppliedContainerBottomPx else container.paddingBottom
+            val isMinorOpenJitter = imeVisible && lastImeVisible && kotlin.math.abs(targetContainerBottom - prevApplied) < 24
+            if (!isMinorOpenJitter && container.paddingBottom != targetContainerBottom) {
+                pendingImeResizeRunnable?.let { container.removeCallbacks(it) }
+                val applyPadding = Runnable {
+                    if (!isFinishing && !isDestroyed && container.paddingBottom != targetContainerBottom) {
+                        lastAppliedContainerBottomPx = targetContainerBottom
+                        container.setPadding(0, 0, 0, targetContainerBottom)
+                    }
+                }
+                pendingImeResizeRunnable = applyPadding
+                // Coalesce rapid inset bursts cleanly on next frame so WebView resizes once, never mid-frame
+                container.postDelayed(applyPadding, 28L)
             }
 
             val density = resources.displayMetrics.density.coerceAtLeast(1f)
             val imeCssPx = if (imeVisible) (imeBottomPx / density).toInt() else 0
             val navCssPx = (navBottomPx / density).toInt().coerceIn(0, 72)
-            if (imeVisible != lastImeVisible || navCssPx != lastNavBottomCssPx || imeCssPx != lastImeBottomCssPx) {
-                lastImeVisible = imeVisible
-                lastNavBottomCssPx = navCssPx
-                lastImeBottomCssPx = imeCssPx
-                notifyWebKeyboardState(imeVisible, navCssPx, imeCssPx)
+            val statusTopCssPx = (statusTopPx / density).toInt().coerceIn(0, 72)
+
+            // Only notify JS when keyboard visibility flips or system bar sizes change — NEVER on minor IME height jitters
+            val shouldNotifyJs =
+                imeVisible != lastImeVisible ||
+                navCssPx != lastNavBottomCssPx ||
+                statusTopCssPx != lastStatusTopCssPx
+
+            lastImeVisible = imeVisible
+            lastNavBottomCssPx = navCssPx
+            lastStatusTopCssPx = statusTopCssPx
+            lastImeBottomCssPx = imeCssPx
+
+            if (shouldNotifyJs) {
+                notifyWebKeyboardState(imeVisible, navCssPx, imeCssPx, statusTopCssPx)
             }
 
             WindowInsetsCompat.Builder(insets)
@@ -282,22 +308,29 @@ class MainActivity : AppCompatActivity() {
 
                 val rootInsets = ViewCompat.getRootWindowInsets(container)
                 val navBottom = rootInsets?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
+                val statusTop = rootInsets?.getInsets(
+                    WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.displayCutout()
+                )?.top ?: 0
                 val obscuredBottomPx = (screenHeight - visibleRect.bottom).coerceAtLeast(0)
                 val isLikelyKeyboard = obscuredBottomPx > (screenHeight * 0.16f).toInt()
                 val targetBottom = if (isLikelyKeyboard) (obscuredBottomPx - navBottom).coerceAtLeast(0) else 0
 
-                if (container.paddingBottom != targetBottom) {
+                val isMinorJitter = isLikelyKeyboard && lastImeVisible && kotlin.math.abs(targetBottom - container.paddingBottom) < 24
+                if (!isMinorJitter && container.paddingBottom != targetBottom) {
+                    lastAppliedContainerBottomPx = targetBottom
                     container.setPadding(0, 0, 0, targetBottom)
                 }
 
                 val density = resources.displayMetrics.density.coerceAtLeast(1f)
                 val imeCssPx = if (isLikelyKeyboard) (obscuredBottomPx / density).toInt() else 0
                 val navCssPx = (navBottom / density).toInt().coerceIn(0, 72)
-                if (isLikelyKeyboard != lastImeVisible || navCssPx != lastNavBottomCssPx) {
+                val statusTopCssPx = (statusTop / density).toInt().coerceIn(0, 72)
+                if (isLikelyKeyboard != lastImeVisible || navCssPx != lastNavBottomCssPx || statusTopCssPx != lastStatusTopCssPx) {
                     lastImeVisible = isLikelyKeyboard
                     lastNavBottomCssPx = navCssPx
+                    lastStatusTopCssPx = statusTopCssPx
                     lastImeBottomCssPx = imeCssPx
-                    notifyWebKeyboardState(isLikelyKeyboard, navCssPx, imeCssPx)
+                    notifyWebKeyboardState(isLikelyKeyboard, navCssPx, imeCssPx, statusTopCssPx)
                 }
             }
             decorView.viewTreeObserver.addOnGlobalLayoutListener(listener)
@@ -307,11 +340,16 @@ class MainActivity : AppCompatActivity() {
         ViewCompat.requestApplyInsets(container)
     }
 
-    private fun notifyWebKeyboardState(imeVisible: Boolean, navBottomCssPx: Int, imeCssPx: Int) {
+    private fun notifyWebKeyboardState(
+        imeVisible: Boolean,
+        navBottomCssPx: Int,
+        imeCssPx: Int,
+        statusTopCssPx: Int = lastStatusTopCssPx
+    ) {
         runOnUiThread {
             if (::webView.isInitialized && hasPageLoaded) {
                 webView.evaluateJavascript(
-                    "(function(){document.documentElement.style.setProperty('--nova-nav-bar-bottom','${navBottomCssPx}px');if(window.__onNovaKeyboardState){window.__onNovaKeyboardState(${imeVisible},${navBottomCssPx});}else if(window.__onNovaKeyboardHeight){window.__onNovaKeyboardHeight(${imeCssPx});}})();",
+                    "(function(){var r=document.documentElement.style;r.setProperty('--nova-nav-bar-bottom','${navBottomCssPx}px');r.setProperty('--nova-status-bar-top','${statusTopCssPx}px');if(window.__onNovaKeyboardState){window.__onNovaKeyboardState(${imeVisible},${navBottomCssPx});}else if(window.__onNovaKeyboardHeight){window.__onNovaKeyboardHeight(${imeCssPx});}})();",
                     null
                 )
             }
@@ -402,7 +440,7 @@ class MainActivity : AppCompatActivity() {
                 hasPageLoaded = true
                 injectRuntimeConfig(view)
                 flushPendingGoogleAuthToWeb()
-                notifyWebKeyboardState(lastImeVisible, lastNavBottomCssPx, lastImeBottomCssPx)
+                notifyWebKeyboardState(lastImeVisible, lastNavBottomCssPx, lastImeBottomCssPx, lastStatusTopCssPx)
                 if (!hasTriggeredInitialKeyboard) {
                     scheduleInitialKeyboardOpen()
                 }
@@ -1027,6 +1065,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        pendingImeResizeRunnable?.let { runnable ->
+            if (::rootContainer.isInitialized) {
+                rootContainer.removeCallbacks(runnable)
+            }
+            pendingImeResizeRunnable = null
+        }
         globalLayoutListener?.let { listener ->
             try {
                 window.decorView.viewTreeObserver.removeOnGlobalLayoutListener(listener)

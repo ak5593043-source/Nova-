@@ -69,6 +69,27 @@ function extractPlainText(node: React.ReactNode): string {
   return '';
 }
 
+const EXPLICIT_VISUAL_DIAGRAM_RE =
+  /\b(diagram|diagrams|flowchart|flow\s*chart|sequence\s*diagram|mind\s*map|block\s*diagram|circuit\s+diagram|ray\s+diagram|architecture\s+diagram|system\s+diagram|er\s+diagram|bar\s*chart|pie\s*chart|line\s*chart|scatter\s*plot|chart|graph|plot|draw\s+(?:a|an|me)?\s*(?:diagram|chart|graph|flowchart|svg|circuit|map)|svg\s*(?:diagram|illustration)|show\s+(?:me\s+)?(?:a\s+|an\s+|the\s+)?(?:image|images|photo|photos|picture|pictures|diagram|diagrams|map|chart|visuals?)|with\s+(?:image|images|photo|photos|picture|pictures|diagram|diagrams|visuals?)|(?:image|images|photo|photos|picture|pictures|pic|pics|map|chart|diagram|visuals?)\s*(?:dikhao|dikha\s*do|bhejo|batao|banao|bana\s*do|ke\s*sath|saath|bhi|use\s*karo|chahiye|de\s*do)|visual(?:ize|ly\s+show|ly\s+explain|s?\s*dikhao)|tasveer|chitra)\b|डायग्राम|फ्लोचार्ट|ग्राफ|चार्ट|चित्र|तस्वीर|मैप\s*बना/i;
+
+const EXPLICIT_SVG_CODE_RE =
+  /\b(svg\s+code|code\s+for\s+(?:an?\s+)?svg|html\s+svg|write\s+(?:an?\s+)?svg|svg\s+icon\s+code|svg\s+snippet)\b/i;
+
+function isExplicitDiagramOrVisualPrompt(prompt: string): boolean {
+  const q = (prompt || '').trim();
+  if (!q) return false;
+  return EXPLICIT_VISUAL_DIAGRAM_RE.test(q);
+}
+
+function stripUnsolicitedDiagramFences(markdown: string): string {
+  if (!markdown) return markdown;
+  return markdown
+    .replace(/```(?:mermaid|chart|chartjs|diagram)\b[^\n]*\n[\s\S]*?(?:```|$)/gi, '')
+    .replace(/```svg\b[^\n]*\n[\s\S]*?(?:```|$)/gi, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 interface ChatMessageProps {
   message: Message;
   previousUserPrompt?: string;
@@ -361,6 +382,16 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({
   const isPaused = isThisMessageActive && playbackState === 'paused';
   const isLoadingAudio = isThisMessageActive && playbackState === 'loading';
 
+  const allowRichVisualDiagrams = useMemo(
+    () => isExplicitDiagramOrVisualPrompt(previousUserPrompt),
+    [previousUserPrompt]
+  );
+
+  const allowSvgCodeDisplay = useMemo(
+    () => EXPLICIT_SVG_CODE_RE.test(previousUserPrompt || ''),
+    [previousUserPrompt]
+  );
+
   const { fullCleanText, resolvedPdf, parsedFollowUps, resolvedDailyActions } = useMemo(() => {
     if (isUser) {
       return {
@@ -373,7 +404,11 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({
     const { cleanText: withoutFollowUps, followUps } = extractFollowUpsPayload(message.content || '');
     const { cleanText: withoutActions, actions: dailyActions } =
       extractDailyActionsPayload(withoutFollowUps);
-    const { cleanText, pdf } = extractPdfPayload(withoutActions);
+    const { cleanText: rawCleanText, pdf } = extractPdfPayload(withoutActions);
+    const cleanText =
+      !allowRichVisualDiagrams && !allowSvgCodeDisplay
+        ? stripUnsolicitedDiagramFences(rawCleanText)
+        : rawCleanText;
     let finalPdf: PdfPayload | null = pdf;
     if (!finalPdf && !isStreaming && cleanText.trim().length > 40 && isPdfRequestPrompt(previousUserPrompt)) {
       const firstHeading = cleanText.match(/^#{1,3}\s+(.+)$/m)?.[1]?.trim();
@@ -395,7 +430,7 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({
       parsedFollowUps: followUps,
       resolvedDailyActions: dailyActions,
     };
-  }, [isUser, message.content, isStreaming, previousUserPrompt]);
+  }, [isUser, message.content, isStreaming, previousUserPrompt, allowRichVisualDiagrams, allowSvgCodeDisplay]);
 
   const resolvedFollowUps =
     message.followUps && message.followUps.length > 0 ? message.followUps : parsedFollowUps;
@@ -618,8 +653,8 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({
               />
             )}
 
-            {/* Educational Web Diagrams & Visual Reference Strip */}
-            {message.visualImages && message.visualImages.length > 0 && (
+            {/* Educational Web Diagrams & Visual Reference Strip — ONLY when user explicitly asked for visuals/diagrams */}
+            {allowRichVisualDiagrams && message.visualImages && message.visualImages.length > 0 && (
               <VisualReferenceGallery images={message.visualImages} />
             )}
 
@@ -648,6 +683,7 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({
                       }
 
                       if (rawLang === 'mermaid') {
+                        if (!allowRichVisualDiagrams) return null;
                         return (
                           <MermaidDiagramBlock
                             code={codeString}
@@ -658,6 +694,7 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({
                       }
 
                       if (rawLang === 'chart' || rawLang === 'chartjs') {
+                        if (!allowRichVisualDiagrams) return null;
                         return (
                           <ChartJsBlock
                             code={codeString}
@@ -668,6 +705,18 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({
                       }
 
                       if ((rawLang === 'svg' || rawLang === 'diagram') && /<svg\b/i.test(codeString)) {
+                        if (allowSvgCodeDisplay && !allowRichVisualDiagrams) {
+                          return (
+                            <CodeBlock
+                              language="svg"
+                              value={codeString}
+                              theme={theme}
+                            >
+                              {children}
+                            </CodeBlock>
+                          );
+                        }
+                        if (!allowRichVisualDiagrams) return null;
                         return (
                           <EducationalSvgBlock
                             code={codeString}
