@@ -64,20 +64,20 @@ export const SourcesDrawer: React.FC<SourcesDrawerProps> = ({ sources, onClose }
   return (
     <div
       data-testid="sources-drawer"
-      className="nova-backdrop-fade fixed inset-0 z-50 flex items-end sm:items-stretch sm:justify-end bg-black/45 dark:bg-black/65 backdrop-blur-xs"
+      className="nova-backdrop-fade fixed inset-0 z-50 flex items-end sm:items-stretch sm:justify-end bg-black/35 dark:bg-black/52 backdrop-blur-sm sm:p-3"
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="nova-modal-enter w-full sm:w-[390px] max-h-[82vh] sm:max-h-full sm:h-full flex flex-col rounded-t-3xl sm:rounded-none sm:rounded-l-3xl border-t sm:border-t-0 sm:border-l border-[#E7E5E4] dark:border-[#252A32] bg-white/95 dark:bg-[#12161C]/95 backdrop-blur-2xl shadow-2xl overflow-hidden text-[#18181B] dark:text-[#F4F4F5]"
+        className="nova-glass-drawer nova-modal-enter w-full sm:w-[390px] max-h-[82vh] sm:max-h-full sm:h-full flex flex-col rounded-t-3xl sm:rounded-3xl overflow-hidden text-[#18181B] dark:text-[#F4F4F5]"
       >
         {/* Mobile grab handle */}
         <div className="flex justify-center pt-2.5 sm:hidden">
-          <div className="h-1 w-10 rounded-full bg-[#D6D3D1] dark:bg-[#2E3540]" />
+          <div className="h-1 w-10 rounded-full bg-black/20 dark:bg-white/25" />
         </div>
 
         {/* Drawer Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-[#E7E5E4] dark:border-[#232832]">
+        <div className="nova-settings-header flex items-center justify-between px-5 py-4">
           <div className="flex items-center gap-2">
             <Globe className="h-4 w-4 nova-accent-text" />
             <h2 className="text-sm font-semibold">Citations</h2>
@@ -90,7 +90,7 @@ export const SourcesDrawer: React.FC<SourcesDrawerProps> = ({ sources, onClose }
             onClick={onClose}
             aria-label="Close citations"
             data-testid="sources-drawer-close"
-            className="flex h-8 w-8 items-center justify-center rounded-full text-[#71717A] hover:bg-[#F5F5F4] dark:hover:bg-[#1F242C] hover:text-[#18181B] dark:hover:text-white transition-colors cursor-pointer"
+            className="nova-settings-icon-btn flex h-8 w-8 items-center justify-center rounded-full text-[#71717A] hover:text-[#18181B] dark:hover:text-white transition-colors cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
@@ -106,7 +106,7 @@ export const SourcesDrawer: React.FC<SourcesDrawerProps> = ({ sources, onClose }
                 href={src.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="group block rounded-2xl border border-[#E7E5E4] dark:border-[#232832] bg-[#FAFAF9] dark:bg-[#171C24] hover:border-[var(--nova-accent-border)] p-3.5 transition-all"
+                className="nova-settings-card group block rounded-2xl hover:border-[var(--nova-accent-border)] p-3.5 transition-all"
               >
                 <div className="flex items-center justify-between gap-2 mb-1.5">
                   <div className="flex items-center gap-2 min-w-0">

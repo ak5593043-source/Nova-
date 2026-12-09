@@ -342,8 +342,8 @@ const ChatInputInner: React.FC<ChatInputProps> = ({
       style={{
         bottom:
           !isAndroidApk && isKeyboardOpen
-            ? '10px'
-            : 'calc(max(env(safe-area-inset-bottom, 0px), var(--nova-nav-bar-bottom, 0px)) + 20px)',
+            ? '12px'
+            : 'calc(max(env(safe-area-inset-bottom, 0px), var(--nova-nav-bar-bottom, 0px)) + 28px)',
       }}
       className="pointer-events-none absolute inset-x-0 z-30 w-full px-3.5 sm:px-5 pt-2"
     >
@@ -504,11 +504,11 @@ const ChatInputInner: React.FC<ChatInputProps> = ({
                 )}
               </button>
 
-              {/* Translucent Glass Tools Popover */}
+              {/* Translucent Blurred Liquid-Glass Tools Popover */}
               {toolsOpen && (
                 <div
                   data-testid="composer-tools-popover"
-                  className="nova-glass-surface nova-pop-in origin-bottom-left absolute bottom-13 left-0 z-40 w-60 rounded-2xl p-1.5 shadow-2xl space-y-0.5"
+                  className="nova-glass-popover nova-pop-in origin-bottom-left absolute bottom-13 left-0 z-40 w-60 rounded-2xl p-1.5 space-y-0.5"
                 >
                   <button
                     type="button"
@@ -518,10 +518,10 @@ const ChatInputInner: React.FC<ChatInputProps> = ({
                       setToolsOpen(false);
                       textareaRef.current?.focus();
                     }}
-                    className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium transition-colors cursor-pointer ${
+                    className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium transition-all cursor-pointer ${
                       isWebSearchActive
-                        ? 'nova-accent-soft border'
-                        : 'border border-transparent text-[#18181B] dark:text-[#F4F4F5] hover:bg-black/[0.05] dark:hover:bg-white/[0.07]'
+                        ? 'nova-settings-tile-active'
+                        : 'border border-transparent text-[#18181B] dark:text-[#F4F4F5] hover:bg-white/45 dark:hover:bg-white/[0.08]'
                     }`}
                   >
                     <Globe className="h-4 w-4 nova-accent-text shrink-0" />
@@ -540,7 +540,7 @@ const ChatInputInner: React.FC<ChatInputProps> = ({
                       setToolsOpen(false);
                       fileInputRef.current?.click();
                     }}
-                    className="flex w-full items-center gap-2.5 rounded-xl border border-transparent px-3 py-2 text-left text-xs font-medium text-[#18181B] dark:text-[#F4F4F5] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] transition-colors cursor-pointer"
+                    className="flex w-full items-center gap-2.5 rounded-xl border border-transparent px-3 py-2 text-left text-xs font-medium text-[#18181B] dark:text-[#F4F4F5] hover:bg-white/45 dark:hover:bg-white/[0.08] transition-all cursor-pointer"
                   >
                     <Upload className="h-4 w-4 nova-accent-text shrink-0" />
                     <div>
@@ -559,10 +559,10 @@ const ChatInputInner: React.FC<ChatInputProps> = ({
                       setToolsOpen(false);
                       textareaRef.current?.focus();
                     }}
-                    className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium transition-colors cursor-pointer ${
+                    className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium transition-all cursor-pointer ${
                       imageGenActive
-                        ? 'nova-accent-soft border'
-                        : 'border border-transparent text-[#18181B] dark:text-[#F4F4F5] hover:bg-black/[0.05] dark:hover:bg-white/[0.07]'
+                        ? 'nova-settings-tile-active'
+                        : 'border border-transparent text-[#18181B] dark:text-[#F4F4F5] hover:bg-white/45 dark:hover:bg-white/[0.08]'
                     }`}
                   >
                     <ImagePlus className="h-4 w-4 nova-accent-text shrink-0" />

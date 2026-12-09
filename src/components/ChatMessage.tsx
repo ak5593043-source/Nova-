@@ -616,7 +616,7 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({
     return (
       <div
         key={file.id}
-        className="flex items-center gap-2 rounded-xl bg-white dark:bg-[#15191E] border border-[#E7E5E4] dark:border-[#252A32] px-3 py-1.5 text-xs text-[#18181B] dark:text-[#E4E4E7]"
+        className="nova-settings-tile flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs text-[#18181B] dark:text-[#E4E4E7]"
       >
         {file.isImage && file.base64Data ? (
           <img
@@ -648,7 +648,7 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({
           )}
 
           {isEditing ? (
-            <div className="w-full min-w-[260px] sm:min-w-[400px] rounded-2xl bg-white dark:bg-[#15191E] border border-[#E7E5E4] dark:border-[#252A32] p-3 shadow-sm">
+            <div className="nova-settings-card w-full min-w-[260px] sm:min-w-[400px] rounded-2xl p-3">
               <textarea
                 value={editValue}
                 onChange={(e) => setEditValue(e.target.value)}
@@ -681,22 +681,12 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({
                   onClick={() => setIsEditing(true)}
                   title="Edit message"
                   aria-label="Edit message"
-                  className="mt-2 opacity-0 group-hover:opacity-100 rounded-full p-1.5 text-[#71717A] hover:bg-[#F5F5F4] dark:hover:bg-[#1F242C] hover:text-[#18181B] dark:hover:text-white transition-all cursor-pointer"
+                  className="mt-2 opacity-0 group-hover:opacity-100 rounded-full p-1.5 text-[#71717A] hover:bg-white/60 dark:hover:bg-white/[0.10] hover:text-[#18181B] dark:hover:text-white transition-all cursor-pointer"
                 >
                   <Pencil className="h-3.5 w-3.5" />
                 </button>
               )}
-              <div
-                className="rounded-3xl rounded-tr-md px-4.5 py-2.5 text-[15.5px] leading-relaxed whitespace-pre-wrap break-words shadow-md"
-                style={{
-                  backgroundColor: 'var(--nova-accent)',
-                  color: 'var(--nova-accent-on-solid)',
-                  boxShadow:
-                    theme === 'dark'
-                      ? '0 8px 24px -10px color-mix(in srgb, var(--nova-accent) 55%, transparent)'
-                      : '0 8px 20px -10px color-mix(in srgb, var(--nova-accent) 38%, transparent)',
-                }}
-              >
+              <div className="nova-chat-user-box rounded-3xl rounded-tr-md px-4.5 py-2.5 text-[15.5px] leading-relaxed whitespace-pre-wrap break-words">
                 {message.content}
               </div>
             </div>
@@ -711,14 +701,8 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({
   return (
     <div className="nova-msg-enter group flex w-full justify-start px-4 sm:px-6 py-3">
       <div className="relative flex w-full max-w-3xl mx-auto flex-col min-w-0">
-        {/* Whisper-faint ambient fog behind Xenosh replies */}
-        <div
-          aria-hidden="true"
-          className={`nova-reply-fog ${isActivelyWriting ? 'nova-reply-fog-active' : ''}`}
-        />
-
         {/* Clean text-only Xenosh sender label */}
-        <div className="relative z-10 mb-1.5 flex items-center gap-2 px-1">
+        <div className="mb-1.5 flex items-center gap-2">
           <span className="text-[11px] font-semibold uppercase tracking-[0.18em] nova-accent-text">
             XENOSH
           </span>
@@ -764,7 +748,7 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({
                       if (isInline) {
                         return (
                           <code
-                            className="rounded-md bg-[#F5F5F4] dark:bg-[#1B2027] border border-[#E7E5E4] dark:border-[#2A303A] px-1.5 py-0.5 text-[13.5px] font-mono nova-accent-text"
+                            className="rounded-md bg-black/[0.045] dark:bg-white/[0.07] border border-black/[0.08] dark:border-white/[0.12] px-1.5 py-0.5 text-[13.5px] font-mono nova-accent-text"
                             {...props}
                           >
                             {children}
@@ -892,27 +876,27 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({
                       const tone = classifyTopicTone(extractPlainText(children));
                       return (
                         <blockquote
-                          className={`rounded-xl border px-4 py-2.5 my-3 not-italic ${BLOCKQUOTE_TONE_CLASS[tone]}`}
+                          className={`nova-highlight-box rounded-2xl border px-4 py-3 my-3.5 not-italic backdrop-blur-md ${BLOCKQUOTE_TONE_CLASS[tone]}`}
                         >
                           {children}
                         </blockquote>
                       );
                     },
                     table: ({ children }) => (
-                      <div className="my-3.5 overflow-x-auto rounded-xl border border-[#E7E5E4] dark:border-[#252A32]">
+                      <div className="nova-glass-code-box my-3.5 overflow-x-auto rounded-2xl">
                         <table className="w-full text-left border-collapse text-[14px]">{children}</table>
                       </div>
                     ),
                     thead: ({ children }) => (
-                      <thead className="bg-[#F5F5F4] dark:bg-[#15191E] text-[#18181B] dark:text-[#F4F4F5] font-semibold">
+                      <thead className="bg-black/[0.04] dark:bg-white/[0.05] text-[#18181B] dark:text-[#F4F4F5] font-semibold">
                         {children}
                       </thead>
                     ),
                     th: ({ children }) => (
-                      <th className="border-b border-[#E7E5E4] dark:border-[#252A32] px-3.5 py-2.5">{children}</th>
+                      <th className="border-b border-black/[0.07] dark:border-white/[0.10] px-3.5 py-2.5">{children}</th>
                     ),
                     td: ({ children }) => (
-                      <td className="border-b border-[#F5F5F4] dark:border-[#1C2128] px-3.5 py-2.5">{children}</td>
+                      <td className="border-b border-black/[0.05] dark:border-white/[0.07] px-3.5 py-2.5">{children}</td>
                     ),
                     a: ({ href, children }) => (
                       <a
@@ -946,7 +930,7 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({
                   return (
                     <div
                       key={`gen-img-${message.id}-${idx}`}
-                      className="group/img relative overflow-hidden rounded-2xl border border-[#E7E5E4] dark:border-[#252A32] bg-[#F5F5F4] dark:bg-[#12161B] shadow-sm"
+                      className="nova-glass-code-box group/img relative overflow-hidden rounded-2xl shadow-sm"
                     >
                       <img
                         src={img.dataUrl}
@@ -1026,11 +1010,11 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({
 
         {/* Action Toolbar + ChatGPT-Style Compact Sources Button (No Sprawling Source Lists) */}
         {!isActivelyWriting && (fullDisplayContent || message.content) && !message.error && (
-          <div className="mt-3 flex items-center flex-wrap gap-1.5">
+          <div className="relative z-10 mt-3 flex items-center flex-wrap gap-1.5">
             <button
               onClick={handleCopy}
               title="Copy response"
-              className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-[#71717A] dark:text-[#9CA3AF] hover:bg-[#F5F5F4] dark:hover:bg-[#1F242C] hover:text-[#18181B] dark:hover:text-white transition-colors cursor-pointer"
+              className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-[#71717A] dark:text-[#9CA3AF] hover:bg-white/55 dark:hover:bg-white/[0.08] hover:text-[#18181B] dark:hover:text-white transition-colors cursor-pointer"
             >
               {copied ? (
                 <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
@@ -1083,7 +1067,7 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({
               <button
                 onClick={() => onPlay(fullDisplayContent || message.content, message.id)}
                 title="Listen to response"
-                className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-[#71717A] dark:text-[#9CA3AF] hover:bg-[#F5F5F4] dark:hover:bg-[#1F242C] hover:text-[#18181B] dark:hover:text-white transition-colors cursor-pointer"
+                className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-[#71717A] dark:text-[#9CA3AF] hover:bg-white/55 dark:hover:bg-white/[0.08] hover:text-[#18181B] dark:hover:text-white transition-colors cursor-pointer"
               >
                 <Volume2 className="h-3.5 w-3.5" />
                 <span>Listen</span>
@@ -1094,7 +1078,7 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({
               <button
                 onClick={onRegenerate}
                 title="Regenerate response"
-                className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-[#71717A] dark:text-[#9CA3AF] hover:bg-[#F5F5F4] dark:hover:bg-[#1F242C] hover:text-[#18181B] dark:hover:text-white transition-colors cursor-pointer"
+                className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-[#71717A] dark:text-[#9CA3AF] hover:bg-white/55 dark:hover:bg-white/[0.08] hover:text-[#18181B] dark:hover:text-white transition-colors cursor-pointer"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 <span>Retry</span>
@@ -1105,7 +1089,7 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({
               <button
                 onClick={() => setManualPdfOpen(true)}
                 title="Save reply as PDF"
-                className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-[#71717A] dark:text-[#9CA3AF] hover:bg-[#F5F5F4] dark:hover:bg-[#1F242C] hover:text-[#18181B] dark:hover:text-white transition-colors cursor-pointer"
+                className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-[#71717A] dark:text-[#9CA3AF] hover:bg-white/55 dark:hover:bg-white/[0.08] hover:text-[#18181B] dark:hover:text-white transition-colors cursor-pointer"
               >
                 <FileDown className="h-3.5 w-3.5" />
                 <span>PDF</span>
@@ -1118,7 +1102,7 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({
                 type="button"
                 data-testid="chatgpt-sources-btn"
                 onClick={() => onOpenSources(message.sources!)}
-                className="ml-1 inline-flex items-center gap-2 rounded-full border border-[#E7E5E4] dark:border-[#2A303A] bg-white/90 dark:bg-[#171C24] hover:border-[var(--nova-accent-border)] px-3 py-1 text-xs font-medium text-[#18181B] dark:text-[#F4F4F5] shadow-2xs transition-all cursor-pointer"
+                className="nova-settings-tile ml-1 inline-flex items-center gap-2 rounded-full hover:border-[var(--nova-accent-border)] px-3 py-1 text-xs font-medium text-[#18181B] dark:text-[#F4F4F5] transition-all cursor-pointer"
               >
                 <span className="flex items-center -space-x-1.5">
                   {message.sources.slice(0, 3).map((src, i) => (
@@ -1177,8 +1161,8 @@ const CodeBlock: React.FC<{
   };
 
   return (
-    <div className="my-4 rounded-xl overflow-hidden border border-[#E7E5E4] dark:border-[#252A32] bg-[#F5F5F4] dark:bg-[#12161B]">
-      <div className="flex items-center justify-between bg-[#ECEAE6] dark:bg-[#191E25] px-4 py-2 text-xs text-[#52525B] dark:text-[#9CA3AF] border-b border-[#E7E5E4] dark:border-[#252A32]">
+    <div className="nova-glass-code-box my-4 rounded-2xl overflow-hidden">
+      <div className="flex items-center justify-between bg-black/[0.04] dark:bg-white/[0.05] px-4 py-2 text-xs text-[#52525B] dark:text-[#9CA3AF] border-b border-black/[0.07] dark:border-white/[0.09]">
         <span className="font-mono lowercase">{language}</span>
         <button
           onClick={handleCopy}

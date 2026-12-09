@@ -205,10 +205,10 @@ const MenuRow: React.FC<{
   <button
     type="button"
     onClick={onClick}
-    className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left hover:bg-black/[0.035] dark:hover:bg-white/[0.045] active:bg-black/[0.06] dark:active:bg-white/[0.07] transition-colors cursor-pointer"
+    className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left hover:bg-white/35 dark:hover:bg-white/[0.06] active:bg-white/50 dark:active:bg-white/[0.09] transition-colors cursor-pointer"
   >
     <div className="flex items-center gap-3 min-w-0">
-      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-black/[0.045] dark:bg-white/[0.06] text-[#3F3F46] dark:text-[#D4D4D8]">
+      <div className="nova-settings-icon-btn flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl text-[#3F3F46] dark:text-[#E4E4E7]">
         {icon}
       </div>
       <div className="min-w-0">
@@ -272,8 +272,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [securityAnswer, setSecurityAnswer] = useState('');
   const [pinStatusMsg, setPinStatusMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
+  const wasOpenRef = React.useRef(false);
+
+  // Only reset active page & transient PIN/vault fields when the modal transitions from closed -> open
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && !wasOpenRef.current) {
       setDraft(settings);
       setPage(mapInitialTabToPage(initialTab));
       setMemoryVaultUnlocked(!settings.chatLockPinHash);
@@ -286,7 +289,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setSecurityQuestion(settings.chatLockSecurityQuestion || PRESET_SECURITY_QUESTIONS[0]);
       setSecurityAnswer('');
     }
+    wasOpenRef.current = isOpen;
   }, [isOpen, initialTab, settings]);
+
+  // Keep draft synced to committed settings while open without ever kicking user back to root page
+  useEffect(() => {
+    if (isOpen) {
+      setDraft(settings);
+    }
+  }, [isOpen, settings]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -376,9 +387,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const commitPatch = (patch: Partial<UserSettings>) => {
     const next: UserSettings = { ...draft, ...patch };
     setDraft(next);
-    if (patch.theme !== undefined || patch.accentColor !== undefined) {
-      onPreviewAppearance?.(next.theme, next.accentColor);
-    }
     onSaveSettings(next);
   };
 
@@ -511,7 +519,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   return (
     <div
-      className="nova-backdrop-fade fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-xs p-0 sm:p-4"
+      className="nova-backdrop-fade fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/38 dark:bg-black/48 backdrop-blur-md p-0 sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -520,17 +528,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label="Xenosh Settings"
-        className="nova-modal-enter flex h-[88dvh] sm:h-[640px] w-full sm:max-w-[520px] flex-col overflow-hidden rounded-t-3xl sm:rounded-2xl bg-[#FAFAF9] dark:bg-[#0D1117] border border-black/[0.08] dark:border-white/[0.1] shadow-2xl"
+        className="nova-modal-enter nova-settings-shell flex h-[88dvh] sm:h-[640px] w-full sm:max-w-[520px] flex-col overflow-hidden rounded-t-[30px] sm:rounded-[30px]"
       >
-        {/* Clean ChatGPT-Style Modal Header */}
-        <div className="flex shrink-0 items-center justify-between border-b border-black/[0.07] dark:border-white/[0.08] px-4 py-3.5">
+        {/* Frosted Liquid-Glass Modal Header */}
+        <div className="nova-settings-header flex shrink-0 items-center justify-between px-4 py-3.5">
           <div className="flex items-center gap-2 min-w-0">
             {page !== 'root' && (
               <button
                 type="button"
                 onClick={() => setPage('root')}
                 aria-label="Back to settings menu"
-                className="flex h-8 w-8 items-center justify-center rounded-full text-[#3F3F46] dark:text-[#D4D4D8] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] cursor-pointer"
+                className="nova-settings-icon-btn flex h-8 w-8 items-center justify-center rounded-full text-[#3F3F46] dark:text-[#E4E4E7] hover:scale-[1.04] active:scale-[0.96] transition-transform cursor-pointer"
               >
                 <ChevronLeft className="h-5 w-5" />
               </button>
@@ -544,7 +552,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close settings"
-            className="flex h-8 w-8 items-center justify-center rounded-full text-[#71717A] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] hover:text-[#18181B] dark:hover:text-white cursor-pointer"
+            className="nova-settings-icon-btn flex h-8 w-8 items-center justify-center rounded-full text-[#52525B] dark:text-[#D4D4D8] hover:text-[#18181B] dark:hover:text-white hover:scale-[1.04] active:scale-[0.96] transition-transform cursor-pointer"
           >
             <X className="h-4.5 w-4.5" />
           </button>
@@ -555,11 +563,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {page === 'root' && (
             <div className="p-3 sm:p-4 space-y-4">
               {/* Account Entry Card */}
-              <div className="overflow-hidden rounded-2xl border border-black/[0.07] dark:border-white/[0.08] bg-white dark:bg-[#141922]">
+              <div className="nova-settings-card overflow-hidden rounded-[26px]">
                 <button
                   type="button"
                   onClick={() => setPage('account')}
-                  className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left hover:bg-black/[0.025] dark:hover:bg-white/[0.04] transition-colors cursor-pointer"
+                  className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left hover:bg-white/35 dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     {cloudUser?.photoURL ? (
@@ -590,7 +598,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               {/* Main Grouped Options List */}
-              <div className="overflow-hidden rounded-2xl border border-black/[0.07] dark:border-white/[0.08] bg-white dark:bg-[#141922] divide-y divide-black/[0.06] dark:divide-white/[0.06]">
+              <div className="nova-settings-card overflow-hidden rounded-[26px] divide-y divide-black/[0.06] dark:divide-white/[0.08]">
                 <MenuRow
                   icon={<Palette className="h-4.5 w-4.5" />}
                   title="Appearance"
@@ -640,7 +648,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               {/* About Group */}
-              <div className="overflow-hidden rounded-2xl border border-black/[0.07] dark:border-white/[0.08] bg-white dark:bg-[#141922]">
+              <div className="nova-settings-card overflow-hidden rounded-[26px]">
                 <MenuRow
                   icon={<Info className="h-4.5 w-4.5" />}
                   title="About Xenosh"
@@ -654,7 +662,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* 1. ACCOUNT & CLOUD SYNC */}
           {page === 'account' && (
             <div className="p-4 space-y-4">
-              <div className="rounded-2xl border border-black/[0.07] dark:border-white/[0.08] bg-white dark:bg-[#141922] p-4 space-y-4">
+              <div className="nova-settings-card rounded-[26px] p-4 space-y-4">
                 <div className="flex items-center gap-3.5">
                   {cloudUser?.photoURL ? (
                     <img
@@ -679,7 +687,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
 
                 {cloudSyncError && (
-                  <div className="flex items-start gap-2 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/50 p-3 text-xs text-red-700 dark:text-red-300">
+                  <div className="flex items-start gap-2 rounded-2xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/50 p-3 text-xs text-red-700 dark:text-red-300">
                     <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
                     <span>{cloudSyncError}</span>
                   </div>
@@ -690,14 +698,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     type="button"
                     disabled={authBusy || !isOnline}
                     onClick={onSignInWithGoogle}
-                    className="nova-accent-bg flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold disabled:opacity-50 cursor-pointer"
+                    className="nova-accent-bg flex w-full items-center justify-center gap-2 rounded-full px-4 py-2.5 text-sm font-semibold disabled:opacity-50 cursor-pointer"
                   >
                     {authBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <LogIn className="h-4 w-4" />}
                     <span>Continue with Google</span>
                   </button>
                 ) : (
                   <div className="space-y-2.5">
-                    <div className="flex items-center justify-between rounded-xl bg-black/[0.03] dark:bg-white/[0.04] px-3.5 py-2.5 text-xs">
+                    <div className="nova-settings-tile flex items-center justify-between rounded-2xl px-3.5 py-2.5 text-xs">
                       <span className="flex items-center gap-2 text-[#52525B] dark:text-[#A1A1AA]">
                         <Cloud className="h-4 w-4 nova-accent-text" />
                         <span>
@@ -720,13 +728,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                     {accountUsage && (
                       <div className="grid grid-cols-2 gap-2 text-xs">
-                        <div className="rounded-xl bg-black/[0.03] dark:bg-white/[0.04] px-3 py-2">
+                        <div className="nova-settings-tile rounded-2xl px-3.5 py-2.5">
                           <div className="text-[11px] text-[#71717A] dark:text-[#9CA3AF]">Requests today</div>
                           <div className="mt-0.5 font-semibold text-[#18181B] dark:text-white">
                             {accountUsage.requestsToday} / {accountUsage.dailyLimit}
                           </div>
                         </div>
-                        <div className="rounded-xl bg-black/[0.03] dark:bg-white/[0.04] px-3 py-2">
+                        <div className="nova-settings-tile rounded-2xl px-3.5 py-2.5">
                           <div className="text-[11px] text-[#71717A] dark:text-[#9CA3AF]">Rate headroom</div>
                           <div className="mt-0.5 font-semibold text-[#18181B] dark:text-white">
                             {accountUsage.minuteRemaining} / {accountUsage.minuteLimit} min
@@ -740,7 +748,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         type="button"
                         onClick={onSyncNow}
                         disabled={cloudSyncState === 'syncing' || !isOnline}
-                        className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-black/10 dark:border-white/12 px-3 py-2 text-xs font-medium text-[#18181B] dark:text-white hover:bg-black/[0.04] dark:hover:bg-white/[0.06] cursor-pointer disabled:opacity-50"
+                        className="nova-settings-tile flex flex-1 items-center justify-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-medium text-[#18181B] dark:text-white cursor-pointer disabled:opacity-50"
                       >
                         <RefreshCw
                           className={`h-3.5 w-3.5 ${cloudSyncState === 'syncing' ? 'animate-spin' : ''}`}
@@ -751,7 +759,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         type="button"
                         onClick={onSwitchAccount}
                         disabled={authBusy || !isOnline}
-                        className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-black/10 dark:border-white/12 px-3 py-2 text-xs font-medium text-[#18181B] dark:text-white hover:bg-black/[0.04] dark:hover:bg-white/[0.06] cursor-pointer disabled:opacity-50"
+                        className="nova-settings-tile flex flex-1 items-center justify-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-medium text-[#18181B] dark:text-white cursor-pointer disabled:opacity-50"
                       >
                         <UserCheck className="h-3.5 w-3.5" />
                         <span>Switch</span>
@@ -760,7 +768,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         type="button"
                         onClick={onSignOut}
                         disabled={authBusy}
-                        className="flex items-center justify-center gap-1.5 rounded-xl border border-red-500/25 bg-red-500/10 px-3 py-2 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-500/15 cursor-pointer"
+                        className="flex items-center justify-center gap-1.5 rounded-full border border-red-500/25 bg-red-500/12 backdrop-blur-md px-3.5 py-2 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-500/20 cursor-pointer"
                       >
                         <LogOut className="h-3.5 w-3.5" />
                         <span>Sign Out</span>
@@ -794,10 +802,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         key={id}
                         type="button"
                         onClick={() => commitPatch({ theme: id })}
-                        className={`flex flex-col items-center gap-1.5 rounded-xl border px-3 py-3 text-xs font-medium transition-colors cursor-pointer ${
+                        className={`flex flex-col items-center gap-1.5 rounded-2xl px-3 py-3 text-xs font-medium cursor-pointer ${
                           active
-                            ? 'nova-accent-soft border-current'
-                            : 'border-black/[0.08] dark:border-white/[0.09] bg-white dark:bg-[#141922] text-[#3F3F46] dark:text-[#D4D4D8]'
+                            ? 'nova-settings-tile-active'
+                            : 'nova-settings-tile text-[#3F3F46] dark:text-[#E4E4E7]'
                         }`}
                       >
                         <Icon className="h-4 w-4" />
@@ -821,10 +829,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         key={accent.id}
                         type="button"
                         onClick={() => commitPatch({ accentColor: accent.id })}
-                        className={`flex items-center gap-2.5 rounded-xl border px-2.5 py-2.5 text-left text-xs font-medium transition-colors cursor-pointer ${
+                        className={`flex items-center gap-2.5 rounded-2xl px-3 py-2.5 text-left text-xs font-medium cursor-pointer ${
                           active
-                            ? 'border-current nova-accent-soft'
-                            : 'border-black/[0.08] dark:border-white/[0.08] bg-white dark:bg-[#141922] text-[#3F3F46] dark:text-[#D4D4D8]'
+                            ? 'nova-settings-tile-active'
+                            : 'nova-settings-tile text-[#3F3F46] dark:text-[#E4E4E7]'
                         }`}
                       >
                         <span
@@ -853,10 +861,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         key={accent.id}
                         type="button"
                         onClick={() => commitPatch({ accentColor: accent.id })}
-                        className={`flex items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left text-xs font-medium transition-colors cursor-pointer ${
+                        className={`flex items-center gap-2.5 rounded-2xl px-3 py-2.5 text-left text-xs font-medium cursor-pointer ${
                           active
-                            ? 'border-current nova-accent-soft'
-                            : 'border-black/[0.08] dark:border-white/[0.08] bg-white dark:bg-[#141922] text-[#3F3F46] dark:text-[#D4D4D8]'
+                            ? 'nova-settings-tile-active'
+                            : 'nova-settings-tile text-[#3F3F46] dark:text-[#E4E4E7]'
                         }`}
                       >
                         <span
@@ -877,7 +885,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
 
                 {/* Live Surface-Attached Atmospheric Fog Glow Preview */}
-                <div className="relative overflow-hidden rounded-2xl border border-black/[0.06] dark:border-white/[0.08] bg-[#FAFAF9] dark:bg-[#030912] px-4 pt-9 pb-4 mt-1">
+                <div className="nova-settings-card relative overflow-hidden rounded-[26px] px-4 pt-9 pb-4 mt-1">
                   <div
                     aria-hidden="true"
                     className="nova-chat-bottom-fog pointer-events-none absolute inset-x-0 bottom-0 h-28 z-0"
@@ -899,7 +907,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               {/* Reduced Motion */}
-              <div className="flex items-center justify-between rounded-2xl border border-black/[0.07] dark:border-white/[0.08] bg-white dark:bg-[#141922] px-4 py-3.5">
+              <div className="nova-settings-card flex items-center justify-between rounded-[26px] px-4 py-3.5">
                 <div>
                   <div className="text-[14px] font-medium text-[#18181B] dark:text-white">
                     Reduce Motion
@@ -924,7 +932,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="px-1 text-xs font-medium text-[#71717A] dark:text-[#9CA3AF]">
                   Response Mode
                 </div>
-                <div className="overflow-hidden rounded-2xl border border-black/[0.07] dark:border-white/[0.08] bg-white dark:bg-[#141922] divide-y divide-black/[0.06] dark:divide-white/[0.06]">
+                <div className="nova-settings-card overflow-hidden rounded-[26px] divide-y divide-black/[0.06] dark:divide-white/[0.08]">
                   {REASONING_MODES.map(({ id, label, desc, icon: Icon }) => {
                     const active = (draft.reasoningMode || 'balanced') === id;
                     return (
@@ -937,7 +945,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             emotionalMode: id === 'emotional',
                           })
                         }
-                        className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-black/[0.025] dark:hover:bg-white/[0.04] cursor-pointer"
+                        className={`flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[var(--nova-accent-soft)]'
+                            : 'hover:bg-white/35 dark:hover:bg-white/[0.05]'
+                        }`}
                       >
                         <div className="flex items-center gap-3 min-w-0">
                           <Icon className={`h-4 w-4 shrink-0 ${active ? 'nova-accent-text' : 'text-[#71717A]'}`} />
@@ -958,7 +970,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               {/* Routing Mode + Preferred Engine */}
-              <div className="rounded-2xl border border-black/[0.07] dark:border-white/[0.08] bg-white dark:bg-[#141922] p-4 space-y-3.5">
+              <div className="nova-settings-card rounded-[26px] p-4 space-y-3.5">
                 <div className="flex items-center justify-between gap-3">
                   <div>
                     <div className="text-[13.5px] font-medium text-[#18181B] dark:text-white">
@@ -968,16 +980,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       Auto picks the fastest available model
                     </div>
                   </div>
-                  <div className="flex rounded-xl bg-black/[0.05] dark:bg-white/[0.07] p-0.5 text-xs">
+                  <div className="nova-settings-tile flex rounded-full p-0.5 text-xs">
                     {(['auto', 'manual'] as RoutingMode[]).map((mode) => (
                       <button
                         key={mode}
                         type="button"
                         onClick={() => commitPatch({ routingMode: mode })}
-                        className={`rounded-lg px-3 py-1 font-medium capitalize cursor-pointer ${
+                        className={`rounded-full px-3 py-1 font-medium capitalize cursor-pointer transition-colors ${
                           draft.routingMode === mode
-                            ? 'bg-white dark:bg-[#1F2735] text-[#18181B] dark:text-white shadow-xs'
-                            : 'text-[#71717A]'
+                            ? 'nova-settings-tile-active'
+                            : 'text-[#71717A] dark:text-[#A1A1AA]'
                         }`}
                       >
                         {mode}
@@ -998,7 +1010,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           preferredProvider: e.target.value as ProviderId | 'auto',
                         })
                       }
-                      className="w-full rounded-xl border border-black/10 dark:border-white/12 bg-[#FAFAF9] dark:bg-[#0D1117] px-3 py-2 text-xs text-[#18181B] dark:text-white focus:outline-none"
+                      className="nova-settings-input w-full rounded-2xl px-3.5 py-2.5 text-xs text-[#18181B] dark:text-white focus:outline-none"
                     >
                       {PROVIDER_CHOICES.map((p) => (
                         <option key={p.id} value={p.id}>
@@ -1011,7 +1023,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               {/* Web Search Default & Switch Notice */}
-              <div className="overflow-hidden rounded-2xl border border-black/[0.07] dark:border-white/[0.08] bg-white dark:bg-[#141922] divide-y divide-black/[0.06] dark:divide-white/[0.06]">
+              <div className="nova-settings-card overflow-hidden rounded-[26px] divide-y divide-black/[0.06] dark:divide-white/[0.08]">
                 <div className="flex items-center justify-between px-4 py-3.5">
                   <div>
                     <div className="text-[13.5px] font-medium text-[#18181B] dark:text-white">
@@ -1077,7 +1089,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       : 'Check Working Status'}
                   </button>
                 </div>
-                <div className="overflow-hidden rounded-2xl border border-black/[0.07] dark:border-white/[0.08] bg-white dark:bg-[#141922] divide-y divide-black/[0.05] dark:divide-white/[0.05]">
+                <div className="nova-settings-card overflow-hidden rounded-[26px] divide-y divide-black/[0.05] dark:divide-white/[0.07]">
                   {providers.length === 0 ? (
                     <div className="px-4 py-3 text-xs text-[#71717A] dark:text-[#9CA3AF]">
                       {loadingProviders ? 'Checking active AI engines...' : 'Tap Check Working Status to inspect engines.'}
@@ -1163,7 +1175,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                 type="button"
                                 onClick={() => void testProvidersLive(p.id)}
                                 disabled={isTestingThis}
-                                className="rounded-lg border border-black/10 dark:border-white/10 px-2 py-0.5 text-[10.5px] font-medium text-[#52525B] dark:text-[#D4D4D8] hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer disabled:opacity-40"
+                                className="nova-settings-tile rounded-full px-2.5 py-0.5 text-[10.5px] font-medium text-[#3F3F46] dark:text-[#E4E4E7] cursor-pointer disabled:opacity-40"
                               >
                                 Test
                               </button>
@@ -1181,7 +1193,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* 4. VOICE & SPEECH */}
           {page === 'voice' && (
             <div className="p-4 space-y-4">
-              <div className="overflow-hidden rounded-2xl border border-black/[0.07] dark:border-white/[0.08] bg-white dark:bg-[#141922] divide-y divide-black/[0.06] dark:divide-white/[0.06]">
+              <div className="nova-settings-card overflow-hidden rounded-[26px] divide-y divide-black/[0.06] dark:divide-white/[0.08]">
                 <div className="flex items-center justify-between px-4 py-3.5">
                   <div>
                     <div className="text-[13.5px] font-medium text-[#18181B] dark:text-white">
@@ -1215,7 +1227,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               {/* Voice Selection, Tone & Speed */}
-              <div className="rounded-2xl border border-black/[0.07] dark:border-white/[0.08] bg-white dark:bg-[#141922] p-4 space-y-4">
+              <div className="nova-settings-card rounded-[26px] p-4 space-y-4">
                 <div className="space-y-2">
                   <div className="text-xs font-medium text-[#71717A] dark:text-[#9CA3AF]">
                     Voice
@@ -1250,10 +1262,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                 : { femaleVoiceURI: v.uri }),
                             })
                           }
-                          className={`rounded-xl border px-3 py-2.5 text-xs font-medium cursor-pointer ${
+                          className={`rounded-2xl px-3 py-2.5 text-xs font-medium cursor-pointer ${
                             selected
-                              ? 'nova-accent-soft border-current'
-                              : 'border-black/10 dark:border-white/10 text-[#3F3F46] dark:text-[#D4D4D8]'
+                              ? 'nova-settings-tile-active'
+                              : 'nova-settings-tile text-[#3F3F46] dark:text-[#E4E4E7]'
                           }`}
                         >
                           {v.label}
@@ -1279,10 +1291,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         key={t.id}
                         type="button"
                         onClick={() => commitPatch({ voiceTone: t.id })}
-                        className={`rounded-xl border px-3 py-2 text-xs font-medium cursor-pointer ${
+                        className={`rounded-2xl px-3 py-2 text-xs font-medium cursor-pointer ${
                           (draft.voiceTone || 'nova-studio') === t.id
-                            ? 'nova-accent-soft border-current'
-                            : 'border-black/10 dark:border-white/10 text-[#3F3F46] dark:text-[#D4D4D8]'
+                            ? 'nova-settings-tile-active'
+                            : 'nova-settings-tile text-[#3F3F46] dark:text-[#E4E4E7]'
                         }`}
                       >
                         {t.label}
@@ -1325,7 +1337,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       isMale ? 'jarvis-male' : 'jarvis-female'
                     );
                   }}
-                  className="nova-accent-bg flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold cursor-pointer"
+                  className="nova-accent-bg flex w-full items-center justify-center gap-2 rounded-full px-4 py-2.5 text-xs font-semibold cursor-pointer"
                 >
                   <Play className="h-3.5 w-3.5 fill-current" />
                   <span>
@@ -1339,7 +1351,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* 5. PERSONALIZATION */}
           {page === 'personalization' && (
             <div className="p-4 space-y-4">
-              <div className="rounded-2xl border border-black/[0.07] dark:border-white/[0.08] bg-white dark:bg-[#141922] p-4 space-y-4">
+              <div className="nova-settings-card rounded-[26px] p-4 space-y-4">
                 <div className="space-y-1.5">
                   <label className="text-xs font-medium text-[#71717A] dark:text-[#9CA3AF]">
                     How Xenosh addresses you
@@ -1355,10 +1367,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         key={opt.id}
                         type="button"
                         onClick={() => commitPatch({ addressUserAs: opt.id })}
-                        className={`rounded-xl border px-3 py-2 text-xs font-medium cursor-pointer ${
+                        className={`rounded-2xl px-3 py-2 text-xs font-medium cursor-pointer ${
                           (draft.addressUserAs || 'name') === opt.id
-                            ? 'nova-accent-soft border-current'
-                            : 'border-black/10 dark:border-white/10 text-[#3F3F46] dark:text-[#D4D4D8]'
+                            ? 'nova-settings-tile-active'
+                            : 'nova-settings-tile text-[#3F3F46] dark:text-[#E4E4E7]'
                         }`}
                       >
                         {opt.label}
@@ -1377,10 +1389,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         key={lang}
                         type="button"
                         onClick={() => commitPatch({ language: lang })}
-                        className={`rounded-xl border px-2 py-2 text-xs font-medium capitalize cursor-pointer ${
+                        className={`rounded-2xl px-2 py-2 text-xs font-medium capitalize cursor-pointer ${
                           draft.language === lang
-                            ? 'nova-accent-soft border-current'
-                            : 'border-black/10 dark:border-white/10 text-[#3F3F46] dark:text-[#D4D4D8]'
+                            ? 'nova-settings-tile-active'
+                            : 'nova-settings-tile text-[#3F3F46] dark:text-[#E4E4E7]'
                         }`}
                       >
                         {lang === 'en' ? 'English' : lang === 'hi' ? 'Hindi' : lang}
@@ -1399,10 +1411,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         key={len}
                         type="button"
                         onClick={() => commitPatch({ responseLength: len })}
-                        className={`rounded-xl border px-3 py-2 text-xs font-medium capitalize cursor-pointer ${
+                        className={`rounded-2xl px-3 py-2 text-xs font-medium capitalize cursor-pointer ${
                           draft.responseLength === len
-                            ? 'nova-accent-soft border-current'
-                            : 'border-black/10 dark:border-white/10 text-[#3F3F46] dark:text-[#D4D4D8]'
+                            ? 'nova-settings-tile-active'
+                            : 'nova-settings-tile text-[#3F3F46] dark:text-[#E4E4E7]'
                         }`}
                       >
                         {len}
@@ -1421,10 +1433,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         key={style}
                         type="button"
                         onClick={() => commitPatch({ responseStyle: style })}
-                        className={`rounded-xl border px-3 py-2 text-xs font-medium capitalize cursor-pointer ${
+                        className={`rounded-2xl px-3 py-2 text-xs font-medium capitalize cursor-pointer ${
                           draft.responseStyle === style
-                            ? 'nova-accent-soft border-current'
-                            : 'border-black/10 dark:border-white/10 text-[#3F3F46] dark:text-[#D4D4D8]'
+                            ? 'nova-settings-tile-active'
+                            : 'nova-settings-tile text-[#3F3F46] dark:text-[#E4E4E7]'
                         }`}
                       >
                         {style}
@@ -1442,7 +1454,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onChange={(e) =>
                       commitPatch({ learningPreference: e.target.value as LearningPreference })
                     }
-                    className="w-full rounded-xl border border-black/10 dark:border-white/12 bg-[#FAFAF9] dark:bg-[#0D1117] px-3 py-2 text-xs text-[#18181B] dark:text-white focus:outline-none"
+                    className="nova-settings-input w-full rounded-2xl px-3.5 py-2.5 text-xs text-[#18181B] dark:text-white focus:outline-none"
                   >
                     <option value="step-by-step">Step-by-step</option>
                     <option value="examples">With practical examples</option>
@@ -1460,7 +1472,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     value={draft.customInstructions || ''}
                     onChange={(e) => commitPatch({ customInstructions: e.target.value })}
                     placeholder="Tell Xenosh how you want answers formatted or what to keep in mind..."
-                    className="w-full resize-none rounded-xl border border-black/10 dark:border-white/12 bg-[#FAFAF9] dark:bg-[#0D1117] px-3 py-2 text-xs text-[#18181B] dark:text-white placeholder-[#A1A1AA] focus:outline-none"
+                    className="nova-settings-input w-full resize-none rounded-2xl px-3.5 py-2.5 text-xs text-[#18181B] dark:text-white placeholder-[#A1A1AA] focus:outline-none"
                   />
                 </div>
               </div>
@@ -1470,7 +1482,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* 6. SMART MEMORY */}
           {page === 'memory' && (
             <div className="p-4 space-y-4">
-              <div className="flex items-center justify-between rounded-2xl border border-black/[0.07] dark:border-white/[0.08] bg-white dark:bg-[#141922] px-4 py-3.5">
+              <div className="nova-settings-card flex items-center justify-between rounded-[26px] px-4 py-3.5">
                 <div>
                   <div className="text-[13.5px] font-medium text-[#18181B] dark:text-white">
                     Remember Helpful Context
@@ -1487,7 +1499,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               {hasChatLockPin && !memoryVaultUnlocked ? (
-                <div className="rounded-2xl border border-black/[0.07] dark:border-white/[0.08] bg-white dark:bg-[#141922] p-5 text-center space-y-3">
+                <div className="nova-settings-card rounded-[26px] p-5 text-center space-y-3">
                   <Lock className="mx-auto h-6 w-6 nova-accent-text" />
                   <div className="text-sm font-semibold text-[#18181B] dark:text-white">
                     Memory Vault Locked
@@ -1506,12 +1518,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         if (e.key === 'Enter') void handleUnlockVault();
                       }}
                       placeholder="PIN"
-                      className="w-32 rounded-xl border border-black/12 dark:border-white/15 bg-[#FAFAF9] dark:bg-[#0D1117] px-3 py-2 text-center text-sm tracking-widest focus:outline-none"
+                      className="nova-settings-input w-32 rounded-full px-3.5 py-2 text-center text-sm tracking-widest text-[#18181B] dark:text-white focus:outline-none"
                     />
                     <button
                       type="button"
                       onClick={() => void handleUnlockVault()}
-                      className="nova-accent-bg flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer"
+                      className="nova-accent-bg flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold cursor-pointer"
                     >
                       <Unlock className="h-3.5 w-3.5" />
                       <span>Unlock</span>
@@ -1532,13 +1544,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         if (e.key === 'Enter') handleAddMemory();
                       }}
                       placeholder="Add a memory (e.g., I prefer concise Hinglish answers)"
-                      className="flex-1 rounded-xl border border-black/10 dark:border-white/12 bg-white dark:bg-[#141922] px-3.5 py-2.5 text-xs text-[#18181B] dark:text-white placeholder-[#A1A1AA] focus:outline-none"
+                      className="nova-settings-input flex-1 rounded-full px-4 py-2.5 text-xs text-[#18181B] dark:text-white placeholder-[#A1A1AA] focus:outline-none"
                     />
                     <button
                       type="button"
                       onClick={handleAddMemory}
                       disabled={!newMemoryText.trim()}
-                      className="nova-accent-bg flex items-center gap-1 rounded-xl px-3.5 py-2 text-xs font-semibold disabled:opacity-40 cursor-pointer"
+                      className="nova-accent-bg flex items-center gap-1 rounded-full px-4 py-2 text-xs font-semibold disabled:opacity-40 cursor-pointer"
                     >
                       <Plus className="h-4 w-4" />
                       <span>Add</span>
@@ -1546,11 +1558,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
 
                   {smartMemories.length === 0 ? (
-                    <div className="rounded-2xl border border-black/[0.06] dark:border-white/[0.07] bg-white dark:bg-[#141922] p-6 text-center text-xs text-[#71717A] dark:text-[#9CA3AF]">
+                    <div className="nova-settings-card rounded-[26px] p-6 text-center text-xs text-[#71717A] dark:text-[#9CA3AF]">
                       No saved memories yet.
                     </div>
                   ) : (
-                    <div className="overflow-hidden rounded-2xl border border-black/[0.07] dark:border-white/[0.08] bg-white dark:bg-[#141922] divide-y divide-black/[0.06] dark:divide-white/[0.06]">
+                    <div className="nova-settings-card overflow-hidden rounded-[26px] divide-y divide-black/[0.06] dark:divide-white/[0.08]">
                       {smartMemories.map((item) => (
                         <div key={item.id} className="flex items-start justify-between gap-3 px-4 py-3">
                           <p className="text-xs leading-relaxed text-[#27272A] dark:text-[#E4E4E7]">
@@ -1561,7 +1573,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               type="button"
                               onClick={() => handleTogglePinMemory(item.id)}
                               aria-label="Pin memory"
-                              className={`rounded-lg p-1.5 cursor-pointer ${
+                              className={`rounded-full p-1.5 cursor-pointer ${
                                 item.pinned
                                   ? 'nova-accent-text'
                                   : 'text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-white'
@@ -1573,7 +1585,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               type="button"
                               onClick={() => handleDeleteMemory(item.id)}
                               aria-label="Delete memory"
-                              className="rounded-lg p-1.5 text-[#A1A1AA] hover:text-red-500 cursor-pointer"
+                              className="rounded-full p-1.5 text-[#A1A1AA] hover:text-red-500 cursor-pointer"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
@@ -1590,7 +1602,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* 7. SECURITY & CHAT LOCK */}
           {page === 'security' && (
             <div className="p-4 space-y-4">
-              <div className="rounded-2xl border border-black/[0.07] dark:border-white/[0.08] bg-white dark:bg-[#141922] p-4 space-y-3.5">
+              <div className="nova-settings-card rounded-[26px] p-4 space-y-3.5">
                 <div className="flex items-center gap-2.5">
                   <ShieldCheck className="h-5 w-5 nova-accent-text shrink-0" />
                   <div>
@@ -1611,7 +1623,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     value={currentPin}
                     onChange={(e) => setCurrentPin(e.target.value.replace(/\D/g, ''))}
                     placeholder="Current PIN"
-                    className="w-full rounded-xl border border-black/10 dark:border-white/12 bg-[#FAFAF9] dark:bg-[#0D1117] px-3 py-2 text-xs text-[#18181B] dark:text-white focus:outline-none"
+                    className="nova-settings-input w-full rounded-2xl px-3.5 py-2.5 text-xs text-[#18181B] dark:text-white focus:outline-none"
                   />
                 )}
 
@@ -1623,7 +1635,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     value={newPin}
                     onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))}
                     placeholder={hasChatLockPin ? 'New PIN (4–6 digits)' : 'PIN (4–6 digits)'}
-                    className="w-full rounded-xl border border-black/10 dark:border-white/12 bg-[#FAFAF9] dark:bg-[#0D1117] px-3 py-2 text-xs text-[#18181B] dark:text-white focus:outline-none"
+                    className="nova-settings-input w-full rounded-2xl px-3.5 py-2.5 text-xs text-[#18181B] dark:text-white focus:outline-none"
                   />
                   <input
                     type="password"
@@ -1632,7 +1644,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     value={confirmPin}
                     onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, ''))}
                     placeholder="Confirm PIN"
-                    className="w-full rounded-xl border border-black/10 dark:border-white/12 bg-[#FAFAF9] dark:bg-[#0D1117] px-3 py-2 text-xs text-[#18181B] dark:text-white focus:outline-none"
+                    className="nova-settings-input w-full rounded-2xl px-3.5 py-2.5 text-xs text-[#18181B] dark:text-white focus:outline-none"
                   />
                 </div>
 
@@ -1640,7 +1652,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <select
                     value={securityQuestion}
                     onChange={(e) => setSecurityQuestion(e.target.value)}
-                    className="w-full rounded-xl border border-black/10 dark:border-white/12 bg-[#FAFAF9] dark:bg-[#0D1117] px-3 py-2 text-xs text-[#18181B] dark:text-white focus:outline-none"
+                    className="nova-settings-input w-full rounded-2xl px-3.5 py-2.5 text-xs text-[#18181B] dark:text-white focus:outline-none"
                   >
                     {PRESET_SECURITY_QUESTIONS.map((q) => (
                       <option key={q} value={q}>
@@ -1653,7 +1665,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     value={securityAnswer}
                     onChange={(e) => setSecurityAnswer(e.target.value)}
                     placeholder="Security question answer (for PIN recovery)"
-                    className="w-full rounded-xl border border-black/10 dark:border-white/12 bg-[#FAFAF9] dark:bg-[#0D1117] px-3 py-2 text-xs text-[#18181B] dark:text-white focus:outline-none"
+                    className="nova-settings-input w-full rounded-2xl px-3.5 py-2.5 text-xs text-[#18181B] dark:text-white focus:outline-none"
                   />
                 </div>
 
@@ -1673,7 +1685,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <button
                     type="button"
                     onClick={() => void handleSavePin()}
-                    className="nova-accent-bg flex-1 rounded-xl px-4 py-2.5 text-xs font-semibold cursor-pointer"
+                    className="nova-accent-bg flex-1 rounded-full px-4 py-2.5 text-xs font-semibold cursor-pointer"
                   >
                     {hasChatLockPin ? 'Update PIN' : 'Enable Chat Lock'}
                   </button>
@@ -1681,7 +1693,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <button
                       type="button"
                       onClick={() => void handleRemovePin()}
-                      className="rounded-xl border border-red-500/25 bg-red-500/10 px-4 py-2.5 text-xs font-medium text-red-600 dark:text-red-400 cursor-pointer"
+                      className="rounded-full border border-red-500/25 bg-red-500/12 backdrop-blur-md px-4 py-2.5 text-xs font-medium text-red-600 dark:text-red-400 cursor-pointer"
                     >
                       Remove
                     </button>
@@ -1694,7 +1706,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* 8. ABOUT XENOSH */}
           {page === 'about' && (
             <div className="p-6 flex flex-col items-center text-center space-y-4">
-              <NovaLogo variant="full" size={216} className="shadow-xl ring-1 ring-white/10" />
+              <NovaLogo variant="full" size={216} className="shadow-xl ring-1 ring-white/15" />
               <div className="space-y-1">
                 <div className="text-lg font-bold tracking-tight text-[#18181B] dark:text-white">
                   Xenosh 2.1 Pro
@@ -1707,7 +1719,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 Fast multi-engine intelligence, natural live voice conversations, real-time web
                 search, smart memory, and private encrypted cloud sync.
               </p>
-              <div className="w-full max-w-xs rounded-2xl border border-[#E7E5E4] dark:border-white/10 bg-white/70 dark:bg-white/[0.03] px-4 py-3 text-center">
+              <div className="nova-settings-card w-full max-w-xs rounded-[26px] px-4 py-3 text-center">
                 <div className="text-[11px] uppercase tracking-[0.14em] text-[#71717A] dark:text-[#9CA3AF]">
                   Created &amp; Developed by
                 </div>

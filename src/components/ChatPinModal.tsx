@@ -229,9 +229,9 @@ export const ChatPinModal: React.FC<ChatPinModalProps> = ({
   return (
     <div
       data-testid="chat-pin-modal"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 dark:bg-black/80 p-4 backdrop-blur-sm"
+      className="nova-backdrop-fade fixed inset-0 z-50 flex items-center justify-center bg-black/40 dark:bg-black/58 p-4 backdrop-blur-md"
     >
-      <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-3xl border border-[#E7E5E4] dark:border-[#252A32] bg-white dark:bg-[#131720] p-6 shadow-2xl">
+      <div className="nova-settings-shell nova-modal-enter w-full max-w-md max-h-[90vh] overflow-y-auto rounded-3xl p-6">
         {/* Header */}
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
@@ -252,7 +252,7 @@ export const ChatPinModal: React.FC<ChatPinModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close PIN dialog"
-            className="rounded-full p-1.5 text-[#71717A] hover:bg-[#F5F5F4] dark:hover:bg-[#1F242C] hover:text-[#18181B] dark:hover:text-white transition-colors cursor-pointer"
+            className="nova-settings-icon-btn rounded-full p-1.5 text-[#71717A] hover:text-[#18181B] dark:hover:text-white transition-colors cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
@@ -277,7 +277,7 @@ export const ChatPinModal: React.FC<ChatPinModalProps> = ({
                     placeholder="••••"
                     autoFocus
                     data-testid="chat-pin-input"
-                    className="w-full rounded-2xl border border-[#E7E5E4] dark:border-[#252A32] bg-[#FAFAF9] dark:bg-[#0B0D11] px-3 py-2.5 text-center text-base font-mono tracking-[0.35em] text-[#18181B] dark:text-white focus:border-[var(--nova-accent)] focus:outline-none"
+                    className="nova-settings-input w-full rounded-2xl px-3 py-2.5 text-center text-base font-mono tracking-[0.35em] text-[#18181B] dark:text-white focus:border-[var(--nova-accent)] focus:outline-none"
                   />
                 </div>
                 <div>
@@ -293,7 +293,7 @@ export const ChatPinModal: React.FC<ChatPinModalProps> = ({
                     onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
                     placeholder="••••"
                     data-testid="chat-pin-confirm-input"
-                    className="w-full rounded-2xl border border-[#E7E5E4] dark:border-[#252A32] bg-[#FAFAF9] dark:bg-[#0B0D11] px-3 py-2.5 text-center text-base font-mono tracking-[0.35em] text-[#18181B] dark:text-white focus:border-[var(--nova-accent)] focus:outline-none"
+                    className="nova-settings-input w-full rounded-2xl px-3 py-2.5 text-center text-base font-mono tracking-[0.35em] text-[#18181B] dark:text-white focus:border-[var(--nova-accent)] focus:outline-none"
                   />
                 </div>
               </div>
@@ -307,7 +307,7 @@ export const ChatPinModal: React.FC<ChatPinModalProps> = ({
                   value={selectedQuestion}
                   onChange={(e) => setSelectedQuestion(e.target.value)}
                   data-testid="chat-security-question-select"
-                  className="w-full rounded-2xl border border-[#E7E5E4] dark:border-[#252A32] bg-[#FAFAF9] dark:bg-[#0B0D11] px-3.5 py-2.5 text-xs text-[#18181B] dark:text-white focus:border-[var(--nova-accent)] focus:outline-none"
+                  className="nova-settings-input w-full rounded-2xl px-3.5 py-2.5 text-xs text-[#18181B] dark:text-white focus:border-[var(--nova-accent)] focus:outline-none"
                 >
                   {PRESET_SECURITY_QUESTIONS.map((q) => (
                     <option key={q} value={q}>
@@ -330,7 +330,7 @@ export const ChatPinModal: React.FC<ChatPinModalProps> = ({
                     onChange={(e) => setCustomQuestion(e.target.value)}
                     placeholder="e.g., What is my favorite childhood movie?"
                     data-testid="chat-custom-question-input"
-                    className="w-full rounded-2xl border border-[#E7E5E4] dark:border-[#252A32] bg-[#FAFAF9] dark:bg-[#0B0D11] px-3.5 py-2.5 text-xs text-[#18181B] dark:text-white focus:border-[var(--nova-accent)] focus:outline-none"
+                    className="nova-settings-input w-full rounded-2xl px-3.5 py-2.5 text-xs text-[#18181B] dark:text-white focus:border-[var(--nova-accent)] focus:outline-none"
                   />
                 </div>
               )}
@@ -346,7 +346,7 @@ export const ChatPinModal: React.FC<ChatPinModalProps> = ({
                   onChange={(e) => setSecurityAnswer(e.target.value)}
                   placeholder="Enter your secret answer..."
                   data-testid="chat-security-answer-input"
-                  className="w-full rounded-2xl border border-[#E7E5E4] dark:border-[#252A32] bg-[#FAFAF9] dark:bg-[#0B0D11] px-3.5 py-2.5 text-xs text-[#18181B] dark:text-white focus:border-[var(--nova-accent)] focus:outline-none"
+                  className="nova-settings-input w-full rounded-2xl px-3.5 py-2.5 text-xs text-[#18181B] dark:text-white focus:border-[var(--nova-accent)] focus:outline-none"
                 />
               </div>
 
@@ -373,7 +373,7 @@ export const ChatPinModal: React.FC<ChatPinModalProps> = ({
                   placeholder="••••"
                   autoFocus
                   data-testid="chat-pin-input"
-                  className="w-full rounded-2xl border border-[#E7E5E4] dark:border-[#252A32] bg-[#FAFAF9] dark:bg-[#0B0D11] px-4 py-3 text-center text-lg font-mono tracking-[0.45em] text-[#18181B] dark:text-white focus:border-[var(--nova-accent)] focus:outline-none"
+                  className="nova-settings-input w-full rounded-2xl px-4 py-3 text-center text-lg font-mono tracking-[0.45em] text-[#18181B] dark:text-white focus:border-[var(--nova-accent)] focus:outline-none"
                 />
               </div>
 
@@ -431,7 +431,7 @@ export const ChatPinModal: React.FC<ChatPinModalProps> = ({
                       placeholder="Type your secret answer..."
                       autoFocus
                       data-testid="recovery-security-answer-input"
-                      className="w-full rounded-2xl border border-[#E7E5E4] dark:border-[#252A32] bg-[#FAFAF9] dark:bg-[#0B0D11] px-3.5 py-2.5 text-xs text-[#18181B] dark:text-white focus:border-[var(--nova-accent)] focus:outline-none"
+                      className="nova-settings-input w-full rounded-2xl px-3.5 py-2.5 text-xs text-[#18181B] dark:text-white focus:border-[var(--nova-accent)] focus:outline-none"
                     />
                   </div>
 
@@ -450,7 +450,7 @@ export const ChatPinModal: React.FC<ChatPinModalProps> = ({
                       }
                       placeholder="Leave blank to just unlock"
                       data-testid="recovery-new-pin-input"
-                      className="w-full rounded-2xl border border-[#E7E5E4] dark:border-[#252A32] bg-[#FAFAF9] dark:bg-[#0B0D11] px-3.5 py-2.5 text-center text-sm font-mono tracking-[0.25em] text-[#18181B] dark:text-white focus:border-[var(--nova-accent)] focus:outline-none"
+                      className="nova-settings-input w-full rounded-2xl px-3.5 py-2.5 text-center text-sm font-mono tracking-[0.25em] text-[#18181B] dark:text-white focus:border-[var(--nova-accent)] focus:outline-none"
                     />
                   </div>
                 </>
@@ -506,7 +506,7 @@ export const ChatPinModal: React.FC<ChatPinModalProps> = ({
                       placeholder="Your secret answer..."
                       autoFocus
                       data-testid="security-verify-answer-input"
-                      className="w-full rounded-2xl border border-[#E7E5E4] dark:border-[#252A32] bg-[#FAFAF9] dark:bg-[#0B0D11] px-3.5 py-2.5 text-xs text-[#18181B] dark:text-white focus:border-[var(--nova-accent)] focus:outline-none"
+                      className="nova-settings-input w-full rounded-2xl px-3.5 py-2.5 text-xs text-[#18181B] dark:text-white focus:border-[var(--nova-accent)] focus:outline-none"
                     />
                   </div>
                 </>
@@ -525,7 +525,7 @@ export const ChatPinModal: React.FC<ChatPinModalProps> = ({
                     placeholder="••••"
                     autoFocus
                     data-testid="chat-pin-input"
-                    className="w-full rounded-2xl border border-[#E7E5E4] dark:border-[#252A32] bg-[#FAFAF9] dark:bg-[#0B0D11] px-4 py-3 text-center text-lg font-mono tracking-[0.45em] text-[#18181B] dark:text-white focus:border-[var(--nova-accent)] focus:outline-none"
+                    className="nova-settings-input w-full rounded-2xl px-4 py-3 text-center text-lg font-mono tracking-[0.45em] text-[#18181B] dark:text-white focus:border-[var(--nova-accent)] focus:outline-none"
                   />
                 </div>
               )}
@@ -546,7 +546,7 @@ export const ChatPinModal: React.FC<ChatPinModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-full px-4 py-2 text-xs font-medium text-[#52525B] dark:text-[#A1A1AA] hover:bg-[#F5F5F4] dark:hover:bg-[#1F242C] transition-colors cursor-pointer"
+              className="nova-settings-tile rounded-full px-4 py-2 text-xs font-medium text-[#52525B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-white transition-colors cursor-pointer"
             >
               Cancel
             </button>

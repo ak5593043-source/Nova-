@@ -174,6 +174,79 @@ export function useCloudSync({
   const profileReadyRef = useRef<boolean>(false);
   const ensureProfilePromiseRef = useRef<Promise<boolean> | null>(null);
   const lastUploadedSettingsHashRef = useRef<string>('');
+  const localSettingsMutationTsRef = useRef<number>(0);
+  const settingsWriteInFlightRef = useRef<boolean>(false);
+  const queuedSettingsRef = useRef<UserSettings | null>(null);
+
+  const extractCloudSettingsFromDoc = useCallback((data: Record<string, any>): Partial<UserSettings> => {
+    return {
+      theme: data.theme === 'light' || data.theme === 'system' ? data.theme : 'dark',
+      accentColor: resolveAccentColor(data.accentColor),
+      ...(data.language ? { language: data.language } : {}),
+      ...(data.model ? { model: data.model } : {}),
+      ...(data.routingMode ? { routingMode: data.routingMode } : {}),
+      ...(data.reasoningMode ? { reasoningMode: data.reasoningMode } : {}),
+      ...(data.preferredProvider ? { preferredProvider: data.preferredProvider } : {}),
+      ...(data.responseLength ? { responseLength: data.responseLength } : {}),
+      ...(data.responseStyle ? { responseStyle: data.responseStyle } : {}),
+      ...(data.learningPreference ? { learningPreference: data.learningPreference } : {}),
+      ...(typeof data.memoryEnabled === 'boolean' ? { memoryEnabled: data.memoryEnabled } : {}),
+      ...(typeof data.reducedMotion === 'boolean' ? { reducedMotion: data.reducedMotion } : {}),
+      ...(typeof data.showProviderSwitchNotice === 'boolean'
+        ? { showProviderSwitchNotice: data.showProviderSwitchNotice }
+        : {}),
+      ...(data.activeCharacter === 'jarvis-male' || data.activeCharacter === 'jarvis-female'
+        ? { activeCharacter: data.activeCharacter }
+        : {}),
+      ...(typeof data.maleVoiceURI === 'string' && data.maleVoiceURI
+        ? {
+            maleVoiceURI: /^elevenlabs:(KWuQEGxZQtpWhRutt6g6)$/i.test(data.maleVoiceURI)
+              ? data.maleVoiceURI
+              : 'elevenlabs:KWuQEGxZQtpWhRutt6g6',
+          }
+        : {}),
+      ...(typeof data.femaleVoiceURI === 'string' && data.femaleVoiceURI
+        ? {
+            femaleVoiceURI: /^elevenlabs:(RDWdsTU6N02BFftbIEAp|tA6LGZpsqStKtSaGiXND|NYlwgKQbTM74xpk4naVh)$/i.test(
+              data.femaleVoiceURI
+            )
+              ? data.femaleVoiceURI
+              : 'elevenlabs:RDWdsTU6N02BFftbIEAp',
+          }
+        : {}),
+      ...(data.voiceTone ? { voiceTone: data.voiceTone } : {}),
+      ...(typeof data.voiceRate === 'number' && Number.isFinite(data.voiceRate)
+        ? { voiceRate: data.voiceRate }
+        : {}),
+      ...(typeof data.voiceVolume === 'number' && Number.isFinite(data.voiceVolume)
+        ? { voiceVolume: data.voiceVolume }
+        : {}),
+      ...(typeof data.autoSpeak === 'boolean' ? { autoSpeak: data.autoSpeak } : {}),
+      ...(typeof data.webSearchDefault === 'boolean'
+        ? { webSearchDefault: data.webSearchDefault }
+        : {}),
+      ...(typeof data.customInstructions === 'string'
+        ? { customInstructions: data.customInstructions }
+        : {}),
+      ...(Array.isArray(data.memories) ? { memories: data.memories } : {}),
+      ...(typeof data.emotionalMode === 'boolean'
+        ? { emotionalMode: data.emotionalMode }
+        : {}),
+      ...(data.emotionalTone ? { emotionalTone: data.emotionalTone } : {}),
+      ...(data.addressUserAs === 'sir' || data.addressUserAs === 'name'
+        ? { addressUserAs: data.addressUserAs }
+        : {}),
+      ...(typeof data.chatLockPinHash === 'string' && data.chatLockPinHash
+        ? { chatLockPinHash: data.chatLockPinHash }
+        : {}),
+      ...(typeof data.chatLockSecurityQuestion === 'string' && data.chatLockSecurityQuestion
+        ? { chatLockSecurityQuestion: data.chatLockSecurityQuestion }
+        : {}),
+      ...(typeof data.chatLockSecurityAnswerHash === 'string' && data.chatLockSecurityAnswerHash
+        ? { chatLockSecurityAnswerHash: data.chatLockSecurityAnswerHash }
+        : {}),
+    };
+  }, []);
 
   // Immediately hydrate cached user workspace on offline cold start so chats appear with zero delay
   useEffect(() => {
@@ -222,70 +295,16 @@ export function useCloudSync({
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
             });
+            lastUploadedSettingsHashRef.current = JSON.stringify(profileFields);
           } else {
             const data = snap.data();
-            if (data) {
-              const cloudSettings: Partial<UserSettings> = {
-                theme: data.theme === 'light' || data.theme === 'system' ? data.theme : 'dark',
-                accentColor: resolveAccentColor(data.accentColor),
-                ...(data.language ? { language: data.language } : {}),
-                ...(data.model ? { model: data.model } : {}),
-                ...(data.routingMode ? { routingMode: data.routingMode } : {}),
-                ...(data.reasoningMode ? { reasoningMode: data.reasoningMode } : {}),
-                ...(data.preferredProvider ? { preferredProvider: data.preferredProvider } : {}),
-                ...(data.responseLength ? { responseLength: data.responseLength } : {}),
-                ...(data.responseStyle ? { responseStyle: data.responseStyle } : {}),
-                ...(data.learningPreference ? { learningPreference: data.learningPreference } : {}),
-                ...(typeof data.memoryEnabled === 'boolean' ? { memoryEnabled: data.memoryEnabled } : {}),
-                ...(typeof data.reducedMotion === 'boolean' ? { reducedMotion: data.reducedMotion } : {}),
-                ...(typeof data.showProviderSwitchNotice === 'boolean'
-                  ? { showProviderSwitchNotice: data.showProviderSwitchNotice }
-                  : {}),
-                ...(data.activeCharacter === 'jarvis-male' || data.activeCharacter === 'jarvis-female'
-                  ? { activeCharacter: data.activeCharacter }
-                  : {}),
-                ...(typeof data.maleVoiceURI === 'string' && data.maleVoiceURI
-                  ? {
-                      maleVoiceURI: /^elevenlabs:(KWuQEGxZQtpWhRutt6g6)$/i.test(data.maleVoiceURI)
-                        ? data.maleVoiceURI
-                        : 'elevenlabs:KWuQEGxZQtpWhRutt6g6',
-                    }
-                  : {}),
-                ...(typeof data.femaleVoiceURI === 'string' && data.femaleVoiceURI
-                  ? {
-                      femaleVoiceURI: /^elevenlabs:(RDWdsTU6N02BFftbIEAp|tA6LGZpsqStKtSaGiXND|NYlwgKQbTM74xpk4naVh)$/i.test(data.femaleVoiceURI)
-                        ? data.femaleVoiceURI
-                        : 'elevenlabs:RDWdsTU6N02BFftbIEAp',
-                    }
-                  : {}),
-                ...(data.voiceTone ? { voiceTone: data.voiceTone } : {}),
-                ...(typeof data.voiceRate === 'number' ? { voiceRate: data.voiceRate } : {}),
-                ...(typeof data.voiceVolume === 'number' ? { voiceVolume: data.voiceVolume } : {}),
-                ...(typeof data.autoSpeak === 'boolean' ? { autoSpeak: data.autoSpeak } : {}),
-                ...(typeof data.webSearchDefault === 'boolean'
-                  ? { webSearchDefault: data.webSearchDefault }
-                  : {}),
-                ...(typeof data.customInstructions === 'string'
-                  ? { customInstructions: data.customInstructions }
-                  : {}),
-                ...(Array.isArray(data.memories) ? { memories: data.memories } : {}),
-                ...(typeof data.emotionalMode === 'boolean'
-                  ? { emotionalMode: data.emotionalMode }
-                  : {}),
-                ...(data.emotionalTone ? { emotionalTone: data.emotionalTone } : {}),
-                ...(data.addressUserAs === 'sir' || data.addressUserAs === 'name'
-                  ? { addressUserAs: data.addressUserAs }
-                  : {}),
-                ...(typeof data.chatLockPinHash === 'string' && data.chatLockPinHash
-                  ? { chatLockPinHash: data.chatLockPinHash }
-                  : {}),
-                ...(typeof data.chatLockSecurityQuestion === 'string' && data.chatLockSecurityQuestion
-                  ? { chatLockSecurityQuestion: data.chatLockSecurityQuestion }
-                  : {}),
-                ...(typeof data.chatLockSecurityAnswerHash === 'string' && data.chatLockSecurityAnswerHash
-                  ? { chatLockSecurityAnswerHash: data.chatLockSecurityAnswerHash }
-                  : {}),
-              };
+            // Do NOT clobber fresh local edits made by the user before initial profile bootstrap finished
+            if (data && localSettingsMutationTsRef.current === 0) {
+              const cloudSettings = extractCloudSettingsFromDoc(data);
+              const mergedPreview: UserSettings = { ...settingsRef.current, ...cloudSettings };
+              lastUploadedSettingsHashRef.current = JSON.stringify(
+                buildCloudUserProfileFields(activeUser, mergedPreview)
+              );
               onReceiveSettingsRef.current(cloudSettings);
             }
           }
@@ -325,7 +344,7 @@ export function useCloudSync({
       ensureProfilePromiseRef.current = task;
       return task;
     },
-    []
+    [extractCloudSettingsFromDoc]
   );
 
   const uploadConversation = useCallback(
@@ -448,6 +467,10 @@ export function useCloudSync({
         lastUploadedSettingsHashRef.current = '';
         profileReadyRef.current = false;
         ensureProfilePromiseRef.current = null;
+        if (changed) {
+          localSettingsMutationTsRef.current = 0;
+          queuedSettingsRef.current = null;
+        }
         onAccountChangeRef.current?.(nextUid);
       }
 
@@ -457,6 +480,8 @@ export function useCloudSync({
         syncedConvTimestampsRef.current.clear();
         inFlightUploadsRef.current.clear();
         lastUploadedSettingsHashRef.current = '';
+        localSettingsMutationTsRef.current = 0;
+        queuedSettingsRef.current = null;
         setSyncState('signed-out');
         setSyncError(null);
         setCloudChatCount(0);
@@ -516,64 +541,25 @@ export function useCloudSync({
         userRef,
         (snap) => {
           if (!snap.exists()) return;
+          // Ignore local optimistic write echoes and never clobber an active or recent local edit
+          if (snap.metadata.hasPendingWrites) return;
+          if (settingsWriteInFlightRef.current || queuedSettingsRef.current !== null) return;
+          if (Date.now() - localSettingsMutationTsRef.current < 5000) return;
+
           const data = snap.data();
           if (!data) return;
-          const cloudPartial: Partial<UserSettings> = {
-            theme: data.theme === 'light' || data.theme === 'system' ? data.theme : 'dark',
-            accentColor: resolveAccentColor(data.accentColor),
-            ...(data.language ? { language: data.language } : {}),
-            ...(data.model ? { model: data.model } : {}),
-            ...(data.routingMode ? { routingMode: data.routingMode } : {}),
-            ...(data.reasoningMode ? { reasoningMode: data.reasoningMode } : {}),
-            ...(data.preferredProvider ? { preferredProvider: data.preferredProvider } : {}),
-            ...(data.responseLength ? { responseLength: data.responseLength } : {}),
-            ...(data.responseStyle ? { responseStyle: data.responseStyle } : {}),
-            ...(data.learningPreference ? { learningPreference: data.learningPreference } : {}),
-            ...(typeof data.memoryEnabled === 'boolean' ? { memoryEnabled: data.memoryEnabled } : {}),
-            ...(typeof data.reducedMotion === 'boolean' ? { reducedMotion: data.reducedMotion } : {}),
-            ...(typeof data.showProviderSwitchNotice === 'boolean'
-              ? { showProviderSwitchNotice: data.showProviderSwitchNotice }
-              : {}),
-            ...(data.activeCharacter === 'jarvis-male' || data.activeCharacter === 'jarvis-female'
-              ? { activeCharacter: data.activeCharacter }
-              : {}),
-            ...(typeof data.maleVoiceURI === 'string' && data.maleVoiceURI
-              ? {
-                  maleVoiceURI: /^elevenlabs:(KWuQEGxZQtpWhRutt6g6)$/i.test(data.maleVoiceURI)
-                    ? data.maleVoiceURI
-                    : 'elevenlabs:KWuQEGxZQtpWhRutt6g6',
-                }
-              : {}),
-            ...(typeof data.femaleVoiceURI === 'string' && data.femaleVoiceURI
-              ? {
-                  femaleVoiceURI: /^elevenlabs:(RDWdsTU6N02BFftbIEAp|tA6LGZpsqStKtSaGiXND|NYlwgKQbTM74xpk4naVh)$/i.test(data.femaleVoiceURI)
-                    ? data.femaleVoiceURI
-                    : 'elevenlabs:RDWdsTU6N02BFftbIEAp',
-                }
-              : {}),
-            ...(data.voiceTone ? { voiceTone: data.voiceTone } : {}),
-            ...(typeof data.voiceRate === 'number' ? { voiceRate: data.voiceRate } : {}),
-            ...(typeof data.voiceVolume === 'number' ? { voiceVolume: data.voiceVolume } : {}),
-            ...(typeof data.autoSpeak === 'boolean' ? { autoSpeak: data.autoSpeak } : {}),
-            ...(typeof data.webSearchDefault === 'boolean'
-              ? { webSearchDefault: data.webSearchDefault }
-              : {}),
-            ...(typeof data.customInstructions === 'string'
-              ? { customInstructions: data.customInstructions }
-              : {}),
-            ...(Array.isArray(data.memories) ? { memories: data.memories } : {}),
-            ...(typeof data.emotionalMode === 'boolean'
-              ? { emotionalMode: data.emotionalMode }
-              : {}),
-            ...(data.emotionalTone ? { emotionalTone: data.emotionalTone } : {}),
-            ...(data.addressUserAs === 'sir' || data.addressUserAs === 'name'
-              ? { addressUserAs: data.addressUserAs }
-              : {}),
-            ...(typeof data.chatLockPinHash === 'string' && data.chatLockPinHash
-              ? { chatLockPinHash: data.chatLockPinHash }
-              : {}),
-          };
-          lastUploadedSettingsHashRef.current = JSON.stringify(cloudPartial);
+
+          const cloudPartial = extractCloudSettingsFromDoc(data);
+          const currentCanonicalHash = JSON.stringify(
+            buildCloudUserProfileFields(firebaseUser, settingsRef.current)
+          );
+          const mergedCandidate: UserSettings = { ...settingsRef.current, ...cloudPartial };
+          const incomingCanonicalHash = JSON.stringify(
+            buildCloudUserProfileFields(firebaseUser, mergedCandidate)
+          );
+
+          lastUploadedSettingsHashRef.current = incomingCanonicalHash;
+          if (incomingCanonicalHash === currentCanonicalHash) return;
           onReceiveSettingsRef.current(cloudPartial);
         },
         (error) => {
@@ -695,7 +681,7 @@ export function useCloudSync({
       if (unsubConvs) unsubConvs();
       if (unsubProfile) unsubProfile();
     };
-  }, [authReady, firebaseUser, effectiveOnline, ensureUserProfile, uploadConversation, refreshAccountUsage]);
+  }, [authReady, firebaseUser, effectiveOnline, ensureUserProfile, extractCloudSettingsFromDoc, uploadConversation, refreshAccountUsage]);
 
   // Auto-upload changed local conversations whenever online and streaming finishes
   useEffect(() => {
@@ -722,106 +708,145 @@ export function useCloudSync({
 
   const syncSettingsToCloud = useCallback(
     async (nextSettings: UserSettings) => {
+      // Mark local edit immediately so concurrent snapshots/bootstrap never revert user's selection
+      localSettingsMutationTsRef.current = Date.now();
+      queuedSettingsRef.current = nextSettings;
+
       if (!isOnlineRef.current || !firebaseUser) {
         return;
       }
-      if (!profileReadyRef.current) {
-        const ready = await ensureUserProfile(firebaseUser, nextSettings);
-        if (!ready) return;
+
+      // Strictly serialize writes (latest-wins queue) so rapid taps never race out of order
+      if (settingsWriteInFlightRef.current) {
+        return;
       }
-      const userPath = `users/${firebaseUser.uid}`;
-      const userRef = doc(db, 'users', firebaseUser.uid);
-      const fields = buildCloudUserProfileFields(firebaseUser, nextSettings);
-      const hash = JSON.stringify(fields);
-      if (hash === lastUploadedSettingsHashRef.current) return;
 
-      const writeProfileFromSnap = async (snap: Awaited<ReturnType<typeof getDoc>>) => {
-        if (!snap.exists()) {
-          await setDoc(userRef, {
-            ...fields,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-          return;
-        }
-        const existingData = (snap.data() || {}) as Record<string, unknown>;
-        const existingKeys = Object.keys(existingData);
-        const hasUnknownLegacyKey = existingKeys.some((k) => !USER_PROFILE_ALLOWED_KEYS.has(k));
-        const hasValidCreatedAt = existingData.createdAt instanceof Timestamp;
-        const hasInvalidAppMode =
-          'appMode' in existingData &&
-          existingData.appMode !== 'chat' &&
-          existingData.appMode !== 'conversation';
-        const hasInvalidUid = existingData.uid !== firebaseUser.uid;
-
-        if (hasUnknownLegacyKey || !hasValidCreatedAt || hasInvalidAppMode || hasInvalidUid) {
-          await setDoc(userRef, {
-            ...fields,
-            createdAt: hasValidCreatedAt ? existingData.createdAt : serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-          return;
-        }
-
-        const { uid: _uid, ...updatable } = fields;
-        await updateDoc(userRef, {
-          ...updatable,
-          updatedAt: serverTimestamp(),
-        });
-      };
-
+      settingsWriteInFlightRef.current = true;
       try {
-        setSyncState('syncing');
-        const snap = await getDoc(userRef);
-        await writeProfileFromSnap(snap);
-        lastUploadedSettingsHashRef.current = hash;
-        setLastSyncedAt(Date.now());
-        setSyncState('synced');
-      } catch (error) {
-        if (!isOnlineRef.current || isFirestoreOfflineError(error)) {
-          setSyncState('offline');
-          return;
-        }
-        const errCode = String((error as { code?: string })?.code || '').toLowerCase();
-        const errMsg = String((error as { message?: string })?.message || '');
-        if (errCode === 'permission-denied' || /insufficient permissions/i.test(errMsg)) {
-          try {
-            const freshSnap = await getDocFromServer(userRef);
-            if (!freshSnap.exists()) {
+        while (queuedSettingsRef.current && isOnlineRef.current) {
+          const targetSettings = queuedSettingsRef.current;
+          queuedSettingsRef.current = null;
+
+          if (!profileReadyRef.current) {
+            const ready = await ensureUserProfile(firebaseUser, targetSettings);
+            if (!ready) {
+              if (!queuedSettingsRef.current) queuedSettingsRef.current = targetSettings;
+              return;
+            }
+          }
+
+          const userPath = `users/${firebaseUser.uid}`;
+          const userRef = doc(db, 'users', firebaseUser.uid);
+          const fields = buildCloudUserProfileFields(firebaseUser, targetSettings);
+          const hash = JSON.stringify(fields);
+          if (hash === lastUploadedSettingsHashRef.current) {
+            continue;
+          }
+
+          const writeProfileFromSnap = async (snap: Awaited<ReturnType<typeof getDoc>>) => {
+            if (!snap.exists()) {
               await setDoc(userRef, {
                 ...fields,
                 createdAt: serverTimestamp(),
                 updatedAt: serverTimestamp(),
               });
-            } else {
-              const serverData = (freshSnap.data() || {}) as Record<string, unknown>;
-              const hasValidServerCreatedAt = serverData.createdAt instanceof Timestamp;
+              return;
+            }
+            const existingData = (snap.data() || {}) as Record<string, unknown>;
+            const existingKeys = Object.keys(existingData);
+            const hasUnknownLegacyKey = existingKeys.some((k) => !USER_PROFILE_ALLOWED_KEYS.has(k));
+            const hasValidCreatedAt = existingData.createdAt instanceof Timestamp;
+            const hasInvalidAppMode =
+              'appMode' in existingData &&
+              existingData.appMode !== 'chat' &&
+              existingData.appMode !== 'conversation';
+            const hasInvalidUid = existingData.uid !== firebaseUser.uid;
+
+            if (hasUnknownLegacyKey || !hasValidCreatedAt || hasInvalidAppMode || hasInvalidUid) {
               await setDoc(userRef, {
                 ...fields,
-                createdAt: hasValidServerCreatedAt ? serverData.createdAt : serverTimestamp(),
+                createdAt: hasValidCreatedAt ? existingData.createdAt : serverTimestamp(),
                 updatedAt: serverTimestamp(),
               });
+              return;
             }
+
+            const { uid: _uid, ...updatable } = fields;
+            await updateDoc(userRef, {
+              ...updatable,
+              updatedAt: serverTimestamp(),
+            });
+          };
+
+          try {
+            setSyncState('syncing');
+            const snap = await getDoc(userRef);
+            await writeProfileFromSnap(snap);
+            localSettingsMutationTsRef.current = Date.now();
             lastUploadedSettingsHashRef.current = hash;
             setLastSyncedAt(Date.now());
             setSyncState('synced');
             setSyncError(null);
-            return;
-          } catch (retryError) {
-            error = retryError;
+          } catch (error) {
+            if (!isOnlineRef.current || isFirestoreOfflineError(error)) {
+              setSyncState('offline');
+              return;
+            }
+            const errCode = String((error as { code?: string })?.code || '').toLowerCase();
+            const errMsg = String((error as { message?: string })?.message || '');
+            if (errCode === 'permission-denied' || /insufficient permissions/i.test(errMsg)) {
+              try {
+                const freshSnap = await getDocFromServer(userRef);
+                if (!freshSnap.exists()) {
+                  await setDoc(userRef, {
+                    ...fields,
+                    createdAt: serverTimestamp(),
+                    updatedAt: serverTimestamp(),
+                  });
+                } else {
+                  const serverData = (freshSnap.data() || {}) as Record<string, unknown>;
+                  const hasValidServerCreatedAt = serverData.createdAt instanceof Timestamp;
+                  await setDoc(userRef, {
+                    ...fields,
+                    createdAt: hasValidServerCreatedAt ? serverData.createdAt : serverTimestamp(),
+                    updatedAt: serverTimestamp(),
+                  });
+                }
+                localSettingsMutationTsRef.current = Date.now();
+                lastUploadedSettingsHashRef.current = hash;
+                setLastSyncedAt(Date.now());
+                setSyncState('synced');
+                setSyncError(null);
+                continue;
+              } catch (retryError) {
+                error = retryError;
+              }
+            }
+            // Refresh mutation timestamp on error too so Firestore cache rollback never reverts the user's UI
+            localSettingsMutationTsRef.current = Date.now();
+            try {
+              handleFirestoreError(error, OperationType.UPDATE, userPath);
+            } catch (wrapped) {
+              setSyncState('error');
+              setSyncError('Failed to save settings to cloud.');
+              console.error(wrapped);
+            }
           }
         }
-        try {
-          handleFirestoreError(error, OperationType.UPDATE, userPath);
-        } catch (wrapped) {
-          setSyncState('error');
-          setSyncError('Failed to save settings to cloud.');
-          console.error(wrapped);
-        }
+      } finally {
+        settingsWriteInFlightRef.current = false;
       }
     },
     [firebaseUser, ensureUserProfile]
   );
+
+  // Flush any queued local settings edit as soon as user signs in or reconnects
+  useEffect(() => {
+    if (!effectiveOnline || !firebaseUser) return;
+    if (queuedSettingsRef.current) {
+      void syncSettingsToCloud(queuedSettingsRef.current);
+    }
+  }, [effectiveOnline, firebaseUser, syncSettingsToCloud]);
 
   const deleteCloudConversation = useCallback(
     async (convId: string) => {

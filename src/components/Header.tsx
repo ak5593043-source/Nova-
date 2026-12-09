@@ -188,9 +188,9 @@ const HeaderInner: React.FC<HeaderProps> = ({
               <div
                 role="menu"
                 data-testid="nova-mode-dropdown"
-                className="nova-dropdown-in absolute left-1/2 top-[48px] z-50 w-[286px] max-w-[calc(100vw-24px)] rounded-2xl border border-black/[0.08] dark:border-white/[0.12] bg-white/95 dark:bg-[#0B1220]/95 backdrop-blur-md p-1.5 shadow-[0_18px_48px_rgba(0,0,0,0.22)] dark:shadow-[0_20px_54px_rgba(0,0,0,0.65)]"
+                className="nova-dropdown-in nova-glass-popover absolute left-1/2 top-[48px] z-50 w-[286px] max-w-[calc(100vw-24px)] rounded-2xl p-1.5"
               >
-                <div className="px-3 pt-1.5 pb-2 border-b border-black/[0.06] dark:border-white/[0.08]">
+                <div className="px-3 pt-1.5 pb-2 border-b border-black/[0.06] dark:border-white/[0.09]">
                   <div className="text-[12px] font-bold tracking-tight text-[#18181B] dark:text-white">
                     Xenosh 2.1 Pro
                   </div>
@@ -215,10 +215,10 @@ const HeaderInner: React.FC<HeaderProps> = ({
                           onChangeReasoningMode?.(opt.id);
                           setMenuOpen(false);
                         }}
-                        className={`flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors cursor-pointer ${
+                        className={`flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left transition-all cursor-pointer ${
                           isSelected
-                            ? 'bg-black/[0.06] dark:bg-white/[0.1]'
-                            : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
+                            ? 'nova-settings-tile-active'
+                            : 'hover:bg-white/45 dark:hover:bg-white/[0.08] border border-transparent'
                         }`}
                       >
                         <div className="flex items-center gap-2.5 min-w-0">

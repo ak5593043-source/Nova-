@@ -804,36 +804,38 @@ html.dark .nova-glass-glow:focus-within {
   position: relative;
   background: transparent;
   background-clip: padding-box;
-  border: 1px solid color-mix(in srgb, var(--nova-accent) 18%, rgba(255, 255, 255, 0.78));
+  border: 1px solid color-mix(in srgb, var(--nova-accent) 26%, rgba(255, 255, 255, 0.80));
   box-shadow:
-    0 14px 32px -10px rgba(15, 23, 42, 0.22),
-    0 4px 12px -4px rgba(15, 23, 42, 0.10),
-    0 0 12px -4px color-mix(in srgb, var(--nova-accent) 18%, transparent);
+    0 14px 30px -10px rgba(15, 23, 42, 0.18),
+    0 4px 12px -4px rgba(15, 23, 42, 0.08),
+    0 0 22px -2px color-mix(in srgb, var(--nova-accent) 30%, transparent),
+    0 0 38px -6px color-mix(in srgb, var(--nova-accent-secondary) 22%, transparent);
   transition: border-color 200ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 html.dark .nova-composer-raised {
   background: transparent;
   background-clip: padding-box;
-  border: 1px solid color-mix(in srgb, var(--nova-accent) 18%, rgba(255, 255, 255, 0.22));
+  border: 1px solid color-mix(in srgb, var(--nova-accent) 28%, rgba(255, 255, 255, 0.22));
   box-shadow:
-    0 18px 38px -10px rgba(0, 0, 0, 0.72),
-    0 6px 16px -6px rgba(0, 0, 0, 0.48),
-    0 0 14px -4px color-mix(in srgb, var(--nova-accent) 22%, transparent);
+    0 18px 36px -10px rgba(0, 0, 0, 0.72),
+    0 6px 16px -6px rgba(0, 0, 0, 0.46),
+    0 0 24px -2px color-mix(in srgb, var(--nova-accent) 36%, transparent),
+    0 0 42px -6px color-mix(in srgb, var(--nova-accent-secondary) 26%, transparent);
 }
 
-/* High-transparency pure frosted blur glass interior */
+/* Neutral crystal-frosted blur glass interior — low color bleed inside the bar */
 .nova-composer-glass-bg {
   background: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.36) 0%,
-    rgba(255, 255, 255, 0.22) 100%
+    rgba(255, 255, 255, 0.50) 0%,
+    rgba(250, 250, 252, 0.36) 100%
   );
-  -webkit-backdrop-filter: blur(22px) saturate(165%);
-  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(108%);
+  backdrop-filter: blur(22px) saturate(108%);
   box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.85),
-    inset 0 -1px 1px rgba(255, 255, 255, 0.36),
+    inset 0 1px 1px rgba(255, 255, 255, 0.88),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.38),
     inset 1px 0 1px rgba(255, 255, 255, 0.28),
     inset -1px 0 1px rgba(255, 255, 255, 0.28);
 }
@@ -841,40 +843,42 @@ html.dark .nova-composer-raised {
 html.dark .nova-composer-glass-bg {
   background: linear-gradient(
     180deg,
-    rgba(22, 26, 36, 0.30) 0%,
-    rgba(14, 18, 26, 0.22) 100%
+    rgba(16, 20, 30, 0.50) 0%,
+    rgba(10, 14, 22, 0.42) 100%
   );
-  -webkit-backdrop-filter: blur(22px) saturate(175%);
-  backdrop-filter: blur(22px) saturate(175%);
+  -webkit-backdrop-filter: blur(22px) saturate(108%);
+  backdrop-filter: blur(22px) saturate(108%);
   box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.22),
-    inset 0 -1px 1px rgba(255, 255, 255, 0.09),
-    inset 1px 0 1px rgba(255, 255, 255, 0.07),
-    inset -1px 0 1px rgba(255, 255, 255, 0.07);
+    inset 0 1px 1px rgba(255, 255, 255, 0.20),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.08),
+    inset 1px 0 1px rgba(255, 255, 255, 0.06),
+    inset -1px 0 1px rgba(255, 255, 255, 0.06);
 }
 
 .nova-composer-raised:focus-within {
-  border-color: color-mix(in srgb, var(--nova-accent) 34%, rgba(255, 255, 255, 0.84));
+  border-color: color-mix(in srgb, var(--nova-accent) 38%, rgba(255, 255, 255, 0.84));
   box-shadow:
-    0 16px 34px -10px rgba(15, 23, 42, 0.24),
-    0 4px 12px -4px rgba(15, 23, 42, 0.12),
-    0 0 16px -4px color-mix(in srgb, var(--nova-accent) 26%, transparent);
+    0 16px 34px -10px rgba(15, 23, 42, 0.20),
+    0 4px 12px -4px rgba(15, 23, 42, 0.10),
+    0 0 26px -2px color-mix(in srgb, var(--nova-accent) 38%, transparent),
+    0 0 44px -6px color-mix(in srgb, var(--nova-accent-secondary) 28%, transparent);
 }
 
 html.dark .nova-composer-raised:focus-within {
-  border-color: color-mix(in srgb, var(--nova-accent) 32%, rgba(255, 255, 255, 0.28));
+  border-color: color-mix(in srgb, var(--nova-accent) 42%, rgba(255, 255, 255, 0.26));
   box-shadow:
     0 18px 40px -10px rgba(0, 0, 0, 0.78),
     0 6px 16px -6px rgba(0, 0, 0, 0.52),
-    0 0 18px -4px color-mix(in srgb, var(--nova-accent) 30%, transparent);
+    0 0 28px -2px color-mix(in srgb, var(--nova-accent) 44%, transparent),
+    0 0 48px -6px color-mix(in srgb, var(--nova-accent-secondary) 32%, transparent);
 }
 
 .nova-composer-working {
-  border-color: color-mix(in srgb, var(--nova-accent) 36%, rgba(255, 255, 255, 0.84));
+  border-color: color-mix(in srgb, var(--nova-accent) 42%, rgba(255, 255, 255, 0.84));
 }
 
 html.dark .nova-composer-working {
-  border-color: color-mix(in srgb, var(--nova-accent) 34%, rgba(255, 255, 255, 0.26));
+  border-color: color-mix(in srgb, var(--nova-accent) 44%, rgba(255, 255, 255, 0.26));
 }
 
 /* Inner circular Liquid-Glass buttons inside bottom bar (+ and Mic) */
@@ -934,8 +938,8 @@ html.dark .nova-composer-inner-btn:hover {
   position: relative;
   border-radius: 9999px;
   background-clip: padding-box;
-  -webkit-backdrop-filter: blur(22px) saturate(185%);
-  backdrop-filter: blur(22px) saturate(185%);
+  -webkit-backdrop-filter: blur(22px) saturate(112%);
+  backdrop-filter: blur(22px) saturate(112%);
   transform: translate3d(0, 0, 0);
   backface-visibility: hidden;
   transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease, border-color 180ms ease, box-shadow 200ms ease;
@@ -945,16 +949,16 @@ html.dark .nova-composer-inner-btn:hover {
 .nova-send-orb-live {
   background: radial-gradient(
     130% 130% at 28% 18%,
-    rgba(255, 255, 255, 0.48) 0%,
-    color-mix(in srgb, var(--nova-accent) 12%, rgba(255, 255, 255, 0.26)) 56%,
-    color-mix(in srgb, var(--nova-accent) 14%, rgba(240, 244, 248, 0.20)) 100%
+    rgba(255, 255, 255, 0.56) 0%,
+    color-mix(in srgb, var(--nova-accent) 4%, rgba(255, 255, 255, 0.36)) 56%,
+    rgba(244, 246, 250, 0.32) 100%
   );
   color: var(--nova-accent-text);
-  border: 1px solid color-mix(in srgb, var(--nova-accent) 22%, rgba(255, 255, 255, 0.80));
+  border: 1px solid color-mix(in srgb, var(--nova-accent) 18%, rgba(255, 255, 255, 0.82));
   box-shadow:
-    0 14px 30px -10px rgba(15, 23, 42, 0.22),
-    0 4px 10px -4px rgba(15, 23, 42, 0.10),
-    0 0 12px -4px color-mix(in srgb, var(--nova-accent) 22%, transparent),
+    0 14px 30px -10px rgba(15, 23, 42, 0.20),
+    0 4px 10px -4px rgba(15, 23, 42, 0.09),
+    0 0 10px -4px color-mix(in srgb, var(--nova-accent) 16%, transparent),
     inset 0 1.5px 1.5px rgba(255, 255, 255, 0.90),
     inset 0 -1px 1.5px rgba(255, 255, 255, 0.40),
     inset 1px 0 1.5px rgba(255, 255, 255, 0.32),
@@ -965,20 +969,463 @@ html.dark .nova-send-orb-active,
 html.dark .nova-send-orb-live {
   background: radial-gradient(
     130% 130% at 30% 18%,
-    rgba(255, 255, 255, 0.10) 0%,
-    color-mix(in srgb, var(--nova-accent) 10%, rgba(24, 28, 38, 0.30)) 52%,
-    rgba(14, 18, 26, 0.34) 100%
+    rgba(255, 255, 255, 0.11) 0%,
+    color-mix(in srgb, var(--nova-accent) 4%, rgba(18, 22, 32, 0.46)) 54%,
+    rgba(10, 14, 22, 0.44) 100%
   );
   color: #FFFFFF;
-  border: 1px solid color-mix(in srgb, var(--nova-accent) 20%, rgba(255, 255, 255, 0.24));
+  border: 1px solid color-mix(in srgb, var(--nova-accent) 16%, rgba(255, 255, 255, 0.22));
   box-shadow:
     0 16px 34px -10px rgba(0, 0, 0, 0.72),
     0 5px 14px -6px rgba(0, 0, 0, 0.48),
-    0 0 14px -4px color-mix(in srgb, var(--nova-accent) 24%, transparent),
-    inset 0 1.5px 1.5px rgba(255, 255, 255, 0.28),
-    inset 0 -1px 1.5px rgba(255, 255, 255, 0.12),
-    inset 1px 0 1.5px rgba(255, 255, 255, 0.10),
-    inset -1px 0 1.5px rgba(255, 255, 255, 0.10);
+    0 0 12px -4px color-mix(in srgb, var(--nova-accent) 18%, transparent),
+    inset 0 1.5px 1.5px rgba(255, 255, 255, 0.26),
+    inset 0 -1px 1.5px rgba(255, 255, 255, 0.10),
+    inset 1px 0 1.5px rgba(255, 255, 255, 0.08),
+    inset -1px 0 1.5px rgba(255, 255, 255, 0.08);
+}
+
+/* ============================================================================
+   Blurred Liquid-Glass Settings Modal & Inner Cards / Controls
+   High-transparency frosted blur across the Settings shell and every sub-page
+   ============================================================================ */
+.nova-settings-shell {
+  position: relative;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.56) 0%,
+    rgba(248, 250, 252, 0.44) 100%
+  );
+  -webkit-backdrop-filter: blur(28px) saturate(185%);
+  backdrop-filter: blur(28px) saturate(185%);
+  border: 1px solid color-mix(in srgb, var(--nova-accent) 18%, rgba(255, 255, 255, 0.78));
+  box-shadow:
+    0 24px 56px -14px rgba(15, 23, 42, 0.26),
+    0 0 22px -6px color-mix(in srgb, var(--nova-accent) 16%, transparent),
+    inset 0 1px 1px rgba(255, 255, 255, 0.88),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.34);
+}
+
+html.dark .nova-settings-shell {
+  background: linear-gradient(
+    180deg,
+    rgba(16, 22, 34, 0.46) 0%,
+    rgba(9, 13, 22, 0.38) 100%
+  );
+  -webkit-backdrop-filter: blur(28px) saturate(190%);
+  backdrop-filter: blur(28px) saturate(190%);
+  border: 1px solid color-mix(in srgb, var(--nova-accent) 18%, rgba(255, 255, 255, 0.18));
+  box-shadow:
+    0 28px 64px -16px rgba(0, 0, 0, 0.82),
+    0 0 26px -8px color-mix(in srgb, var(--nova-accent) 20%, transparent),
+    inset 0 1px 1px rgba(255, 255, 255, 0.20),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.06);
+}
+
+.nova-settings-header {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.38) 0%,
+    rgba(255, 255, 255, 0.16) 100%
+  );
+  -webkit-backdrop-filter: blur(18px) saturate(170%);
+  backdrop-filter: blur(18px) saturate(170%);
+  border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+}
+
+html.dark .nova-settings-header {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.06) 0%,
+    rgba(255, 255, 255, 0.02) 100%
+  );
+  -webkit-backdrop-filter: blur(18px) saturate(175%);
+  backdrop-filter: blur(18px) saturate(175%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.nova-settings-card {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.44) 0%,
+    rgba(255, 255, 255, 0.28) 100%
+  );
+  -webkit-backdrop-filter: blur(18px) saturate(170%);
+  backdrop-filter: blur(18px) saturate(170%);
+  border: 1px solid rgba(255, 255, 255, 0.68);
+  box-shadow:
+    0 8px 22px -12px rgba(15, 23, 42, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.80);
+}
+
+html.dark .nova-settings-card {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.075) 0%,
+    rgba(255, 255, 255, 0.035) 100%
+  );
+  -webkit-backdrop-filter: blur(18px) saturate(175%);
+  backdrop-filter: blur(18px) saturate(175%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow:
+    0 10px 26px -12px rgba(0, 0, 0, 0.52),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.nova-settings-tile {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.42) 0%,
+    rgba(255, 255, 255, 0.24) 100%
+  );
+  -webkit-backdrop-filter: blur(14px) saturate(165%);
+  backdrop-filter: blur(14px) saturate(165%);
+  border: 1px solid rgba(15, 23, 42, 0.09);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    0 4px 12px -8px rgba(15, 23, 42, 0.14);
+  transition: background-color 160ms ease, border-color 160ms ease, box-shadow 180ms ease, transform 140ms ease;
+}
+
+.nova-settings-tile:hover {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.60) 0%,
+    rgba(255, 255, 255, 0.38) 100%
+  );
+  border-color: color-mix(in srgb, var(--nova-accent) 28%, rgba(15, 23, 42, 0.12));
+}
+
+html.dark .nova-settings-tile {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.07) 0%,
+    rgba(255, 255, 255, 0.03) 100%
+  );
+  -webkit-backdrop-filter: blur(14px) saturate(170%);
+  backdrop-filter: blur(14px) saturate(170%);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 4px 14px -8px rgba(0, 0, 0, 0.48);
+}
+
+html.dark .nova-settings-tile:hover {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.12) 0%,
+    rgba(255, 255, 255, 0.05) 100%
+  );
+  border-color: color-mix(in srgb, var(--nova-accent) 30%, rgba(255, 255, 255, 0.22));
+}
+
+.nova-settings-tile-active {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--nova-accent) 18%, rgba(255, 255, 255, 0.56)) 0%,
+    color-mix(in srgb, var(--nova-accent) 11%, rgba(255, 255, 255, 0.34)) 100%
+  );
+  -webkit-backdrop-filter: blur(16px) saturate(180%);
+  backdrop-filter: blur(16px) saturate(180%);
+  border: 1px solid color-mix(in srgb, var(--nova-accent) 55%, rgba(255, 255, 255, 0.72));
+  color: var(--nova-accent-text);
+  box-shadow:
+    0 6px 16px -8px color-mix(in srgb, var(--nova-accent) 34%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.82);
+}
+
+html.dark .nova-settings-tile-active {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--nova-accent) 22%, rgba(255, 255, 255, 0.08)) 0%,
+    color-mix(in srgb, var(--nova-accent) 12%, rgba(16, 22, 34, 0.30)) 100%
+  );
+  -webkit-backdrop-filter: blur(16px) saturate(185%);
+  backdrop-filter: blur(16px) saturate(185%);
+  border: 1px solid color-mix(in srgb, var(--nova-accent) 54%, rgba(255, 255, 255, 0.22));
+  color: #FFFFFF;
+  box-shadow:
+    0 8px 20px -8px color-mix(in srgb, var(--nova-accent) 38%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+.nova-settings-input {
+  background: rgba(255, 255, 255, 0.44);
+  -webkit-backdrop-filter: blur(14px) saturate(165%);
+  backdrop-filter: blur(14px) saturate(165%);
+  border: 1px solid rgba(15, 23, 42, 0.10);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.74);
+  transition: border-color 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
+}
+
+.nova-settings-input:focus {
+  border-color: color-mix(in srgb, var(--nova-accent) 55%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--nova-accent) 18%, transparent);
+}
+
+html.dark .nova-settings-input {
+  background: rgba(12, 17, 28, 0.46);
+  -webkit-backdrop-filter: blur(14px) saturate(170%);
+  backdrop-filter: blur(14px) saturate(170%);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
+}
+
+html.dark .nova-settings-input:focus {
+  border-color: color-mix(in srgb, var(--nova-accent) 58%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--nova-accent) 22%, transparent);
+}
+
+.nova-settings-input option {
+  background-color: #FFFFFF;
+  color: #18181B;
+}
+
+html.dark .nova-settings-input option {
+  background-color: #0D1320;
+  color: #F4F4F5;
+}
+
+.nova-settings-icon-btn {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.50) 0%,
+    rgba(255, 255, 255, 0.24) 100%
+  );
+  -webkit-backdrop-filter: blur(14px) saturate(170%);
+  backdrop-filter: blur(14px) saturate(170%);
+  border: 1px solid rgba(15, 23, 42, 0.09);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.82);
+}
+
+html.dark .nova-settings-icon-btn {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.10) 0%,
+    rgba(255, 255, 255, 0.04) 100%
+  );
+  -webkit-backdrop-filter: blur(14px) saturate(175%);
+  backdrop-filter: blur(14px) saturate(175%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+/* ============================================================================
+   Universal Floating Blurred Liquid-Glass Surfaces + Soft Accent Edge Glow
+   Sidebar Drawer, Popovers/Menus, Enclosed Chat Box, & Chat Message Bubbles
+   ============================================================================ */
+.nova-glass-drawer {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.52) 0%,
+    rgba(248, 250, 252, 0.38) 100%
+  );
+  -webkit-backdrop-filter: blur(28px) saturate(185%);
+  backdrop-filter: blur(28px) saturate(185%);
+  border: 1px solid color-mix(in srgb, var(--nova-accent) 22%, rgba(255, 255, 255, 0.80));
+  box-shadow:
+    0 24px 54px -14px rgba(15, 23, 42, 0.24),
+    0 6px 20px -6px rgba(15, 23, 42, 0.10),
+    0 0 22px -6px color-mix(in srgb, var(--nova-accent) 22%, transparent),
+    inset 0 1px 1px rgba(255, 255, 255, 0.88),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.34);
+}
+
+html.dark .nova-glass-drawer {
+  background: linear-gradient(
+    180deg,
+    rgba(15, 21, 33, 0.48) 0%,
+    rgba(8, 12, 21, 0.38) 100%
+  );
+  -webkit-backdrop-filter: blur(28px) saturate(190%);
+  backdrop-filter: blur(28px) saturate(190%);
+  border: 1px solid color-mix(in srgb, var(--nova-accent) 22%, rgba(255, 255, 255, 0.19));
+  box-shadow:
+    0 26px 60px -14px rgba(0, 0, 0, 0.82),
+    0 8px 22px -8px rgba(0, 0, 0, 0.56),
+    0 0 24px -6px color-mix(in srgb, var(--nova-accent) 24%, transparent),
+    inset 0 1px 1px rgba(255, 255, 255, 0.22),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.06);
+}
+
+.nova-glass-popover {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.62) 0%,
+    rgba(248, 250, 252, 0.46) 100%
+  );
+  -webkit-backdrop-filter: blur(26px) saturate(185%);
+  backdrop-filter: blur(26px) saturate(185%);
+  border: 1px solid color-mix(in srgb, var(--nova-accent) 22%, rgba(255, 255, 255, 0.80));
+  box-shadow:
+    0 20px 48px -14px rgba(15, 23, 42, 0.22),
+    0 0 18px -5px color-mix(in srgb, var(--nova-accent) 20%, transparent),
+    inset 0 1px 1px rgba(255, 255, 255, 0.88),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.32);
+}
+
+html.dark .nova-glass-popover {
+  background: linear-gradient(
+    180deg,
+    rgba(16, 22, 35, 0.56) 0%,
+    rgba(10, 14, 24, 0.46) 100%
+  );
+  -webkit-backdrop-filter: blur(26px) saturate(190%);
+  backdrop-filter: blur(26px) saturate(190%);
+  border: 1px solid color-mix(in srgb, var(--nova-accent) 24%, rgba(255, 255, 255, 0.20));
+  box-shadow:
+    0 24px 56px -14px rgba(0, 0, 0, 0.80),
+    0 0 22px -6px color-mix(in srgb, var(--nova-accent) 26%, transparent),
+    inset 0 1px 1px rgba(255, 255, 255, 0.22),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.08);
+}
+
+/* Dedicated Floating Blurred-Glass Enclosure Box for Sidebar Chats List */
+.nova-glass-chat-box {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.44) 0%,
+    rgba(255, 255, 255, 0.24) 100%
+  );
+  -webkit-backdrop-filter: blur(20px) saturate(175%);
+  backdrop-filter: blur(20px) saturate(175%);
+  border: 1px solid color-mix(in srgb, var(--nova-accent) 24%, rgba(255, 255, 255, 0.74));
+  box-shadow:
+    0 12px 28px -12px rgba(15, 23, 42, 0.16),
+    0 0 16px -5px color-mix(in srgb, var(--nova-accent) 22%, transparent),
+    inset 0 1px 1px rgba(255, 255, 255, 0.85),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.28);
+}
+
+html.dark .nova-glass-chat-box {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.075) 0%,
+    rgba(14, 20, 32, 0.28) 100%
+  );
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid color-mix(in srgb, var(--nova-accent) 26%, rgba(255, 255, 255, 0.14));
+  box-shadow:
+    0 14px 32px -12px rgba(0, 0, 0, 0.62),
+    0 0 18px -5px color-mix(in srgb, var(--nova-accent) 26%, transparent),
+    inset 0 1px 1px rgba(255, 255, 255, 0.18),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.06);
+}
+
+/* Floating Blurred-Glass Chat Reply Box with Soft Edge Glow */
+.nova-chat-reply-box {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.62) 0%,
+    rgba(255, 255, 255, 0.42) 100%
+  );
+  -webkit-backdrop-filter: blur(20px) saturate(170%);
+  backdrop-filter: blur(20px) saturate(170%);
+  border: 1px solid color-mix(in srgb, var(--nova-accent) 22%, rgba(255, 255, 255, 0.82));
+  box-shadow:
+    0 14px 34px -14px rgba(15, 23, 42, 0.14),
+    0 4px 12px -6px rgba(15, 23, 42, 0.07),
+    0 0 16px -6px color-mix(in srgb, var(--nova-accent) 18%, transparent),
+    inset 0 1px 1px rgba(255, 255, 255, 0.88),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.34);
+  transition: border-color 240ms ease, box-shadow 260ms ease;
+}
+
+html.dark .nova-chat-reply-box {
+  background: linear-gradient(
+    180deg,
+    rgba(20, 26, 40, 0.46) 0%,
+    rgba(11, 16, 27, 0.34) 100%
+  );
+  -webkit-backdrop-filter: blur(20px) saturate(178%);
+  backdrop-filter: blur(20px) saturate(178%);
+  border: 1px solid color-mix(in srgb, var(--nova-accent) 24%, rgba(255, 255, 255, 0.13));
+  box-shadow:
+    0 16px 38px -14px rgba(0, 0, 0, 0.64),
+    0 4px 14px -6px rgba(0, 0, 0, 0.42),
+    0 0 18px -6px color-mix(in srgb, var(--nova-accent) 22%, transparent),
+    inset 0 1px 1px rgba(255, 255, 255, 0.16),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.05);
+}
+
+.nova-chat-reply-box-active {
+  border-color: color-mix(in srgb, var(--nova-accent) 40%, rgba(255, 255, 255, 0.82));
+  box-shadow:
+    0 16px 36px -14px rgba(15, 23, 42, 0.16),
+    0 0 22px -5px color-mix(in srgb, var(--nova-accent) 28%, transparent),
+    inset 0 1px 1px rgba(255, 255, 255, 0.90);
+}
+
+html.dark .nova-chat-reply-box-active {
+  border-color: color-mix(in srgb, var(--nova-accent) 42%, rgba(255, 255, 255, 0.20));
+  box-shadow:
+    0 18px 42px -14px rgba(0, 0, 0, 0.70),
+    0 0 24px -5px color-mix(in srgb, var(--nova-accent) 32%, transparent),
+    inset 0 1px 1px rgba(255, 255, 255, 0.22);
+}
+
+/* Floating Frosted Liquid-Glass User Chat Bubble */
+.nova-chat-user-box {
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--nova-accent) 82%, rgba(255, 255, 255, 0.24)) 0%,
+    color-mix(in srgb, var(--nova-accent) 72%, rgba(15, 23, 42, 0.08)) 100%
+  );
+  color: var(--nova-accent-on-solid);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  backdrop-filter: blur(18px) saturate(180%);
+  border: 1px solid color-mix(in srgb, var(--nova-accent) 46%, rgba(255, 255, 255, 0.56));
+  box-shadow:
+    0 12px 26px -10px color-mix(in srgb, var(--nova-accent) 42%, transparent),
+    0 4px 10px -4px rgba(15, 23, 42, 0.14),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.42),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.14);
+}
+
+html.dark .nova-chat-user-box {
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--nova-accent) 34%, rgba(28, 34, 48, 0.62)) 0%,
+    color-mix(in srgb, var(--nova-accent) 22%, rgba(14, 19, 30, 0.56)) 100%
+  );
+  color: #FFFFFF;
+  -webkit-backdrop-filter: blur(20px) saturate(185%);
+  backdrop-filter: blur(20px) saturate(185%);
+  border: 1px solid color-mix(in srgb, var(--nova-accent) 44%, rgba(255, 255, 255, 0.22));
+  box-shadow:
+    0 14px 30px -10px rgba(0, 0, 0, 0.68),
+    0 0 18px -5px color-mix(in srgb, var(--nova-accent) 32%, transparent),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.24),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.08);
+}
+
+.nova-highlight-box {
+  box-shadow:
+    0 8px 22px -12px rgba(15, 23, 42, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+
+html.dark .nova-highlight-box {
+  box-shadow:
+    0 10px 26px -12px rgba(0, 0, 0, 0.58),
+    inset 0 1px 0 rgba(255, 255, 255, 0.10);
+}
+
+.nova-glass-code-box {
+  background: rgba(255, 255, 255, 0.46);
+  -webkit-backdrop-filter: blur(14px) saturate(165%);
+  backdrop-filter: blur(14px) saturate(165%);
+  border: 1px solid rgba(15, 23, 42, 0.09);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+}
+
+html.dark .nova-glass-code-box {
+  background: rgba(8, 12, 20, 0.52);
+  -webkit-backdrop-filter: blur(14px) saturate(170%);
+  backdrop-filter: blur(14px) saturate(170%);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
 }
 
 /* Surface-attached ambient wash grounded directly beneath Xenosh's reply header & prose (zero floating detached blob) */
@@ -1274,17 +1721,17 @@ html.dark .nova-liquid-glass-btn:hover {
 .nova-chat-bottom-fog::before {
   background:
     radial-gradient(
-      44% 76% at 20% 96%,
-      color-mix(in srgb, var(--nova-accent) 52%, transparent) 0%,
-      color-mix(in srgb, var(--nova-accent) 32%, transparent) 32%,
-      color-mix(in srgb, var(--nova-accent) 13%, transparent) 58%,
+      44% 68% at 20% 98%,
+      color-mix(in srgb, var(--nova-accent) 30%, transparent) 0%,
+      color-mix(in srgb, var(--nova-accent) 16%, transparent) 34%,
+      color-mix(in srgb, var(--nova-accent) 6%, transparent) 58%,
       transparent 82%
     ),
     radial-gradient(
-      42% 74% at 80% 96%,
-      color-mix(in srgb, var(--nova-accent-secondary) 48%, transparent) 0%,
-      color-mix(in srgb, var(--nova-accent-secondary) 28%, transparent) 34%,
-      color-mix(in srgb, var(--nova-accent-secondary) 11%, transparent) 60%,
+      42% 66% at 80% 98%,
+      color-mix(in srgb, var(--nova-accent-secondary) 28%, transparent) 0%,
+      color-mix(in srgb, var(--nova-accent-secondary) 14%, transparent) 34%,
+      color-mix(in srgb, var(--nova-accent-secondary) 5%, transparent) 60%,
       transparent 84%
     );
   animation: nova-bottom-fog-drift-a 8.8s ease-in-out infinite;
@@ -1293,16 +1740,16 @@ html.dark .nova-liquid-glass-btn:hover {
 .nova-chat-bottom-fog::after {
   background:
     radial-gradient(
-      50% 80% at 50% 100%,
-      color-mix(in srgb, var(--nova-accent-tertiary) 46%, transparent) 0%,
-      color-mix(in srgb, var(--nova-accent-tertiary) 26%, transparent) 36%,
-      color-mix(in srgb, var(--nova-accent-tertiary) 10%, transparent) 60%,
+      48% 72% at 50% 100%,
+      color-mix(in srgb, var(--nova-accent-tertiary) 26%, transparent) 0%,
+      color-mix(in srgb, var(--nova-accent-tertiary) 13%, transparent) 36%,
+      color-mix(in srgb, var(--nova-accent-tertiary) 4%, transparent) 60%,
       transparent 84%
     ),
     radial-gradient(
-      38% 68% at 64% 90%,
-      color-mix(in srgb, var(--nova-accent) 34%, transparent) 0%,
-      color-mix(in srgb, var(--nova-accent) 14%, transparent) 46%,
+      36% 58% at 64% 94%,
+      color-mix(in srgb, var(--nova-accent) 18%, transparent) 0%,
+      color-mix(in srgb, var(--nova-accent) 7%, transparent) 46%,
       transparent 78%
     );
   animation: nova-bottom-fog-drift-b 11.2s ease-in-out infinite;
@@ -1311,17 +1758,17 @@ html.dark .nova-liquid-glass-btn:hover {
 html.dark .nova-chat-bottom-fog::before {
   background:
     radial-gradient(
-      44% 78% at 20% 96%,
-      color-mix(in srgb, var(--nova-accent) 66%, transparent) 0%,
-      color-mix(in srgb, var(--nova-accent) 40%, transparent) 34%,
-      color-mix(in srgb, var(--nova-accent) 16%, transparent) 60%,
-      transparent 84%
+      44% 70% at 20% 98%,
+      color-mix(in srgb, var(--nova-accent) 38%, transparent) 0%,
+      color-mix(in srgb, var(--nova-accent) 20%, transparent) 34%,
+      color-mix(in srgb, var(--nova-accent) 7%, transparent) 58%,
+      transparent 82%
     ),
     radial-gradient(
-      42% 76% at 80% 96%,
-      color-mix(in srgb, var(--nova-accent-secondary) 62%, transparent) 0%,
-      color-mix(in srgb, var(--nova-accent-secondary) 36%, transparent) 36%,
-      color-mix(in srgb, var(--nova-accent-secondary) 14%, transparent) 60%,
+      42% 68% at 80% 98%,
+      color-mix(in srgb, var(--nova-accent-secondary) 36%, transparent) 0%,
+      color-mix(in srgb, var(--nova-accent-secondary) 18%, transparent) 36%,
+      color-mix(in srgb, var(--nova-accent-secondary) 6%, transparent) 60%,
       transparent 84%
     );
 }
@@ -1329,16 +1776,16 @@ html.dark .nova-chat-bottom-fog::before {
 html.dark .nova-chat-bottom-fog::after {
   background:
     radial-gradient(
-      50% 82% at 50% 100%,
-      color-mix(in srgb, var(--nova-accent-tertiary) 54%, transparent) 0%,
-      color-mix(in srgb, var(--nova-accent-tertiary) 30%, transparent) 36%,
-      color-mix(in srgb, var(--nova-accent-tertiary) 12%, transparent) 62%,
+      48% 72% at 50% 100%,
+      color-mix(in srgb, var(--nova-accent-tertiary) 32%, transparent) 0%,
+      color-mix(in srgb, var(--nova-accent-tertiary) 15%, transparent) 36%,
+      color-mix(in srgb, var(--nova-accent-tertiary) 5%, transparent) 62%,
       transparent 86%
     ),
     radial-gradient(
-      38% 70% at 64% 90%,
-      color-mix(in srgb, var(--nova-accent) 44%, transparent) 0%,
-      color-mix(in srgb, var(--nova-accent) 18%, transparent) 46%,
+      36% 60% at 64% 94%,
+      color-mix(in srgb, var(--nova-accent) 24%, transparent) 0%,
+      color-mix(in srgb, var(--nova-accent) 9%, transparent) 46%,
       transparent 80%
     );
 }

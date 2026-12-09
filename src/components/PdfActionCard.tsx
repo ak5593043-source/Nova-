@@ -25,7 +25,7 @@ export const PdfActionCard: React.FC<PdfActionCardProps> = ({ pdf }) => {
   };
 
   return (
-    <div className="my-3.5 rounded-2xl bg-white dark:bg-[#15191E] border border-[#E7E5E4] dark:border-[#252A32] p-3.5 shadow-sm">
+    <div className="nova-settings-card relative z-10 my-3.5 rounded-2xl p-3.5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#F0FDFA] dark:bg-[#0F766E]/20 border border-[#99F6E4] dark:border-[#14B8A6]/30 text-[#0F766E] dark:text-[#2DD4BF]">

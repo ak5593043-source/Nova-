@@ -42,7 +42,7 @@ const VisualImageTile: React.FC<ImageTileProps> = ({ image, onOpen, onHide }) =>
     <button
       type="button"
       onClick={() => onOpen(image, currentSrc)}
-      className="group relative flex w-[210px] sm:w-[225px] shrink-0 flex-col overflow-hidden rounded-2xl border border-[#E7E5E4] dark:border-white/12 bg-white dark:bg-[#141820] text-left shadow-xs hover:shadow-md hover:border-[var(--nova-accent-border)] transition-all cursor-pointer"
+      className="nova-settings-card group relative flex w-[210px] sm:w-[225px] shrink-0 flex-col overflow-hidden rounded-2xl text-left hover:border-[var(--nova-accent-border)] transition-all cursor-pointer"
     >
       {/* Light neutral canvas behind scientific diagrams so transparent PNG/SVG labels stay 100% legible in Dark Mode */}
       <div className="relative h-[132px] w-full overflow-hidden bg-[#F8FAFC] dark:bg-[#F3F4F6] flex items-center justify-center p-1.5">
@@ -58,7 +58,7 @@ const VisualImageTile: React.FC<ImageTileProps> = ({ image, onOpen, onHide }) =>
           <ZoomIn className="h-3.5 w-3.5" />
         </span>
       </div>
-      <div className="flex flex-col gap-0.5 px-3 py-2 bg-white dark:bg-[#141820]">
+      <div className="flex flex-col gap-0.5 px-3 py-2">
         <span className="line-clamp-1 text-[12px] font-medium text-[#18181B] dark:text-[#F4F4F5]">
           {image.title}
         </span>
@@ -108,13 +108,13 @@ export const VisualReferenceGallery: React.FC<VisualReferenceGalleryProps> = ({ 
           aria-modal="true"
           aria-label={lightbox.image.title}
           onClick={() => setLightbox(null)}
-          className="fixed inset-0 z-[90] flex items-center justify-center bg-black/80 backdrop-blur-md p-4"
+          className="fixed inset-0 z-[90] flex items-center justify-center bg-black/55 backdrop-blur-md p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-white/15 bg-white dark:bg-[#12161E] shadow-2xl"
+            className="nova-settings-shell nova-modal-enter relative flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl"
           >
-            <div className="flex items-center justify-between gap-3 border-b border-[#E7E5E4] dark:border-white/10 px-4 py-3">
+            <div className="nova-settings-header flex items-center justify-between gap-3 px-4 py-3">
               <div className="min-w-0">
                 <p className="truncate text-sm font-semibold text-[#18181B] dark:text-white">
                   {lightbox.image.title}
@@ -128,7 +128,7 @@ export const VisualReferenceGallery: React.FC<VisualReferenceGalleryProps> = ({ 
                   href={lightbox.image.sourceUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-full border border-[#E7E5E4] dark:border-white/15 px-3 py-1.5 text-xs font-medium text-[#18181B] dark:text-white hover:bg-black/[0.04] dark:hover:bg-white/[0.08] transition-colors"
+                  className="nova-settings-tile inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-[#18181B] dark:text-white transition-colors"
                 >
                   <span>Source</span>
                   <ExternalLink className="h-3.5 w-3.5" />
@@ -137,7 +137,7 @@ export const VisualReferenceGallery: React.FC<VisualReferenceGalleryProps> = ({ 
                   type="button"
                   onClick={() => setLightbox(null)}
                   aria-label="Close image preview"
-                  className="flex h-8 w-8 items-center justify-center rounded-full text-[#71717A] hover:bg-black/[0.06] dark:text-white/80 dark:hover:bg-white/10 transition-colors cursor-pointer"
+                  className="nova-settings-icon-btn flex h-8 w-8 items-center justify-center rounded-full text-[#71717A] dark:text-white/80 transition-colors cursor-pointer"
                 >
                   <X className="h-4 w-4" />
                 </button>

@@ -12,6 +12,10 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
     function isOwner(userId) {
       return isSignedIn() && request.auth.uid == userId;
     }
@@ -226,18 +230,18 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
       allow list: if false;
 
-      allow create: if isSignedIn()
+      allow create: if isVerifiedUser()
         && isValidId(userId)
         && isOwner(userId)
         && isValidUserProfile(incoming(), userId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if isSignedIn()
+      allow update: if isVerifiedUser()
         && isValidId(userId)
         && isOwner(userId)
         && isValidUserProfile(incoming(), userId)
-        && (!('uid' in existing()) || incoming().uid == existing().uid)
+        && (!('uid' in existing()) || !(existing().uid is string) || existing().uid == '' || incoming().uid == existing().uid)
         && (
           ('createdAt' in existing() && existing().createdAt is timestamp && incoming().createdAt == existing().createdAt)
           || ((!('createdAt' in existing()) || !(existing().createdAt is timestamp)) && incoming().createdAt == request.time)
@@ -277,7 +281,7 @@ service cloud.firestore {
               'createdAt', 'updatedAt'
             ])
             && incoming().diff(existing()).changedKeys().hasOnly([
-              'displayName', 'email', 'photoURL',
+              'uid', 'displayName', 'email', 'photoURL',
               'theme', 'accentColor', 'language', 'model',
               'routingMode', 'reasoningMode', 'preferredProvider',
               'responseLength', 'responseStyle', 'learningPreference',
@@ -293,7 +297,7 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isSignedIn() && isValidId(userId) && isOwner(userId);
+      allow delete: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
 
       // 7. Private Cloud-Synced Conversations (/users/{userId}/conversations/{conversationId})
       match /conversations/{conversationId} {
@@ -309,7 +313,7 @@ service cloud.firestore {
           && resource.data.userId == request.auth.uid;
 
         // Master Gate: parent /users/{userId} must exist before creating conversations
-        allow create: if isSignedIn()
+        allow create: if isVerifiedUser()
           && isValidId(userId)
           && isValidId(conversationId)
           && isOwner(userId)
@@ -318,7 +322,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && exists(/databases/$(database)/documents/users/$(userId));
 
-        allow update: if isSignedIn()
+        allow update: if isVerifiedUser()
           && isValidId(userId)
           && isValidId(conversationId)
           && isOwner(userId)
@@ -336,7 +340,7 @@ service cloud.firestore {
           )
           && exists(/databases/$(database)/documents/users/$(userId));
 
-        allow delete: if isSignedIn()
+        allow delete: if isVerifiedUser()
           && isValidId(userId)
           && isValidId(conversationId)
           && isOwner(userId)
@@ -355,7 +359,7 @@ service cloud.firestore {
           && isOwner(userId)
           && resource.data.userId == request.auth.uid;
 
-        allow create: if isSignedIn()
+        allow create: if isVerifiedUser()
           && isValidId(userId)
           && isValidId(memoryId)
           && isOwner(userId)
@@ -364,7 +368,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && exists(/databases/$(database)/documents/users/$(userId));
 
-        allow update: if isSignedIn()
+        allow update: if isVerifiedUser()
           && isValidId(userId)
           && isValidId(memoryId)
           && isOwner(userId)
@@ -382,7 +386,7 @@ service cloud.firestore {
           )
           && exists(/databases/$(database)/documents/users/$(userId));
 
-        allow delete: if isSignedIn()
+        allow delete: if isVerifiedUser()
           && isValidId(userId)
           && isValidId(memoryId)
           && isOwner(userId)

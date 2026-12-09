@@ -612,17 +612,19 @@ export default function App() {
 
   const handleToggleTheme = () => {
     const nextTheme: ThemeMode = resolvedTheme === 'dark' ? 'light' : 'dark';
-    const nextSettings: UserSettings = { ...settings, theme: nextTheme };
+    const nextSettings: UserSettings = { ...settingsRef.current, theme: nextTheme };
+    settingsRef.current = nextSettings;
     setSettings(nextSettings);
-    saveSettings(nextSettings, activeAccountUidRef.current);
+    saveSettings(nextSettings, activeAccountUidRef.current ?? cloudUser?.uid ?? null);
     void syncSettingsToCloud(nextSettings);
   };
 
   const handleToggleThinkingMode = () => {
-    const nextReasoning = settings.reasoningMode === 'thinking' ? 'balanced' : 'thinking';
-    const nextSettings: UserSettings = { ...settings, reasoningMode: nextReasoning };
+    const nextReasoning = settingsRef.current.reasoningMode === 'thinking' ? 'balanced' : 'thinking';
+    const nextSettings: UserSettings = { ...settingsRef.current, reasoningMode: nextReasoning };
+    settingsRef.current = nextSettings;
     setSettings(nextSettings);
-    saveSettings(nextSettings, activeAccountUidRef.current);
+    saveSettings(nextSettings, activeAccountUidRef.current ?? cloudUser?.uid ?? null);
     void syncSettingsToCloud(nextSettings);
   };
 
@@ -1915,7 +1917,7 @@ export default function App() {
     setPreviewAppearance(null);
     settingsRef.current = newSettings;
     setSettings(newSettings);
-    saveSettings(newSettings, activeAccountUidRef.current);
+    saveSettings(newSettings, activeAccountUidRef.current ?? cloudUser?.uid ?? null);
     void syncSettingsToCloud(newSettings);
   };
 
@@ -2015,7 +2017,7 @@ export default function App() {
           aria-hidden="true"
           className={`nova-chat-bottom-fog ${
             isStreaming ? 'nova-chat-bottom-fog-working' : ''
-          } pointer-events-none absolute inset-x-0 bottom-0 z-0 h-48 sm:h-56`}
+          } pointer-events-none absolute inset-x-0 bottom-0 z-0 h-36 sm:h-44`}
         />
 
         {/* Top Floating Header: Menu · NOVA 2.1 Pro (5-Mode Dropdown) · New Chat */}
@@ -2028,12 +2030,14 @@ export default function App() {
           chatTitle={activeConversation?.title}
         />
 
-        {/* Messages Scroll Container — runs full-height BEHIND the floating frosted-glass ChatInput so blur glass is visibly crystal clear */}
+        {/* Messages Scroll Container — runs full-height BEHIND and BENEATH the floating frosted-glass ChatInput */}
         <div
           ref={chatContainerRef}
           onScroll={handleScroll}
           className={`nova-scroll-smooth relative z-10 flex-1 min-h-0 overflow-x-hidden overflow-y-auto flex flex-col pt-[calc(max(env(safe-area-inset-top,0px),var(--nova-status-bar-top,0px))+62px)] ${
-            isKeyboardOpen ? 'pb-[90px]' : 'pb-[136px]'
+            isKeyboardOpen
+              ? 'pb-[76px]'
+              : 'pb-[calc(max(env(safe-area-inset-bottom,0px),var(--nova-nav-bar-bottom,0px))+88px)]'
           }`}
         >
           {/* Subtle Offline Network Notice */}
@@ -2046,7 +2050,7 @@ export default function App() {
 
           {/* Optional Subtle Provider / Companion Notice */}
           {providerNotice && (
-            <div className="mx-auto mb-2 flex items-center gap-2 rounded-full border border-[#E7E5E4] dark:border-[#252A32] bg-white/90 dark:bg-[#0D1320] px-3.5 py-1 text-[11px] text-[#52525B] dark:text-[#A1A1AA] shadow-xs">
+            <div className="nova-glass-popover mx-auto mb-2 flex items-center gap-2 rounded-full px-3.5 py-1 text-[11px] text-[#52525B] dark:text-[#A1A1AA]">
               <span>{providerNotice}</span>
               <button
                 type="button"
@@ -2073,7 +2077,7 @@ export default function App() {
 
           {/* Compact Voice Playback Bar */}
           {isAudioActive && !sphereModeOpen && (
-            <div className="nova-glass-surface mx-4 sm:mx-auto mb-2 flex w-full max-w-2xl items-center justify-between rounded-2xl px-4 py-2">
+            <div className="nova-glass-popover mx-4 sm:mx-auto mb-2 flex w-full max-w-2xl items-center justify-between rounded-2xl px-4 py-2">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="nova-accent-soft flex h-8 w-8 shrink-0 items-center justify-center rounded-full border">
                   <Volume2 className="h-4 w-4" />
@@ -2121,26 +2125,28 @@ export default function App() {
 
           {isActiveLockedAndBlocked ? (
             <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-              <div className="nova-accent-soft flex h-12 w-12 items-center justify-center rounded-2xl border mb-3">
-                <Lock className="h-5 w-5" />
+              <div className="nova-settings-card flex w-full max-w-sm flex-col items-center rounded-3xl p-6">
+                <div className="nova-accent-soft flex h-12 w-12 items-center justify-center rounded-2xl border mb-3">
+                  <Lock className="h-5 w-5" />
+                </div>
+                <h2 className="text-lg font-semibold">This conversation is locked</h2>
+                <p className="mt-1 text-sm text-[#71717A] dark:text-[#9CA3AF]">
+                  Enter your Chat Lock PIN to view these messages.
+                </p>
+                <button
+                  onClick={() =>
+                    setPinModalState({
+                      open: true,
+                      mode: 'unlock',
+                      targetChatId: activeConversation?.id || null,
+                      error: null,
+                    })
+                  }
+                  className="nova-accent-bg mt-4 rounded-full px-5 py-2 text-xs font-semibold cursor-pointer"
+                >
+                  Unlock with PIN
+                </button>
               </div>
-              <h2 className="text-lg font-semibold">This conversation is locked</h2>
-              <p className="mt-1 text-sm text-[#71717A] dark:text-[#9CA3AF]">
-                Enter your Chat Lock PIN to view these messages.
-              </p>
-              <button
-                onClick={() =>
-                  setPinModalState({
-                    open: true,
-                    mode: 'unlock',
-                    targetChatId: activeConversation?.id || null,
-                    error: null,
-                  })
-                }
-                className="nova-accent-bg mt-4 rounded-full px-5 py-2 text-xs font-semibold cursor-pointer"
-              >
-                Unlock with PIN
-              </button>
             </div>
           ) : !activeConversation || activeConversation.messages.length === 0 ? (
             <EmptyState
@@ -2188,7 +2194,7 @@ export default function App() {
                   disableFollowUps={isStreaming}
                 />
               ))}
-              <div ref={messagesEndRef} className="h-4" />
+              <div ref={messagesEndRef} className="h-2" />
             </div>
           )}
         </div>
