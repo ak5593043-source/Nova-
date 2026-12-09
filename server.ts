@@ -8,6 +8,7 @@ import https from 'https';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { toFile } from 'groq-sdk';
+import { GoogleGenAI } from '@google/genai';
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 import {
   getGroqClient,
@@ -15,6 +16,10 @@ import {
   POPULAR_MODELS,
   warmGroqModelsCache,
 } from './src/server/groq.ts';
+import {
+  compressPdfToTargetKb,
+  convertImagesToTargetPdf,
+} from './src/server/mediaUtilities.ts';
 import {
   resolveRequestAccountVerified,
   checkAndRecordAccountUsage,
@@ -505,20 +510,31 @@ app.post('/api/extract-file', async (req: Request, res: Response) => {
   }
 });
 
-// Real Binary PDF Generation Endpoint (Supports Unicode Hindi & English)
+// Real Binary PDF Generation Endpoint (Supports Unicode Hindi & English + Optional Exact Target KB)
 app.post('/api/generate-pdf', async (req: Request, res: Response) => {
   try {
-    const { title, filename, content } = req.body;
+    const { title, filename, content, maxSizeKb, minSizeKb } = req.body;
     if (!content || typeof content !== 'string' || !content.trim()) {
       return res.status(400).json({ error: 'PDF content is required.' });
     }
 
     const safeFilename = sanitizePdfFilename(filename, title);
-    const pdfBuffer = await generatePdfBuffer({
+    let pdfBuffer = await generatePdfBuffer({
       title: typeof title === 'string' && title.trim() ? title.trim() : 'Xenosh Document',
       filename: safeFilename,
       content: content.trim(),
     });
+
+    const parsedMaxKb = Number(maxSizeKb);
+    const parsedMinKb = Number(minSizeKb);
+    if (Number.isFinite(parsedMaxKb) && parsedMaxKb >= 10) {
+      const compressed = await compressPdfToTargetKb(pdfBuffer, {
+        targetKb: parsedMaxKb,
+        minKb: Number.isFinite(parsedMinKb) && parsedMinKb > 0 ? parsedMinKb : undefined,
+      });
+      pdfBuffer = compressed.buffer;
+      res.setHeader('X-Pdf-Target-Met', compressed.targetMet ? 'true' : 'false');
+    }
 
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${safeFilename}"`);
@@ -527,6 +543,115 @@ app.post('/api/generate-pdf', async (req: Request, res: Response) => {
   } catch (err: any) {
     console.error('PDF generation error:', err);
     return res.status(500).json({ error: err.message || 'Failed to generate PDF document' });
+  }
+});
+
+// Accurate Uploaded PDF Target-KB Compression Endpoint
+app.post('/api/utility/compress-pdf', async (req: Request, res: Response) => {
+  try {
+    const { filename, base64, targetKb, minKb } = req.body;
+    if (!base64 || typeof base64 !== 'string') {
+      return res.status(400).json({ error: 'PDF base64 data is required.' });
+    }
+    const parsedTargetKb = Number(targetKb);
+    if (!Number.isFinite(parsedTargetKb) || parsedTargetKb < 10) {
+      return res.status(400).json({ error: 'A valid target size in KB (>= 10 KB) is required.' });
+    }
+
+    const cleanBase64 = base64.includes(',') ? base64.split(',')[1] : base64;
+    const pdfBuffer = Buffer.from(cleanBase64, 'base64');
+    if (pdfBuffer.length < 32) {
+      return res.status(400).json({ error: 'Uploaded PDF appears empty or corrupted.' });
+    }
+
+    const result = await compressPdfToTargetKb(pdfBuffer, {
+      targetKb: parsedTargetKb,
+      minKb: Number.isFinite(Number(minKb)) && Number(minKb) > 0 ? Number(minKb) : undefined,
+    });
+
+    const baseName = String(filename || 'document')
+      .replace(/\.pdf$/i, '')
+      .replace(/[^a-zA-Z0-9_\-\s]/g, '')
+      .trim()
+      .replace(/\s+/g, '-')
+      .slice(0, 48) || 'document';
+    const outFilename = `${baseName}-${Math.round(parsedTargetKb)}kb.pdf`;
+
+    return res.json({
+      success: true,
+      filename: outFilename,
+      pdfBase64: result.buffer.toString('base64'),
+      originalBytes: result.originalBytes,
+      finalBytes: result.finalBytes,
+      pageCount: result.pageCount,
+      targetKb: result.targetKb,
+      minKb: result.minKb,
+      targetMet: result.targetMet,
+      strategy: result.strategy,
+    });
+  } catch (err: any) {
+    console.error('PDF compression utility error:', err);
+    return res.status(500).json({ error: err.message || 'Failed to compress PDF document' });
+  }
+});
+
+// Accurate Photo(s) to Target-KB PDF Endpoint
+app.post('/api/utility/images-to-pdf', async (req: Request, res: Response) => {
+  try {
+    const { images, targetKb, minKb } = req.body;
+    if (!Array.isArray(images) || images.length === 0) {
+      return res.status(400).json({ error: 'At least one photo is required.' });
+    }
+
+    const decoded = images
+      .slice(0, 12)
+      .map((img: any, idx: number) => {
+        const raw = typeof img?.base64 === 'string' ? img.base64 : '';
+        const clean = raw.includes(',') ? raw.split(',')[1] : raw;
+        return {
+          buffer: Buffer.from(clean, 'base64'),
+          name: String(img?.name || `photo-${idx + 1}.jpg`),
+          mimeType: String(img?.mimeType || 'image/jpeg'),
+        };
+      })
+      .filter((i) => i.buffer.length > 64);
+
+    if (decoded.length === 0) {
+      return res.status(400).json({ error: 'No valid image data received.' });
+    }
+
+    const parsedTargetKb = Number(targetKb);
+    const parsedMinKb = Number(minKb);
+    const result = await convertImagesToTargetPdf(decoded, {
+      targetKb: Number.isFinite(parsedTargetKb) && parsedTargetKb >= 15 ? parsedTargetKb : undefined,
+      minKb: Number.isFinite(parsedMinKb) && parsedMinKb > 0 ? parsedMinKb : undefined,
+    });
+
+    const firstBase = decoded[0].name
+      .replace(/\.[^.]+$/, '')
+      .replace(/[^a-zA-Z0-9_\-\s]/g, '')
+      .trim()
+      .replace(/\s+/g, '-')
+      .slice(0, 40) || 'photos';
+    const outFilename = result.targetKb
+      ? `${firstBase}-${Math.round(result.targetKb)}kb.pdf`
+      : `${firstBase}.pdf`;
+
+    return res.json({
+      success: true,
+      filename: outFilename,
+      pdfBase64: result.buffer.toString('base64'),
+      originalBytes: result.originalBytes,
+      finalBytes: result.finalBytes,
+      pageCount: result.pageCount,
+      targetKb: result.targetKb,
+      minKb: result.minKb,
+      targetMet: result.targetMet,
+      strategy: result.strategy,
+    });
+  } catch (err: any) {
+    console.error('Images-to-PDF utility error:', err);
+    return res.status(500).json({ error: err.message || 'Failed to convert photos to PDF' });
   }
 });
 
@@ -714,11 +839,74 @@ async function generateGoogleFallbackVoiceAudio(text: string, lang: 'hi' | 'en')
 
 interface CachedTtsEntry {
   audioBase64: string;
+  format: string;
   voice: string;
-  provider: 'elevenlabs' | 'edge-neural' | 'google-tts';
+  provider: 'elevenlabs' | 'gemini-tts' | 'edge-neural' | 'google-tts';
   modelUsed?: string;
   detectedLanguage: string;
   cachedAt: number;
+}
+
+// Dedicated module-scope Gemini 3.8 TTS client (requires v1beta for speechMetadata / speechConfig)
+const ttsAi = process.env.GEMINI_API_KEY?.trim()
+  ? new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY.trim(),
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    })
+  : null;
+
+async function generateGeminiTtsAudio(
+  text: string,
+  voiceName: 'Puck' | 'Charon' | 'Kore' | 'Fenrir' | 'Zephyr',
+  style: string,
+  fastMode = false
+): Promise<Buffer | null> {
+  if (!ttsAi) return null;
+  const clipped = text.slice(0, fastMode ? 480 : 1400).trim();
+  if (!clipped) return null;
+  try {
+    const response = await Promise.race([
+      ttsAi.models.generateContent({
+        model: 'gemini-3.8-flash-lite-tts',
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: clipped,
+                speechMetadata: { style },
+              } as any,
+            ],
+          },
+        ],
+        config: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName },
+            },
+          },
+        },
+      }),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('Gemini TTS timeout')), fastMode ? 6500 : 12000)
+      ),
+    ]);
+    const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+    if (base64Audio) {
+      const wavBuf = Buffer.from(base64Audio, 'base64');
+      if (wavBuf.length > 500) return wavBuf;
+    }
+    return null;
+  } catch (err: any) {
+    console.warn('[Gemini TTS] fallback triggered:', err?.message || err);
+    return null;
+  }
 }
 
 const TTS_AUDIO_CACHE = new Map<string, CachedTtsEntry>();
@@ -919,9 +1107,46 @@ app.post('/api/tts', async (req: Request, res: Response) => {
     const hasElevenLabsKey = Boolean(process.env.ELEVENLABS_API_KEY?.trim());
     const detectedLang = detectSpeechLanguage(cleanedText);
     const targetLang: 'hi' | 'en' = detectedLang === 'en' ? 'en' : 'hi';
+    const isMaleVoice = characterId === 'jarvis-male';
+
+    // Explicit Gemini 3.8 Neural Voice selector (e.g. gemini:Charon = Arjun Boy, gemini:Fenrir = Kabir Boy, gemini:Kore = Ananya Girl)
+    const rawVoiceStr = typeof voiceName === 'string' ? voiceName.trim() : '';
+    const requestedGeminiVoiceMatch = /^gemini:(Charon|Fenrir|Puck|Kore|Zephyr)$/i.exec(rawVoiceStr);
+    const requestedGeminiVoice = requestedGeminiVoiceMatch
+      ? ((requestedGeminiVoiceMatch[1].charAt(0).toUpperCase() +
+          requestedGeminiVoiceMatch[1].slice(1).toLowerCase()) as
+          | 'Charon'
+          | 'Fenrir'
+          | 'Puck'
+          | 'Kore'
+          | 'Zephyr')
+      : null;
+
+    // Enforce strict gender alignment on Gemini prebuilt voices (Charon/Fenrir/Puck = Male, Kore/Zephyr = Female)
+    const safeGeminiVoice: 'Charon' | 'Fenrir' | 'Puck' | 'Kore' | 'Zephyr' = isMaleVoice
+      ? requestedGeminiVoice === 'Fenrir' || requestedGeminiVoice === 'Puck'
+        ? requestedGeminiVoice
+        : 'Charon'
+      : requestedGeminiVoice === 'Zephyr'
+      ? 'Zephyr'
+      : 'Kore';
+
+    const resolvedDisplayLabel = isMaleVoice
+      ? rawVoiceStr === 'gemini:Charon'
+        ? 'Xenosh · Arjun (Boy)'
+        : rawVoiceStr === 'gemini:Fenrir'
+        ? 'Xenosh · Kabir (Boy)'
+        : 'Xenosh · Samar (Boy)'
+      : rawVoiceStr === 'gemini:Kore'
+      ? 'Xenosh · Ananya (Girl)'
+      : 'Xenosh · Tara (Girl)';
+
     const primaryVoice = selectEdgeVoiceForLanguage(detectedLang, preset);
-    const engineTag =
-      elevenLabsVoice && hasElevenLabsKey ? `el:${elevenLabsVoice.voiceId}` : `edge:${primaryVoice}`;
+    const engineTag = requestedGeminiVoice
+      ? `gem:${safeGeminiVoice}`
+      : elevenLabsVoice && hasElevenLabsKey
+      ? `el:${elevenLabsVoice.voiceId}`
+      : `edge:${primaryVoice}`;
     const cacheKey =
       cleanedText.length <= 320
         ? `${characterId || 'default'}|${engineTag}|${voiceTone || 'nova-studio'}|${emotion || 'empathetic'}|${isFastMode ? 'f' : 's'}|${pitch || ''}|${rate || ''}|${cleanedText}`
@@ -933,7 +1158,7 @@ app.post('/api/tts', async (req: Request, res: Response) => {
         return res.json({
           success: true,
           audioBase64: cached.audioBase64,
-          format: 'audio/mpeg',
+          format: cached.format || 'audio/mpeg',
           voice: cached.voice,
           provider: cached.provider,
           ...(cached.modelUsed ? { modelUsed: cached.modelUsed } : {}),
@@ -945,40 +1170,67 @@ app.post('/api/tts', async (req: Request, res: Response) => {
 
     let elevenLabsFallbackReason: ElevenLabsErrorReason | undefined;
 
+    // PRIORITY #0: If user explicitly chose a Gemini Studio Male/Female voice (Arjun/Kabir/Ananya), run Gemini 3.8 Flash Lite TTS first!
+    if (requestedGeminiVoice && ttsAi) {
+      const gemStyle = isMaleVoice
+        ? rawVoiceStr === 'gemini:Fenrir'
+          ? 'Warm, energetic, natural young Indian male voice speaking fluent Hindi, Hinglish, and English clearly'
+          : 'Deep, confident, warm young Indian male baritone voice speaking natural Hindi, Hinglish, and English'
+        : 'Sweet, warm, crystal-clear young Indian female voice speaking natural Hindi, Hinglish, and English';
+      const gemWav = await generateGeminiTtsAudio(cleanedText, safeGeminiVoice, gemStyle, isFastMode);
+      if (gemWav && gemWav.length > 500) {
+        const audioBase64 = gemWav.toString('base64');
+        if (cacheKey) {
+          setCachedTtsEntry(cacheKey, {
+            audioBase64,
+            format: 'audio/wav',
+            voice: resolvedDisplayLabel,
+            provider: 'gemini-tts',
+            modelUsed: 'gemini-3.8-flash-lite-tts',
+            detectedLanguage: detectedLang,
+            cachedAt: Date.now(),
+          });
+        }
+        return res.json({
+          success: true,
+          audioBase64,
+          format: 'audio/wav',
+          voice: resolvedDisplayLabel,
+          provider: 'gemini-tts',
+          modelUsed: 'gemini-3.8-flash-lite-tts',
+          detectedLanguage: detectedLang,
+        });
+      }
+    }
+
     // PRIORITY #1: ElevenLabs Studio Voices (Girl -> Tara, Boy -> Samar KWuQEGxZQtpWhRutt6g6) when ELEVENLABS_API_KEY is configured
-    if (elevenLabsVoice) {
+    if (elevenLabsVoice && !requestedGeminiVoice) {
       if (!hasElevenLabsKey) {
         elevenLabsFallbackReason = 'missing_api_key';
       } else {
-        // Discover the user's own ElevenLabs "Samar" (Boy) or "Tara" (Girl) voice ID as backup
-        const preferredName = characterId === 'jarvis-male' ? 'samar' : 'tara';
+        const preferredName = isMaleVoice ? 'samar' : 'tara';
         const accountVoice = await resolveAccountElevenLabsVoiceId(preferredName);
-        const envOverrideId =
-          characterId === 'jarvis-male'
-            ? (process.env.ELEVENLABS_SAMAR_VOICE_ID || '').trim()
-            : (process.env.ELEVENLABS_TARA_VOICE_ID || '').trim();
-        const rawCandidates =
-          characterId === 'jarvis-male'
-            ? [
-                // User-requested exact Samar Boy Voice ID first!
-                ELEVENLABS_SAMAR_VOICE_ID,
-                ...(envOverrideId ? [envOverrideId] : []),
-                ...(accountVoice?.voiceId ? [accountVoice.voiceId] : []),
-                elevenLabsVoice.voiceId,
-                ...getElevenLabsAlternateVoiceIds(characterId, elevenLabsVoice.voiceId),
-              ]
-            : [
-                ...(accountVoice?.voiceId ? [accountVoice.voiceId] : []),
-                ...(envOverrideId ? [envOverrideId] : []),
-                ...(elevenLabsVoice.voiceId !== 'cgSgspJ2msm6clMCkdW9'
-                  ? ['NYlwgKQbTM74xpk4naVh']
-                  : []),
-                elevenLabsVoice.voiceId,
-                ...getElevenLabsAlternateVoiceIds(characterId, elevenLabsVoice.voiceId),
-              ];
+        const envOverrideId = isMaleVoice
+          ? (process.env.ELEVENLABS_SAMAR_VOICE_ID || '').trim()
+          : (process.env.ELEVENLABS_TARA_VOICE_ID || '').trim();
+        const rawCandidates = isMaleVoice
+          ? [
+              ELEVENLABS_SAMAR_VOICE_ID,
+              ...(envOverrideId ? [envOverrideId] : []),
+              ...(accountVoice?.voiceId ? [accountVoice.voiceId] : []),
+              elevenLabsVoice.voiceId,
+              ...getElevenLabsAlternateVoiceIds(characterId, elevenLabsVoice.voiceId),
+            ]
+          : [
+              ...(accountVoice?.voiceId ? [accountVoice.voiceId] : []),
+              ...(envOverrideId ? [envOverrideId] : []),
+              ...(elevenLabsVoice.voiceId !== 'cgSgspJ2msm6clMCkdW9'
+                ? ['NYlwgKQbTM74xpk4naVh']
+                : []),
+              elevenLabsVoice.voiceId,
+              ...getElevenLabsAlternateVoiceIds(characterId, elevenLabsVoice.voiceId),
+            ];
         const candidateVoiceIds = Array.from(new Set(rawCandidates.filter(Boolean)));
-        const resolvedVoiceLabel =
-          characterId === 'jarvis-male' ? 'Xenosh · Samar' : 'Xenosh · Tara';
 
         for (let i = 0; i < candidateVoiceIds.length; i++) {
           const candidateId = candidateVoiceIds[i];
@@ -990,8 +1242,6 @@ app.post('/api/tts', async (req: Request, res: Response) => {
             fastMode: isFastMode,
           });
 
-          // If ElevenLabs returned 402 voice_plan_required on the primary requested community voice
-          // (Samar KWuQEGxZQtpWhRutt6g6 or Tara), attempt adding it to the caller's My Voices once and retry!
           if (!elResult.ok && elResult.reason === 'voice_plan_required' && i === 0) {
             const added = await tryAddSharedElevenLabsVoiceToAccount(candidateId, preferredName);
             if (added) {
@@ -1011,7 +1261,8 @@ app.post('/api/tts', async (req: Request, res: Response) => {
             if (cacheKey) {
               setCachedTtsEntry(cacheKey, {
                 audioBase64,
-                voice: resolvedVoiceLabel,
+                format: 'audio/mpeg',
+                voice: resolvedDisplayLabel,
                 provider: 'elevenlabs',
                 modelUsed: elResult.modelUsed,
                 detectedLanguage: detectedLang,
@@ -1022,7 +1273,7 @@ app.post('/api/tts', async (req: Request, res: Response) => {
               success: true,
               audioBase64,
               format: 'audio/mpeg',
-              voice: resolvedVoiceLabel,
+              voice: resolvedDisplayLabel,
               voiceIdUsed: candidateId,
               provider: 'elevenlabs',
               modelUsed: elResult.modelUsed,
@@ -1031,7 +1282,6 @@ app.post('/api/tts', async (req: Request, res: Response) => {
             });
           }
           elevenLabsFallbackReason = elResult.reason;
-          // Retry alternate same-gender Indian ElevenLabs voice if this specific library voice ID isn't available on the account tier
           if (
             elResult.reason !== 'invalid_voice_id' &&
             elResult.reason !== 'voice_plan_required' &&
@@ -1043,33 +1293,35 @@ app.post('/api/tts', async (req: Request, res: Response) => {
       }
     }
 
-    // PRIMARY / FALLBACK: Authentic Indian Neural Voice
-    // Boy (Samar fallback): hi-IN-MadhurNeural (Hindi/Hinglish) · en-IN-PrabhatNeural (English)
-    // Girl (Tara fallback): hi-IN-SwaraNeural (Hindi/Hinglish) · en-IN-NeerjaNeural (English)
-    const effectiveFallbackVoice =
-      characterId === 'jarvis-male'
-        ? detectedLang === 'en'
-          ? 'en-IN-PrabhatNeural'
-          : 'hi-IN-MadhurNeural'
-        : detectedLang === 'en'
-          ? 'en-IN-NeerjaNeural'
-          : 'hi-IN-SwaraNeural';
+    // PRIORITY #2: Authentic Indian Neural Voices (Edge TTS — Madhur/Prabhat for Boy, Swara/Neerja for Girl)
+    const effectiveFallbackVoice = isMaleVoice
+      ? detectedLang === 'en'
+        ? rawVoiceStr === 'gemini:Fenrir'
+          ? 'en-US-AndrewMultilingualNeural'
+          : 'en-IN-PrabhatNeural'
+        : 'hi-IN-MadhurNeural'
+      : detectedLang === 'en'
+      ? 'en-IN-NeerjaNeural'
+      : 'hi-IN-SwaraNeural';
+
+    const effectivePitch =
+      pitch ||
+      (isMaleVoice && rawVoiceStr === 'gemini:Charon' ? '-5Hz' : emotionalProsody.pitch);
 
     let neuralAudioBuf = await generateNovaNeuralAudio(
       cleanedText,
       effectiveFallbackVoice,
-      pitch || emotionalProsody.pitch,
+      effectivePitch,
       rate || emotionalProsody.rate,
       volume || preset.volume,
       isFastMode
     );
 
-    // If English voice fails for any reason, retry smoothly with primary Hindi/Indian neural voice
     if ((!neuralAudioBuf || neuralAudioBuf.length === 0) && effectiveFallbackVoice !== preset.voiceName) {
       neuralAudioBuf = await generateNovaNeuralAudio(
         cleanedText,
         preset.voiceName,
-        emotionalProsody.pitch,
+        effectivePitch,
         emotionalProsody.rate,
         preset.volume,
         isFastMode
@@ -1077,7 +1329,6 @@ app.post('/api/tts', async (req: Request, res: Response) => {
     }
 
     if (neuralAudioBuf && neuralAudioBuf.length > 0) {
-      const isMaleVoice = characterId === 'jarvis-male';
       const finalAudio =
         !isFastMode && preset.warmEq
           ? await applyStudioVocalWarmth(neuralAudioBuf, isMaleVoice)
@@ -1087,7 +1338,8 @@ app.post('/api/tts', async (req: Request, res: Response) => {
       if (cacheKey) {
         setCachedTtsEntry(cacheKey, {
           audioBase64,
-          voice: preset.voiceLabel,
+          format: 'audio/mpeg',
+          voice: resolvedDisplayLabel,
           provider: 'edge-neural',
           detectedLanguage: detectedLang,
           cachedAt: Date.now(),
@@ -1098,44 +1350,79 @@ app.post('/api/tts', async (req: Request, res: Response) => {
         success: true,
         audioBase64,
         format: 'audio/mpeg',
-        voice: preset.voiceLabel,
+        voice: resolvedDisplayLabel,
         provider: 'edge-neural',
         ...(elevenLabsFallbackReason ? { fallbackReason: elevenLabsFallbackReason } : {}),
         detectedLanguage: detectedLang,
       });
     }
 
-    // SECONDARY: Fallback to Google Voice
-    const fallbackBuf = await generateGoogleFallbackVoiceAudio(cleanedText, targetLang);
-    if (fallbackBuf && fallbackBuf.length > 0) {
-      const finalAudio =
-        !isFastMode && preset.warmEq
-          ? await applyStudioVocalWarmth(fallbackBuf)
-          : fallbackBuf;
-      const audioBase64 = finalAudio.toString('base64');
-
-      if (cacheKey) {
-        setCachedTtsEntry(cacheKey, {
+    // PRIORITY #3: Gemini 3.8 Flash Lite TTS Fallback (Strict Gender Match — guarantees genuine Male voice even if Edge drops!)
+    if (ttsAi) {
+      const gemStyle = isMaleVoice
+        ? 'Confident, warm, natural young Indian male voice speaking fluent Hindi, Hinglish, and English'
+        : 'Sweet, warm, expressive young Indian female voice speaking fluent Hindi, Hinglish, and English';
+      const gemWav = await generateGeminiTtsAudio(cleanedText, safeGeminiVoice, gemStyle, isFastMode);
+      if (gemWav && gemWav.length > 500) {
+        const audioBase64 = gemWav.toString('base64');
+        if (cacheKey) {
+          setCachedTtsEntry(cacheKey, {
+            audioBase64,
+            format: 'audio/wav',
+            voice: resolvedDisplayLabel,
+            provider: 'gemini-tts',
+            modelUsed: 'gemini-3.8-flash-lite-tts',
+            detectedLanguage: detectedLang,
+            cachedAt: Date.now(),
+          });
+        }
+        return res.json({
+          success: true,
           audioBase64,
-          voice: preset.voiceLabel,
-          provider: 'google-tts',
+          format: 'audio/wav',
+          voice: resolvedDisplayLabel,
+          provider: 'gemini-tts',
+          modelUsed: 'gemini-3.8-flash-lite-tts',
+          ...(elevenLabsFallbackReason ? { fallbackReason: elevenLabsFallbackReason } : {}),
           detectedLanguage: detectedLang,
-          cachedAt: Date.now(),
         });
       }
-
-      return res.json({
-        success: true,
-        audioBase64,
-        format: 'audio/mpeg',
-        voice: preset.voiceLabel,
-        provider: 'google-tts',
-        ...(elevenLabsFallbackReason ? { fallbackReason: elevenLabsFallbackReason } : {}),
-        detectedLanguage: detectedLang,
-      });
     }
 
-    // Fallback to browser if both server endpoints fail
+    // PRIORITY #4: Google Translate Voice (ONLY for Female mode — NEVER play female Google TTS in Male/Boy mode!)
+    if (!isMaleVoice) {
+      const fallbackBuf = await generateGoogleFallbackVoiceAudio(cleanedText, targetLang);
+      if (fallbackBuf && fallbackBuf.length > 0) {
+        const finalAudio =
+          !isFastMode && preset.warmEq
+            ? await applyStudioVocalWarmth(fallbackBuf, false)
+            : fallbackBuf;
+        const audioBase64 = finalAudio.toString('base64');
+
+        if (cacheKey) {
+          setCachedTtsEntry(cacheKey, {
+            audioBase64,
+            format: 'audio/mpeg',
+            voice: resolvedDisplayLabel,
+            provider: 'google-tts',
+            detectedLanguage: detectedLang,
+            cachedAt: Date.now(),
+          });
+        }
+
+        return res.json({
+          success: true,
+          audioBase64,
+          format: 'audio/mpeg',
+          voice: resolvedDisplayLabel,
+          provider: 'google-tts',
+          ...(elevenLabsFallbackReason ? { fallbackReason: elevenLabsFallbackReason } : {}),
+          detectedLanguage: detectedLang,
+        });
+      }
+    }
+
+    // Fallback to browser/device native voice (which strictly enforces Male/Female selection)
     return res.json({
       fallbackToBrowser: true,
       ...(elevenLabsFallbackReason ? { fallbackReason: elevenLabsFallbackReason } : {}),
@@ -1166,6 +1453,7 @@ app.post('/api/chat', async (req: Request, res: Response) => {
     memories = [],
     pastChatContext = [],
     images = [], // Array of { mimeType: string, base64: string, name?: string }
+    documentContext = [], // Array of { name: string, type?: string, text: string } from uploaded PDFs/docs in this chat
     isVoiceMode = false,
     emotionalMode = false,
     emotionalTone = 'empathetic',
@@ -1566,6 +1854,31 @@ ${cleanMemLines.join('\n')}
         .map((c: string) => `- ${c.trim().slice(0, 220)}`);
       if (cleanCtx.length > 0) {
         systemPrompt += `\n\nRELEVANT CONTEXT FROM PREVIOUS CONVERSATIONS (reference only when helpful):\n${cleanCtx.join('\n')}`;
+      }
+    }
+
+    // HIGH-PRIORITY ATTACHED DOCUMENT Q&A GROUNDING (Ensures follow-up questions in Chat AND Speak Mode answer accurately from uploaded PDFs/Docs)
+    if (Array.isArray(documentContext) && documentContext.length > 0) {
+      const validDocs = documentContext
+        .filter((d: any) => d && typeof d.text === 'string' && d.text.trim().length > 0)
+        .slice(0, 3);
+      if (validDocs.length > 0) {
+        const docBlocks = validDocs
+          .map((d: any, idx: number) => {
+            const safeName = String(d.name || `Document ${idx + 1}`).slice(0, 120);
+            const safeType = String(d.type || 'document').slice(0, 60);
+            const body = String(d.text).trim().slice(0, 16000);
+            return `--- DOCUMENT ${idx + 1}: ${safeName} (${safeType}) ---\n${body}`;
+          })
+          .join('\n\n');
+        systemPrompt += `\n\n=== UPLOADED USER DOCUMENT(S) — PRIMARY SOURCE OF TRUTH ===
+The user has provided the following document(s) in this conversation.
+- Whenever the user asks ANY question related to the uploaded document(s) — in Text Chat OR Live Voice/Speak Mode — answer directly, accurately, and specifically using the exact facts, numbers, dates, names, clauses, formulas, and points from the document below.
+- NEVER fabricate or guess details that are not present in the document. If something asked is not in the document, clearly say so ("Is document me yeh detail nahi di gayi hai").
+- Keep answers crisp and natural in the user's language (in Speak Mode, read out the exact relevant answer clearly in flowing conversational sentences).
+
+${docBlocks}
+=== END UPLOADED USER DOCUMENT(S) ===`;
       }
     }
 
@@ -2263,6 +2576,7 @@ async function startServer() {
           server: {
             middlewareMode: true,
             hmr: false,
+            ws: false,
             watch: null,
           },
           appType: 'spa',
@@ -2347,7 +2661,9 @@ async function startServer() {
 
   const cleanup = () => {
     try {
+      httpServer.closeAllConnections?.();
       httpServer.close(() => process.exit(0));
+      setTimeout(() => process.exit(0), 500).unref();
     } catch {
       process.exit(0);
     }

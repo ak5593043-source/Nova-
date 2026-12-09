@@ -471,7 +471,7 @@ const ChatInputInner: React.FC<ChatInputProps> = ({
               ref={fileInputRef}
               type="file"
               multiple
-              accept="*/*"
+              accept=".pdf,application/pdf,image/*,.doc,.docx,.xls,.xlsx,.csv,.txt,.md,.json,.zip,*/*"
               onChange={handleFileChange}
               className="hidden"
             />

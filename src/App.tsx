@@ -18,6 +18,7 @@ import {
   AttachedFile,
   GeneratedImage,
   VisualReferenceImage,
+  UtilityFileOutput,
   UserSettings,
   SearchSource,
   ProductCardItem,
@@ -42,6 +43,18 @@ import {
   verifySecurityAnswer,
 } from './utils/chatVault.ts';
 import { optimizeImageFile, isImageFile } from './utils/imageOptimizer.ts';
+import {
+  saveSessionFile,
+  bindSessionFilesToConversation,
+  findLatestSessionFiles,
+} from './utils/sessionFileStore.ts';
+import {
+  detectMediaUtilityRequest,
+  resizePhotoAccuratelyInBrowser,
+  compressPdfViaServer,
+  convertImagesToPdfViaServer,
+  formatBytesExact,
+} from './utils/mediaUtilityEngine.ts';
 import { resolveAccentColor } from './utils/accentThemes.ts';
 import { apiUrl, getBundledBackendConfigError, syncNativeSystemBars } from './utils/apiBase.ts';
 import { consumeSseChunk, validateChatStreamResponse } from './utils/chatStream.ts';
@@ -64,6 +77,7 @@ import {
   Square,
   Lock,
   WifiOff,
+  Maximize2,
 } from 'lucide-react';
 
 function isAssistantQueryLaunch(): boolean {
@@ -998,11 +1012,19 @@ export default function App() {
     setUnlockedChatIds(new Set());
   };
 
-  // Universal File Upload & Parsing
+  // Universal File Upload & Parsing (reliable PDF + full-resolution photo preservation)
   const handleAddFiles = async (fileList: FileList) => {
     setIsUploadingFile(true);
     setUploadError(null);
     const filesArray = Array.from(fileList);
+
+    const readFileAsDataUrl = (file: File): Promise<string> =>
+      new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve((reader.result as string) || '');
+        reader.onerror = () => reject(new Error(`Could not read "${file.name}"`));
+        reader.readAsDataURL(file);
+      });
 
     try {
       await Promise.all(
@@ -1013,66 +1035,143 @@ export default function App() {
           }
 
           try {
+            const fileId = `file_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+
             if (isImageFile(file)) {
-              const optimized = await optimizeImageFile(file);
+              const [rawOriginalDataUrl, optimized] = await Promise.all([
+                readFileAsDataUrl(file).catch(() => ''),
+                optimizeImageFile(file),
+              ]);
+
+              // Keep full-resolution original in RAM for exact photo resizing & photo-to-PDF conversion
+              saveSessionFile({
+                id: fileId,
+                conversationId: activeId,
+                name: file.name || optimized.name,
+                mimeType: file.type || optimized.type || 'image/jpeg',
+                size: file.size || optimized.size,
+                dataUrl: rawOriginalDataUrl || optimized.base64Data,
+                isImage: true,
+                isPdf: false,
+                uploadedAt: Date.now(),
+              });
+
               const newImage: AttachedFile = {
-                id: `file_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+                id: fileId,
                 name: optimized.name,
                 type: optimized.type,
-                size: optimized.size,
+                size: file.size || optimized.size,
                 category: 'image',
                 isImage: true,
                 base64Data: optimized.base64Data,
-                text: `[Attached Image: ${optimized.name} (${(optimized.size / 1024).toFixed(1)} KB)]`,
+                text: `[Attached Image: ${optimized.name} (${formatBytesExact(file.size || optimized.size)}, ${optimized.width || '?'}x${optimized.height || '?'}px)]`,
                 metadata: { width: optimized.width, height: optimized.height },
               };
               setAttachedFiles((prev) => [...prev, newImage]);
               return;
             }
 
-            const base64 = await new Promise<string>((resolve, reject) => {
-              const reader = new FileReader();
-              reader.onload = () => resolve(reader.result as string);
-              reader.onerror = reject;
-              reader.readAsDataURL(file);
-            });
+            const base64 = await readFileAsDataUrl(file);
+            const rawB64Payload = base64.includes(',') ? base64.split(',')[1] : base64;
+            const looksLikePdf =
+              file.type === 'application/pdf' ||
+              file.name.toLowerCase().endsWith('.pdf') ||
+              rawB64Payload.startsWith('JVBERi0'); // "%PDF-" magic bytes
+
+            if (looksLikePdf) {
+              saveSessionFile({
+                id: fileId,
+                conversationId: activeId,
+                name: file.name.toLowerCase().endsWith('.pdf') ? file.name : `${file.name}.pdf`,
+                mimeType: 'application/pdf',
+                size: file.size,
+                dataUrl: base64,
+                isImage: false,
+                isPdf: true,
+                uploadedAt: Date.now(),
+              });
+            }
 
             if (!isOnline) {
+              if (looksLikePdf) {
+                setAttachedFiles((prev) => [
+                  ...prev,
+                  {
+                    id: fileId,
+                    name: file.name,
+                    type: 'application/pdf',
+                    size: file.size,
+                    category: 'document',
+                    isImage: false,
+                    text: `[PDF attached offline: ${file.name} (${formatBytesExact(file.size)}). Connect to the internet to extract text or compress to target KB.]`,
+                  },
+                ]);
+                return;
+              }
               setUploadError(`Offline: connect to the internet to parse "${file.name}".`);
               return;
             }
 
-            const res = await fetch(apiUrl('/api/extract-file'), {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                filename: file.name,
-                mimetype: file.type,
-                base64,
-              }),
-            });
+            const controller = new AbortController();
+            const timeout = window.setTimeout(() => controller.abort(), 28000);
+            let parsed: any = null;
+            let parseErrMsg: string | null = null;
+            try {
+              const res = await fetch(apiUrl('/api/extract-file'), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                signal: controller.signal,
+                body: JSON.stringify({
+                  filename: file.name || (looksLikePdf ? 'document.pdf' : 'uploaded_file'),
+                  mimetype: looksLikePdf ? 'application/pdf' : file.type,
+                  base64,
+                }),
+              });
 
-            if (!res.ok) {
-              const errData = await res.json().catch(() => ({}));
-              throw new Error(errData.error || `Server failed to parse ${file.name}`);
+              if (res.ok) {
+                const data = await res.json();
+                parsed = data?.file || null;
+              } else {
+                const errData = await res.json().catch(() => ({}));
+                parseErrMsg = errData.error || `Server failed to parse ${file.name}`;
+              }
+            } catch (fetchErr: any) {
+              parseErrMsg =
+                fetchErr?.name === 'AbortError'
+                  ? 'Parsing timed out'
+                  : fetchErr?.message || 'Upload error';
+            } finally {
+              window.clearTimeout(timeout);
             }
 
-            const data = await res.json();
-            const parsed = data.file;
-
-            const newAttached: AttachedFile = {
-              id: `file_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-              name: parsed.name,
-              type: parsed.type,
-              size: parsed.size,
-              text: parsed.text,
-              category: parsed.category,
-              isImage: parsed.isImage,
-              base64Data: parsed.base64Data,
-              metadata: parsed.metadata,
-            };
-
-            setAttachedFiles((prev) => [...prev, newAttached]);
+            if (parsed) {
+              const newAttached: AttachedFile = {
+                id: fileId,
+                name: parsed.name || file.name,
+                type: parsed.type || (looksLikePdf ? 'application/pdf' : file.type),
+                size: parsed.size || file.size,
+                text: parsed.text,
+                category: parsed.category || (looksLikePdf ? 'document' : 'other'),
+                isImage: Boolean(parsed.isImage),
+                base64Data: parsed.base64Data,
+                metadata: parsed.metadata,
+              };
+              setAttachedFiles((prev) => [...prev, newAttached]);
+            } else if (looksLikePdf) {
+              // Never fail PDF upload even if text extraction timed out — keep PDF attached for compression & Q&A
+              const fallbackPdf: AttachedFile = {
+                id: fileId,
+                name: file.name.toLowerCase().endsWith('.pdf') ? file.name : `${file.name}.pdf`,
+                type: 'application/pdf',
+                size: file.size,
+                category: 'document',
+                isImage: false,
+                text: `[PDF File Uploaded: ${file.name} (${formatBytesExact(file.size)}). Ready for target-KB PDF compression or follow-up questions.]`,
+              };
+              setAttachedFiles((prev) => [...prev, fallbackPdf]);
+            } else {
+              throw new Error(parseErrMsg || `Failed to process "${file.name}"`);
+            }
           } catch (err: any) {
             console.error('File extraction error:', err);
             setUploadError(`Failed to process "${file.name}": ${err.message}`);
@@ -1194,6 +1293,195 @@ export default function App() {
     }
 
     const assistantMsgId = `asst_${Date.now()}`;
+
+    // Bind newly attached file IDs to this conversation in RAM sessionFileStore
+    const currentAttachedIds = (userMessage.attachedFiles || []).map((f) => f.id).filter(Boolean);
+    if (currentAttachedIds.length > 0) {
+      bindSessionFilesToConversation(currentAttachedIds, targetConvId);
+    }
+
+    // Check deterministic high-accuracy File Utility tasks:
+    // 1. Photo resizing / exact target-KB image compression (passport, signature, PAN, UPSC, custom KB/px)
+    // 2. Uploaded PDF compression to exact target KB
+    // 3. Photo(s) to target-KB PDF conversion
+    const latestPdfs = findLatestSessionFiles({
+      attachedIds: currentAttachedIds,
+      conversationId: targetConvId,
+      kind: 'pdf',
+      maxCount: 1,
+    });
+    const latestImages = findLatestSessionFiles({
+      attachedIds: currentAttachedIds,
+      conversationId: targetConvId,
+      kind: 'image',
+      maxCount: 12,
+    });
+    const utilityReq = detectMediaUtilityRequest(userMessage.content || '', {
+      hasPdf: latestPdfs.length > 0,
+      hasImage: latestImages.length > 0,
+    });
+
+    if (utilityReq) {
+      const processingLabel =
+        utilityReq.kind === 'photo-resize'
+          ? 'Resizing photo with exact accuracy...'
+          : utilityReq.kind === 'pdf-compress'
+          ? 'Compressing PDF to target KB...'
+          : 'Converting photo(s) into target-KB PDF...';
+
+      const utilityInitialMsg: Message = {
+        id: assistantMsgId,
+        role: 'assistant',
+        content: '',
+        timestamp: Date.now(),
+        isStreaming: true,
+        streamingPhase: processingLabel,
+        streamingPhaseKind: 'generating',
+      };
+
+      setConversations((prev) =>
+        prev.map((c) => {
+          if (c.id !== targetConvId) return c;
+          const shouldSetProvisionalTitle =
+            !c.customTitle && (c.messages.length === 0 || isGenericConversationTitle(c.title));
+          return {
+            ...c,
+            title: shouldSetProvisionalTitle ? generateTitleFromMessage(userMessage.content) : c.title,
+            updatedAt: Date.now(),
+            messages: [...historyMessages, userMessage, utilityInitialMsg],
+          };
+        })
+      );
+
+      try {
+        let outputFile: UtilityFileOutput;
+        let summaryText = '';
+
+        if (utilityReq.kind === 'photo-resize') {
+          const targetPhoto = latestImages[0];
+          outputFile = await resizePhotoAccuratelyInBrowser(
+            targetPhoto.dataUrl,
+            targetPhoto.name,
+            targetPhoto.size,
+            utilityReq
+          );
+          const dimText =
+            outputFile.width && outputFile.height ? ` (${outputFile.width}×${outputFile.height} px)` : '';
+          summaryText = `Photo ready hai! **${outputFile.filename}**${dimText} ko **${formatBytesExact(
+            outputFile.originalSizeBytes || targetPhoto.size
+          )}** se **${formatBytesExact(outputFile.finalSizeBytes)}** me accurately resize kar diya hai.${
+            outputFile.targetSizeKb
+              ? outputFile.targetMet
+                ? ` Target **${outputFile.targetSizeKb} KB** verified hai.`
+                : ` Best possible size achieve kiya gaya hai.`
+              : ''
+          }`;
+        } else if (utilityReq.kind === 'pdf-compress') {
+          const targetPdf = latestPdfs[0];
+          outputFile = await compressPdfViaServer(
+            targetPdf.dataUrl,
+            targetPdf.name,
+            utilityReq.targetKb,
+            utilityReq.minKb
+          );
+          summaryText = `PDF ready hai! **${outputFile.filename}** ko **${formatBytesExact(
+            outputFile.originalSizeBytes || targetPdf.size
+          )}** se **${formatBytesExact(outputFile.finalSizeBytes)}** me compress kar diya hai${
+            outputFile.targetSizeKb ? ` (target: ${outputFile.targetSizeKb} KB)` : ''
+          }.${
+            outputFile.targetSizeKb && !outputFile.targetMet
+              ? ' Minimum possible lossless/raster size achieve kar diya gaya hai.'
+              : ''
+          }`;
+        } else {
+          // images-to-pdf
+          const selectedImgs = latestImages.slice(0, 12);
+          outputFile = await convertImagesToPdfViaServer(
+            selectedImgs.map((img) => ({
+              name: img.name,
+              mimeType: img.mimeType,
+              dataUrl: img.dataUrl,
+            })),
+            utilityReq.targetKb,
+            utilityReq.minKb
+          );
+          summaryText = `PDF ban gaya hai! ${selectedImgs.length} photo${
+            selectedImgs.length > 1 ? 's' : ''
+          } se **${outputFile.filename}** (**${formatBytesExact(outputFile.finalSizeBytes)}**) ready hai${
+            outputFile.targetSizeKb ? ` (target: ${outputFile.targetSizeKb} KB)` : ''
+          }.`;
+        }
+
+        setConversations((prev) =>
+          prev.map((c) =>
+            c.id === targetConvId
+              ? {
+                  ...c,
+                  updatedAt: Date.now(),
+                  messages: c.messages.map((m) =>
+                    m.id === assistantMsgId
+                      ? {
+                          ...m,
+                          content: summaryText,
+                          isStreaming: false,
+                          streamingPhase: undefined,
+                          streamingPhaseKind: undefined,
+                          utilityFiles: [outputFile],
+                        }
+                      : m
+                  ),
+                }
+              : c
+          )
+        );
+
+        const shouldSpeakUtility =
+          settingsRef.current.autoSpeak ||
+          sphereModeOpenRef.current ||
+          lastInputModeRef.current === 'voice';
+        if (shouldSpeakUtility) {
+          play(
+            summaryText,
+            assistantMsgId,
+            () => {
+              if (sphereModeOpenRef.current && !userMutedMicRef.current) {
+                scheduleAutoMicListen(280);
+              }
+            },
+            undefined,
+            undefined,
+            true
+          );
+        }
+      } catch (utilErr: any) {
+        setConversations((prev) =>
+          prev.map((c) =>
+            c.id === targetConvId
+              ? {
+                  ...c,
+                  updatedAt: Date.now(),
+                  messages: c.messages.map((m) =>
+                    m.id === assistantMsgId
+                      ? {
+                          ...m,
+                          error: utilErr?.message || 'Could not process the file accurately. Please try again.',
+                          isStreaming: false,
+                          streamingPhase: undefined,
+                          streamingPhaseKind: undefined,
+                        }
+                      : m
+                  ),
+                }
+              : c
+          )
+        );
+      } finally {
+        setIsStreaming(false);
+        abortControllerRef.current = null;
+      }
+      return;
+    }
+
     const initialAssistantMsg: Message = {
       id: assistantMsgId,
       role: 'assistant',
@@ -1416,11 +1704,35 @@ export default function App() {
         throw new Error(backendConfigError);
       }
 
+      // Collect active non-image uploaded documents from this conversation so follow-up Q&A (in Text Chat & Speak Mode) answers strictly from the uploaded document
+      const documentContext: Array<{ name: string; category?: string; text: string }> = [];
+      const seenDocKeys = new Set<string>();
+      const allTurnMessages = [...historyMessages, userMessage];
+      for (let i = allTurnMessages.length - 1; i >= 0 && documentContext.length < 3; i--) {
+        const files = allTurnMessages[i].attachedFiles || [];
+        for (let j = files.length - 1; j >= 0 && documentContext.length < 3; j--) {
+          const f = files[j];
+          if (f.isImage) continue;
+          const docText = (f.text || '').trim();
+          if (!docText) continue;
+          const key = `${f.name}:${f.size}`;
+          if (seenDocKeys.has(key)) continue;
+          seenDocKeys.add(key);
+          documentContext.unshift({
+            name: f.name,
+            category: f.category || 'document',
+            text: docText.slice(0, 16000),
+          });
+        }
+      }
+
       const liveVoiceActive = isLiveVoiceChannel() || lastInputModeRef.current === 'voice';
       const needsRealtimeSearchInVoice =
-        /\b(today|aaj|latest|news|weather|mausam|price|score|live|stock|bitcoin|ipl|match|current)\b/i.test(
+        /\b(today|aaj|latest|news|weather|mausam|price|rate|cost|score|live|stock|bitcoin|ipl|match|current|search|google|online|web|internet|result|exam|cutoff|date|kaun|kon|kab|kitna|batao|2025|2026|2027|pm|cm|president|ceo)\b/i.test(
           userMessage.content
         );
+      const resolvedCharacterId: CharacterId =
+        activeSendSettings.activeCharacter === 'jarvis-male' ? 'jarvis-male' : 'jarvis-female';
 
       const response = await fetch(apiUrl('/api/chat'), {
         method: 'POST',
@@ -1428,6 +1740,7 @@ export default function App() {
         signal: controller.signal,
         body: JSON.stringify({
           messages: formattedMessages,
+          documentContext,
           model: activeSendSettings.model,
           routingMode: activeSendSettings.routingMode || 'auto',
           // Respect all 5 NOVA 2.1 Pro modes (fast, balanced, thinking, emotional, pro);
@@ -1449,7 +1762,7 @@ export default function App() {
           pastChatContext,
           images: imagesToSend,
           isVoiceMode: liveVoiceActive,
-          characterId: 'jarvis-female',
+          characterId: resolvedCharacterId,
           emotionalMode:
             activeSendSettings.reasoningMode === 'emotional' || Boolean(activeSendSettings.emotionalMode),
           emotionalTone: activeSendSettings.emotionalTone || 'empathetic',
@@ -2075,10 +2388,17 @@ export default function App() {
             </div>
           )}
 
-          {/* Compact Voice Playback Bar */}
+          {/* Compact Background Voice Playback Bar (tap to return to Speak Mode) */}
           {isAudioActive && !sphereModeOpen && (
-            <div className="nova-glass-popover mx-4 sm:mx-auto mb-2 flex w-full max-w-2xl items-center justify-between rounded-2xl px-4 py-2">
-              <div className="flex items-center gap-2.5 min-w-0">
+            <div className="nova-glass-popover mx-4 sm:mx-auto mb-2 flex w-full max-w-2xl items-center justify-between gap-2 rounded-2xl px-4 py-2">
+              <button
+                type="button"
+                onClick={() => {
+                  sphereModeOpenRef.current = true;
+                  setSphereModeOpen(true);
+                }}
+                className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
+              >
                 <div className="nova-accent-soft flex h-8 w-8 shrink-0 items-center justify-center rounded-full border">
                   <Volume2 className="h-4 w-4" />
                 </div>
@@ -2088,13 +2408,24 @@ export default function App() {
                     {playbackState === 'loading'
                       ? 'Preparing speech...'
                       : playbackState === 'playing'
-                      ? 'Speaking'
-                      : 'Paused'}
+                      ? 'Speaking in background · Tap to open'
+                      : 'Paused · Tap to open'}
                   </div>
                 </div>
-              </div>
+              </button>
 
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    sphereModeOpenRef.current = true;
+                    setSphereModeOpen(true);
+                  }}
+                  aria-label="Open Speak Mode"
+                  className="flex h-8 w-8 items-center justify-center rounded-full bg-black/[0.06] dark:bg-white/[0.08] text-[#52525B] dark:text-[#D4D4D8] cursor-pointer"
+                >
+                  <Maximize2 className="h-3.5 w-3.5" />
+                </button>
                 {playbackState === 'playing' ? (
                   <button
                     onClick={pause}
@@ -2307,6 +2638,13 @@ export default function App() {
           stop();
           clearSpeechError();
         }}
+        onMinimize={() => {
+          clearMicReopenTimer();
+          cancelListening();
+          sphereModeOpenRef.current = false;
+          setSphereModeOpen(false);
+          // Intentionally keep audio playing smoothly in the background!
+        }}
         isListening={isListening}
         isMicMuted={isMicMuted}
         isStreaming={isStreaming}
@@ -2337,10 +2675,20 @@ export default function App() {
           setSettings(updated);
           saveSettings(updated, activeAccountUidRef.current);
           void syncSettingsToCloud(updated);
+          const switchedLabel =
+            nextUri === 'gemini:Charon'
+              ? 'Arjun'
+              : nextUri === 'gemini:Fenrir'
+              ? 'Kabir'
+              : nextUri === 'gemini:Kore'
+              ? 'Ananya'
+              : nextChar === 'jarvis-male'
+              ? 'Samar'
+              : 'Tara';
           const confirmText =
             nextChar === 'jarvis-male'
-              ? 'Haan, ab Samar ki awaaz active hai. Boliye!'
-              : 'Haan, ab Tara ki awaaz active hai. Boliye!';
+              ? `Haan, ab ${switchedLabel} ki awaaz active hai. Boliye!`
+              : `Haan, ab ${switchedLabel} ki awaaz active hai. Boliye!`;
           play(
             confirmText,
             `voice_switch_${Date.now()}`,

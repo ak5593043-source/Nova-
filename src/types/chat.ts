@@ -57,6 +57,23 @@ export interface ProductCardItem {
   snippet?: string;
 }
 
+export interface UtilityFileOutput {
+  id: string;
+  kind: 'photo' | 'pdf';
+  filename: string;
+  mimeType: string;
+  dataUrl: string;
+  originalSizeBytes?: number;
+  finalSizeBytes: number;
+  targetSizeKb?: number;
+  minTargetSizeKb?: number;
+  targetMet?: boolean;
+  width?: number;
+  height?: number;
+  pageCount?: number;
+  summary?: string;
+}
+
 export interface Message {
   id: string;
   role: 'user' | 'assistant' | 'system';
@@ -65,6 +82,7 @@ export interface Message {
   attachedFiles?: AttachedFile[];
   generatedImages?: GeneratedImage[];
   visualImages?: VisualReferenceImage[];
+  utilityFiles?: UtilityFileOutput[];
   sources?: SearchSource[];
   products?: ProductCardItem[];
   followUps?: string[];

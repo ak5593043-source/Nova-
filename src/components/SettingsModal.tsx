@@ -620,7 +620,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <MenuRow
                   icon={<Volume2 className="h-4.5 w-4.5" />}
                   title="Voice & Speech"
-                  subtitle={`Xenosh Voice · ${draft.autoVoicePrecision !== false ? 'Auto Precision On' : 'Standard'}`}
+                  subtitle={`${
+                    draft.activeCharacter === 'jarvis-male'
+                      ? draft.maleVoiceURI === 'gemini:Charon'
+                        ? 'Arjun (Boy)'
+                        : draft.maleVoiceURI === 'gemini:Fenrir'
+                        ? 'Kabir (Boy)'
+                        : 'Samar (Boy)'
+                      : draft.femaleVoiceURI === 'gemini:Kore'
+                      ? 'Ananya (Girl)'
+                      : 'Tara (Girl)'
+                  } · ${draft.autoVoicePrecision !== false ? 'Auto Precision' : 'Standard'}`}
                   onClick={() => setPage('voice')}
                 />
                 <MenuRow
@@ -1228,47 +1238,113 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               {/* Voice Selection, Tone & Speed */}
               <div className="nova-settings-card rounded-[26px] p-4 space-y-4">
-                <div className="space-y-2">
+                <div className="space-y-2.5">
                   <div className="text-xs font-medium text-[#71717A] dark:text-[#9CA3AF]">
-                    Voice
+                    Boy Voices (Ladka)
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-3 gap-2">
                     {(
                       [
                         {
-                          id: 'jarvis-female',
-                          label: 'Tara (Girl)',
-                          uri: 'elevenlabs:RDWdsTU6N02BFftbIEAp',
-                        },
-                        {
-                          id: 'jarvis-male',
-                          label: 'Samar (Boy)',
+                          id: 'jarvis-male' as const,
+                          name: 'Samar',
+                          tag: 'Hindi/Hinglish',
                           uri: 'elevenlabs:KWuQEGxZQtpWhRutt6g6',
                         },
-                      ] as const
+                        {
+                          id: 'jarvis-male' as const,
+                          name: 'Arjun',
+                          tag: 'Deep Male',
+                          uri: 'gemini:Charon',
+                        },
+                        {
+                          id: 'jarvis-male' as const,
+                          name: 'Kabir',
+                          tag: 'Expressive',
+                          uri: 'gemini:Fenrir',
+                        },
+                      ]
                     ).map((v) => {
-                      const selected = (draft.activeCharacter || 'jarvis-female') === v.id;
+                      const activeUri =
+                        draft.activeCharacter === 'jarvis-male'
+                          ? draft.maleVoiceURI || draft.voiceURI || 'elevenlabs:KWuQEGxZQtpWhRutt6g6'
+                          : '';
+                      const selected =
+                        draft.activeCharacter === 'jarvis-male' && activeUri === v.uri;
                       return (
                         <button
-                          key={v.id}
+                          key={v.uri}
                           type="button"
                           onClick={() =>
                             commitPatch({
-                              activeCharacter: v.id,
+                              activeCharacter: 'jarvis-male',
                               voiceURI: v.uri,
                               selectedVoiceId: v.uri,
-                              ...(v.id === 'jarvis-male'
-                                ? { maleVoiceURI: v.uri }
-                                : { femaleVoiceURI: v.uri }),
+                              maleVoiceURI: v.uri,
                             })
                           }
-                          className={`rounded-2xl px-3 py-2.5 text-xs font-medium cursor-pointer ${
+                          className={`rounded-2xl px-2.5 py-2.5 text-center cursor-pointer transition-all ${
                             selected
                               ? 'nova-settings-tile-active'
                               : 'nova-settings-tile text-[#3F3F46] dark:text-[#E4E4E7]'
                           }`}
                         >
-                          {v.label}
+                          <div className="text-xs font-semibold leading-tight">{v.name}</div>
+                          <div className="text-[10px] opacity-70 mt-0.5 leading-tight">{v.tag}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-2.5">
+                  <div className="text-xs font-medium text-[#71717A] dark:text-[#9CA3AF]">
+                    Girl Voices (Ladki)
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(
+                      [
+                        {
+                          id: 'jarvis-female' as const,
+                          name: 'Tara',
+                          tag: 'Hindi/Hinglish',
+                          uri: 'elevenlabs:RDWdsTU6N02BFftbIEAp',
+                        },
+                        {
+                          id: 'jarvis-female' as const,
+                          name: 'Ananya',
+                          tag: 'Studio Clear',
+                          uri: 'gemini:Kore',
+                        },
+                      ]
+                    ).map((v) => {
+                      const activeUri =
+                        (draft.activeCharacter || 'jarvis-female') === 'jarvis-female'
+                          ? draft.femaleVoiceURI || draft.voiceURI || 'elevenlabs:RDWdsTU6N02BFftbIEAp'
+                          : '';
+                      const selected =
+                        (draft.activeCharacter || 'jarvis-female') === 'jarvis-female' &&
+                        activeUri === v.uri;
+                      return (
+                        <button
+                          key={v.uri}
+                          type="button"
+                          onClick={() =>
+                            commitPatch({
+                              activeCharacter: 'jarvis-female',
+                              voiceURI: v.uri,
+                              selectedVoiceId: v.uri,
+                              femaleVoiceURI: v.uri,
+                            })
+                          }
+                          className={`rounded-2xl px-3 py-2.5 text-center cursor-pointer transition-all ${
+                            selected
+                              ? 'nova-settings-tile-active'
+                              : 'nova-settings-tile text-[#3F3F46] dark:text-[#E4E4E7]'
+                          }`}
+                        >
+                          <div className="text-xs font-semibold leading-tight">{v.name}</div>
+                          <div className="text-[10px] opacity-70 mt-0.5 leading-tight">{v.tag}</div>
                         </button>
                       );
                     })}
@@ -1322,28 +1398,41 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   />
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    const isMale = draft.activeCharacter === 'jarvis-male';
-                    onTestVoice(
-                      isMale
-                        ? 'Hi, main Xenosh hoon Samar ki awaaz mein. Boliye, kya help kar sakta hoon?'
-                        : 'Hi, main Xenosh hoon Tara ki awaaz mein. Boliye, kya help kar sakti hoon?',
-                      isMale
-                        ? draft.maleVoiceURI || 'elevenlabs:KWuQEGxZQtpWhRutt6g6'
-                        : draft.femaleVoiceURI || 'elevenlabs:RDWdsTU6N02BFftbIEAp',
-                      draft.voiceTone || 'nova-studio',
-                      isMale ? 'jarvis-male' : 'jarvis-female'
-                    );
-                  }}
-                  className="nova-accent-bg flex w-full items-center justify-center gap-2 rounded-full px-4 py-2.5 text-xs font-semibold cursor-pointer"
-                >
-                  <Play className="h-3.5 w-3.5 fill-current" />
-                  <span>
-                    Test {draft.activeCharacter === 'jarvis-male' ? 'Samar' : 'Tara'} Voice
-                  </span>
-                </button>
+                {(() => {
+                  const isMale = draft.activeCharacter === 'jarvis-male';
+                  const activeUri = isMale
+                    ? draft.maleVoiceURI || 'elevenlabs:KWuQEGxZQtpWhRutt6g6'
+                    : draft.femaleVoiceURI || 'elevenlabs:RDWdsTU6N02BFftbIEAp';
+                  const activeName =
+                    activeUri === 'gemini:Charon'
+                      ? 'Arjun'
+                      : activeUri === 'gemini:Fenrir'
+                      ? 'Kabir'
+                      : activeUri === 'gemini:Kore'
+                      ? 'Ananya'
+                      : isMale
+                      ? 'Samar'
+                      : 'Tara';
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onTestVoice(
+                          isMale
+                            ? `Namaste, main Xenosh hoon ${activeName} ki awaaz mein. Boliye, kya help kar sakta hoon?`
+                            : `Namaste, main Xenosh hoon ${activeName} ki awaaz mein. Boliye, kya help kar sakti hoon?`,
+                          activeUri,
+                          draft.voiceTone || 'nova-studio',
+                          isMale ? 'jarvis-male' : 'jarvis-female'
+                        );
+                      }}
+                      className="nova-accent-bg flex w-full items-center justify-center gap-2 rounded-full px-4 py-2.5 text-xs font-semibold cursor-pointer"
+                    >
+                      <Play className="h-3.5 w-3.5 fill-current" />
+                      <span>Test {activeName} Voice</span>
+                    </button>
+                  );
+                })()}
               </div>
             </div>
           )}

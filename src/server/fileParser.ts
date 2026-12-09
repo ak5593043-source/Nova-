@@ -1,10 +1,55 @@
 import zlib from 'node:zlib';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import mammoth from 'mammoth';
 import * as XLSX from 'xlsx';
 import JSZip from 'jszip';
 import yaml from 'yaml';
 import { toFile } from 'groq-sdk';
 import { getGeminiClient, getGroqClient } from './groq.ts';
+
+const execFileAsync = promisify(execFile);
+
+function hasPdfMagicHeader(buffer: Buffer): boolean {
+  if (!buffer || buffer.length < 5) return false;
+  const head = buffer.subarray(0, Math.min(1024, buffer.length)).toString('latin1');
+  return head.includes('%PDF-');
+}
+
+async function extractPdfTextWithGhostscript(buffer: Buffer): Promise<string> {
+  if (!fs.existsSync('/usr/bin/gs')) return '';
+  const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'xenosh-pdf-txt-'));
+  const inPdf = path.join(tmpDir, 'input.pdf');
+  const outTxt = path.join(tmpDir, 'output.txt');
+  try {
+    await fs.promises.writeFile(inPdf, buffer);
+    await execFileAsync(
+      '/usr/bin/gs',
+      [
+        '-q',
+        '-dNOPAUSE',
+        '-dBATCH',
+        '-dSAFER',
+        '-sDEVICE=txtwrite',
+        '-dTextFormat=3',
+        '-dFirstPage=1',
+        '-dLastPage=40',
+        `-sOutputFile=${outTxt}`,
+        inPdf,
+      ],
+      { timeout: 10_000, maxBuffer: 4 * 1024 * 1024 }
+    );
+    const raw = await fs.promises.readFile(outTxt, 'utf8').catch(() => '');
+    return raw.replace(/\r\n/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 80_000);
+  } catch {
+    return '';
+  } finally {
+    await fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
 
 function decodePdfLiteralString(raw: string): string {
   return raw
@@ -450,41 +495,58 @@ export async function parseDocumentBuffer(
     }
   }
 
-  // 7. PDF DOCUMENTS (Gemini multimodal math/formula-aware PDF reading first + pure-Node fallback)
-  if (mimetype === 'application/pdf' || ext === 'pdf') {
+  // 7. PDF DOCUMENTS (Magic-byte + Ghostscript txtwrite + Gemini multimodal OCR/formula extraction with strict timeout)
+  const isPdfMagic = hasPdfMagicHeader(buffer);
+  if (mimetype === 'application/pdf' || ext === 'pdf' || isPdfMagic) {
     try {
+      const safePdfName = filename.toLowerCase().endsWith('.pdf') ? filename : `${filename}.pdf`;
       const localParsed = extractPdfTextLightweight(buffer);
-      let text = localParsed.text;
+      let text = localParsed.text || '';
 
-      // Prefer Gemini 2.5 Flash native multimodal PDF reading whenever available (<= 15MB)
-      // so printed/LaTeX/KaTeX math, physics, and chemistry formulas (fractions, integrals,
-      // roots, Greek symbols, subscripts/superscripts) and tables are transcribed accurately
-      // instead of getting mangled by raw PDF stream extraction.
-      if (size <= 15 * 1024 * 1024) {
+      // Fast local Ghostscript extraction handles compressed streams, Unicode/Devanagari fonts, and tables reliably
+      const gsText = await extractPdfTextWithGhostscript(buffer);
+      if (gsText && gsText.length > text.length) {
+        text = gsText;
+      }
+
+      // Use Gemini 4 Hydrogen native multimodal PDF reading (<= 15MB, strict 14s timeout) for scanned PDFs,
+      // handwritten pages, or math/science formulas so uploads NEVER hang and scanned documents are read accurately.
+      const needsMultimodalPass =
+        size <= 15 * 1024 * 1024 &&
+        (text.length < 240 ||
+          size <= 4 * 1024 * 1024 ||
+          /[∫∑√±≤≥≠∞αβγθπΔ]|[=^].*[+\-*/]/.test(text));
+
+      if (needsMultimodalPass) {
         try {
           const gemini = getGeminiClient();
           if (gemini) {
-            const response = await gemini.models.generateContent({
-              model: 'gemini-2.5-flash',
-              contents: {
-                parts: [
-                  {
-                    inlineData: {
-                      mimeType: 'application/pdf',
-                      data: buffer.toString('base64'),
+            const response = await Promise.race([
+              gemini.models.generateContent({
+                model: 'gemini-4-hydrogen',
+                contents: {
+                  parts: [
+                    {
+                      inlineData: {
+                        mimeType: 'application/pdf',
+                        data: buffer.toString('base64'),
+                      },
                     },
-                  },
-                  {
-                    text:
-                      'Extract ALL readable text, headings, numbered points, tables, and EVERY mathematical, physics, or chemistry formula from this PDF verbatim. ' +
-                      'CRITICAL FORMULA RULE: Accurately transcribe every equation, fraction, square root, integral, summation, matrix, vector, Greek symbol, chemical equation, subscript, and superscript using clean standard LaTeX ($...$ for inline formulas and $$...$$ for display equations) so zero mathematical meaning is lost. Preserve exact structure without adding commentary.',
-                  },
-                ],
-              },
-            });
+                    {
+                      text:
+                        'Extract ALL readable text, headings, numbered points, tables, dates, numbers, and EVERY mathematical, physics, or chemistry formula from this PDF verbatim. ' +
+                        'Transcribe equations using clean standard LaTeX ($...$ inline, $$...$$ block). Preserve exact structure without adding commentary.',
+                    },
+                  ],
+                },
+              }),
+              new Promise<never>((_, reject) =>
+                setTimeout(() => reject(new Error('Gemini PDF extraction timeout')), 14_000)
+              ),
+            ]);
             const aiText = response.text?.trim();
             if (aiText && aiText.length >= Math.min(20, text.length)) {
-              text = aiText;
+              text = aiText.slice(0, 80_000);
             }
           }
         } catch (geminiErr: any) {
@@ -493,12 +555,14 @@ export async function parseDocumentBuffer(
       }
 
       return {
-        name: filename,
+        name: safePdfName,
         type: 'application/pdf',
         category: 'document',
-        text: text || '[Empty PDF document or contains only scanned images without selectable text]',
+        text:
+          text ||
+          `[PDF uploaded: ${safePdfName}, ${localParsed.numPages} page(s), ${(size / 1024).toFixed(1)} KB. Ready for compression/resize or visual inspection.]`,
         size,
-        metadata: { numPages: localParsed.numPages },
+        metadata: { numPages: localParsed.numPages, hasText: Boolean(text.trim()) },
       };
     } catch (err: any) {
       throw new Error(`Failed to parse PDF document (${filename}): ${err.message}`);

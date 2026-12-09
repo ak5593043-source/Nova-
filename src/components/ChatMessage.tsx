@@ -49,6 +49,8 @@ import {
 import { rehypeTypewriterTrail } from '../utils/rehypeTypewriterTrail.ts';
 import { extractFollowUpsPayload, detectFollowUpLanguage } from '../utils/followUpParser.ts';
 import { PdfActionCard } from './PdfActionCard.tsx';
+import { UtilityFileCard } from './UtilityFileCard.tsx';
+import { parseTargetSizeKb } from '../utils/mediaUtilityEngine.ts';
 import { SourceFavicon } from './SourcesDrawer.tsx';
 import { ProductCardsGrid } from './ProductCardsGrid.tsx';
 import { VisualReferenceGallery } from './VisualReferenceGallery.tsx';
@@ -996,17 +998,42 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({
           <DailyActionCard actions={resolvedDailyActions} />
         )}
 
-        {/* Real Downloadable PDF Card */}
-        {resolvedPdf && !isActivelyWriting && <PdfActionCard pdf={resolvedPdf} />}
-        {!resolvedPdf && manualPdfOpen && !isActivelyWriting && fullDisplayContent && (
-          <PdfActionCard
-            pdf={{
-              title: 'Xenosh Document',
-              filename: 'xenosh-document.pdf',
-              content: fullDisplayContent,
-            }}
-          />
+        {/* Real Processed Utility Files (Resized Photos, Target-KB Compressed PDFs, Photo-to-PDF) */}
+        {message.utilityFiles && message.utilityFiles.length > 0 && !isActivelyWriting && (
+          <div className="space-y-2">
+            {message.utilityFiles.map((uf) => (
+              <UtilityFileCard key={uf.id} file={uf} />
+            ))}
+          </div>
         )}
+
+        {/* Real Downloadable PDF Card */}
+        {resolvedPdf && !isActivelyWriting && (() => {
+          const kbHint = parseTargetSizeKb(previousUserPrompt || '');
+          return (
+            <PdfActionCard
+              pdf={{
+                ...resolvedPdf,
+                ...(kbHint.targetKb ? { maxSizeKb: kbHint.targetKb } : {}),
+                ...(kbHint.minKb ? { minSizeKb: kbHint.minKb } : {}),
+              }}
+            />
+          );
+        })()}
+        {!resolvedPdf && manualPdfOpen && !isActivelyWriting && fullDisplayContent && (() => {
+          const kbHint = parseTargetSizeKb(previousUserPrompt || '');
+          return (
+            <PdfActionCard
+              pdf={{
+                title: 'Xenosh Document',
+                filename: 'xenosh-document.pdf',
+                content: fullDisplayContent,
+                ...(kbHint.targetKb ? { maxSizeKb: kbHint.targetKb } : {}),
+                ...(kbHint.minKb ? { minSizeKb: kbHint.minKb } : {}),
+              }}
+            />
+          );
+        })()}
 
         {/* Action Toolbar + ChatGPT-Style Compact Sources Button (No Sprawling Source Lists) */}
         {!isActivelyWriting && (fullDisplayContent || message.content) && !message.error && (

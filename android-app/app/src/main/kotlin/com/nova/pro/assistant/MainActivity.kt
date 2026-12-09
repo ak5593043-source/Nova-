@@ -8,6 +8,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Rect
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -95,6 +98,9 @@ class MainActivity : AppCompatActivity() {
     private var globalLayoutListener: ViewTreeObserver.OnGlobalLayoutListener? = null
     private var nativeTts: TextToSpeech? = null
     private var isNativeTtsReady = false
+    private var audioManager: AudioManager? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private var isBackgroundSpeakActive = false
     private var hasTriggeredInitialKeyboard = false
     private var pendingInitialKeyboard = false
 
@@ -165,6 +171,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         credentialManager = CredentialManager.create(this)
 
         // Serve all bundled frontend assets locally from app/src/main/assets/www/
@@ -395,6 +402,7 @@ class MainActivity : AppCompatActivity() {
                 speakNativeOffline(text, langTag, rate, pitch, isFemale)
             },
             onStopOfflineSpeech = { stopNativeOfflineSpeech() },
+            onSetBackgroundSpeakMode = { active -> setBackgroundSpeakMode(active) },
             onShowToast = { msg ->
                 runOnUiThread {
                     if (msg.isNotBlank()) {
@@ -1039,7 +1047,12 @@ class MainActivity : AppCompatActivity() {
                         } else {
                             v.name.contains("male", ignoreCase = true) ||
                                 v.name.contains("-m-", ignoreCase = true) ||
-                                v.name.contains("hif", ignoreCase = true)
+                                v.name.contains("hif", ignoreCase = true) ||
+                                v.name.contains("hid", ignoreCase = true) ||
+                                v.name.contains("him", ignoreCase = true) ||
+                                v.name.contains("inm", ignoreCase = true) ||
+                                v.name.contains("madhur", ignoreCase = true) ||
+                                v.name.contains("prabhat", ignoreCase = true)
                         }
                 }
                 if (preferred != null) {
@@ -1047,7 +1060,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             tts.setSpeechRate(rate.coerceIn(0.6f, 1.6f))
-            val tunedPitch = if (isFemale) (pitch * 1.08f).coerceIn(0.85f, 1.35f) else (pitch * 0.88f).coerceIn(0.65f, 1.15f)
+            val tunedPitch = if (isFemale) (pitch * 1.08f).coerceIn(0.85f, 1.35f) else (pitch * 0.85f).coerceIn(0.65f, 1.1f)
             tts.setPitch(tunedPitch)
             val utteranceId = "nova_offline_${System.currentTimeMillis()}"
             tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId) == TextToSpeech.SUCCESS
@@ -1064,7 +1077,54 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun setBackgroundSpeakMode(active: Boolean) {
+        isBackgroundSpeakActive = active
+        runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            try {
+                if (active) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    volumeControlStream = AudioManager.STREAM_MUSIC
+                    val am = audioManager
+                    if (am != null) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            val req = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                                .setAudioAttributes(
+                                    AudioAttributes.Builder()
+                                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                        .build()
+                                )
+                                .setAcceptsDelayedFocusGain(true)
+                                .setWillPauseWhenDucked(false)
+                                .build()
+                                .also { audioFocusRequest = it }
+                            am.requestAudioFocus(req)
+                        } else {
+                            @Suppress("DEPRECATION")
+                            am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
+                        }
+                    }
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    val am = audioManager
+                    if (am != null) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            audioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+                        } else {
+                            @Suppress("DEPRECATION")
+                            am.abandonAudioFocus(null)
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                // Non-fatal
+            }
+        }
+    }
+
     override fun onDestroy() {
+        setBackgroundSpeakMode(false)
         pendingImeResizeRunnable?.let { runnable ->
             if (::rootContainer.isInitialized) {
                 rootContainer.removeCallbacks(runnable)

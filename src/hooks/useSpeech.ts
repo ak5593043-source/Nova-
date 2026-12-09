@@ -56,6 +56,42 @@ function blobToBase64(blob: Blob): Promise<string> {
   });
 }
 
+export function getVoiceDisplayLabel(characterId?: CharacterId, voiceURI?: string): string {
+  const uri = (voiceURI || '').trim();
+  if (uri === 'gemini:Charon') return 'Xenosh · Arjun (Boy)';
+  if (uri === 'gemini:Fenrir') return 'Xenosh · Kabir (Boy)';
+  if (uri === 'gemini:Puck') return 'Xenosh · Aarav (Boy)';
+  if (uri === 'gemini:Kore') return 'Xenosh · Ananya (Girl)';
+  if (characterId === 'jarvis-male' || uri === 'elevenlabs:KWuQEGxZQtpWhRutt6g6') {
+    return 'Xenosh · Samar (Boy)';
+  }
+  return 'Xenosh · Tara (Girl)';
+}
+
+function resolveRequestedVoiceURI(characterId: CharacterId, requestedURI?: string): string {
+  const clean = (requestedURI || '').trim();
+  const isMale = characterId === 'jarvis-male';
+  if (isMale) {
+    if (
+      clean === 'gemini:Charon' ||
+      clean === 'gemini:Fenrir' ||
+      clean === 'gemini:Puck' ||
+      clean === 'elevenlabs:KWuQEGxZQtpWhRutt6g6'
+    ) {
+      return clean;
+    }
+    return 'elevenlabs:KWuQEGxZQtpWhRutt6g6';
+  }
+  if (
+    clean === 'gemini:Kore' ||
+    clean === 'elevenlabs:RDWdsTU6N02BFftbIEAp' ||
+    clean === 'elevenlabs:cgSgspJ2msm6clMCkdW9'
+  ) {
+    return clean;
+  }
+  return 'elevenlabs:RDWdsTU6N02BFftbIEAp';
+}
+
 export function useSpeech(options?: {
   language?: string;
   characterId?: CharacterId;
@@ -81,16 +117,20 @@ export function useSpeech(options?: {
   const [speechError, setSpeechError] = useState<string | null>(null);
 
   const [verifiedVoices, setVerifiedVoices] = useState<VerifiedVoice[]>([]);
-  const [activeVoiceName, setActiveVoiceName] = useState<string>(
-    options?.characterId === 'jarvis-male' ? 'Xenosh · Samar' : 'Xenosh · Tara'
+  const [activeVoiceName, setActiveVoiceName] = useState<string>(() =>
+    getVoiceDisplayLabel(options?.characterId, options?.voiceURI)
   );
 
-  // Audio playback & real-time DotSphere analyzer refs
+  useEffect(() => {
+    setActiveVoiceName(getVoiceDisplayLabel(options?.characterId, options?.voiceURI));
+  }, [options?.characterId, options?.voiceURI]);
+
+  // Audio playback & background keep-alive refs
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
-  const sourceNodeRef = useRef<MediaElementAudioSourceNode | null>(null);
   const freqBufferRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
+  const wakeLockRef = useRef<any>(null);
   const playbackStateRef = useRef<PlaybackState>('idle');
   playbackStateRef.current = playbackState;
 
@@ -219,30 +259,48 @@ export function useSpeech(options?: {
       const voiceList: VerifiedVoice[] = [
         {
           id: 'elevenlabs:KWuQEGxZQtpWhRutt6g6',
-          name: 'Xenosh (Boy) · Samar (ElevenLabs)',
+          name: 'Samar (Boy · Hindi/Hinglish)',
           lang: 'multilingual',
           isFemale: false,
           isNeural: true,
-          provider: 'elevenlabs',
+          provider: 'edge',
           voiceURI: 'elevenlabs:KWuQEGxZQtpWhRutt6g6',
         },
         {
+          id: 'gemini:Charon',
+          name: 'Arjun (Boy · Deep Studio)',
+          lang: 'multilingual',
+          isFemale: false,
+          isNeural: true,
+          provider: 'gemini',
+          voiceURI: 'gemini:Charon',
+        },
+        {
+          id: 'gemini:Fenrir',
+          name: 'Kabir (Boy · Expressive)',
+          lang: 'multilingual',
+          isFemale: false,
+          isNeural: true,
+          provider: 'gemini',
+          voiceURI: 'gemini:Fenrir',
+        },
+        {
           id: 'elevenlabs:RDWdsTU6N02BFftbIEAp',
-          name: 'Xenosh (Female) · Tara (ElevenLabs)',
+          name: 'Tara (Girl · Hindi/Hinglish)',
           lang: 'multilingual',
           isFemale: true,
           isNeural: true,
-          provider: 'elevenlabs',
+          provider: 'edge',
           voiceURI: 'elevenlabs:RDWdsTU6N02BFftbIEAp',
         },
         {
-          id: 'elevenlabs:cgSgspJ2msm6clMCkdW9',
-          name: 'Xenosh (Female) · Jessica (ElevenLabs)',
+          id: 'gemini:Kore',
+          name: 'Ananya (Girl · Studio)',
           lang: 'multilingual',
           isFemale: true,
           isNeural: true,
-          provider: 'elevenlabs',
-          voiceURI: 'elevenlabs:cgSgspJ2msm6clMCkdW9',
+          provider: 'gemini',
+          voiceURI: 'gemini:Kore',
         },
       ];
 
@@ -303,6 +361,8 @@ export function useSpeech(options?: {
 
     const audio = new Audio();
     audio.crossOrigin = 'anonymous';
+    audio.preload = 'auto';
+    (audio as any).playsInline = true;
     audioRef.current = audio;
 
     audio.onended = () => {
@@ -338,6 +398,13 @@ export function useSpeech(options?: {
       activeTtsControllersRef.current.clear();
       captureCancelledRef.current = true;
       teardownSilentCapture();
+      if (wakeLockRef.current) {
+        wakeLockRef.current.release?.().catch(() => {});
+        wakeLockRef.current = null;
+      }
+      try {
+        (window as any).NovaAndroidBridge?.setBackgroundSpeakMode?.(false);
+      } catch {}
       if (audioRef.current) {
         audioRef.current.pause();
         audioRef.current.src = '';
@@ -353,42 +420,12 @@ export function useSpeech(options?: {
     };
   }, [teardownSilentCapture]);
 
-  // Wire Web Audio AnalyserNode ONLY when AudioContext is actively running so a suspended context NEVER silences <audio>!
+  // Background Speak Mode: Keep HTMLAudioElement wired directly to the native OS media output
+  // (NEVER route <audio> through AudioContext.createMediaElementSource, which Chrome/Android suspends and mutes when backgrounded or screen-locked!).
   const ensureAudioAnalyser = useCallback(async () => {
-    try {
-      const audio = audioRef.current;
-      if (!audio || typeof window === 'undefined') return;
-      const AudioContextCtor =
-        window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (!AudioContextCtor) return;
-
-      if (!audioCtxRef.current) {
-        audioCtxRef.current = new AudioContextCtor();
-      }
-      if (audioCtxRef.current.state === 'suspended') {
-        try {
-          await audioCtxRef.current.resume();
-        } catch {
-          // If still suspended (autoplay policy), do NOT hijack <audio> into AudioContext
-        }
-      }
-      if (audioCtxRef.current.state !== 'running') {
-        return;
-      }
-      if (!sourceNodeRef.current) {
-        const source = audioCtxRef.current.createMediaElementSource(audio);
-        const analyser = audioCtxRef.current.createAnalyser();
-        analyser.fftSize = 128;
-        analyser.smoothingTimeConstant = 0.58;
-        source.connect(analyser);
-        analyser.connect(audioCtxRef.current.destination);
-        sourceNodeRef.current = source;
-        analyserRef.current = analyser;
-        freqBufferRef.current = new Uint8Array(analyser.frequencyBinCount) as Uint8Array<ArrayBuffer>;
-      }
-    } catch {
-      // Fallback safely to direct <audio> speaker output + cadence lip-sync
-    }
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.muted = false;
   }, []);
 
   // Unlock HTMLAudioElement & Web Audio synchronously during user gesture WITHOUT touching active audioRef.current
@@ -782,10 +819,7 @@ export function useSpeech(options?: {
       activeTtsControllersRef.current.add(ctrl);
       try {
         const activeChar = characterIdRef.current;
-        const isMale = activeChar === 'jarvis-male';
-        const safeVoiceName = isMale
-          ? 'elevenlabs:KWuQEGxZQtpWhRutt6g6'
-          : 'elevenlabs:RDWdsTU6N02BFftbIEAp';
+        const safeVoiceName = resolveRequestedVoiceURI(activeChar, voiceURIRef.current);
 
         const res = await fetch(apiUrl('/api/tts'), {
           method: 'POST',
@@ -816,10 +850,7 @@ export function useSpeech(options?: {
               kind: 'audio',
               src: `data:${format};base64,${data.audioBase64}`,
               voice:
-                data.voice ||
-                (activeChar === 'jarvis-male'
-                  ? 'Xenosh · Samar'
-                  : 'Xenosh · Tara'),
+                data.voice || getVoiceDisplayLabel(activeChar, safeVoiceName),
             };
           }
         }
@@ -1017,10 +1048,10 @@ export function useSpeech(options?: {
         (isOnlineOptionRef.current ?? true) &&
         (typeof navigator === 'undefined' || navigator.onLine);
 
-      const isMaleChar = effectiveChar === 'jarvis-male';
-      const resolvedVoiceURI = isMaleChar
-        ? 'elevenlabs:KWuQEGxZQtpWhRutt6g6'
-        : 'elevenlabs:RDWdsTU6N02BFftbIEAp';
+      const resolvedVoiceURI = resolveRequestedVoiceURI(
+        effectiveChar,
+        customVoiceURI || voiceURIRef.current
+      );
       const isBrowserExplicit = false;
 
       if (preferNeural && online && !isBrowserExplicit) {
@@ -1057,10 +1088,7 @@ export function useSpeech(options?: {
                 audioRef.current.playbackRate = rate;
                 audioRef.current.volume = volume;
                 setActiveVoiceName(
-                  data.voice ||
-                    (effectiveChar === 'jarvis-male'
-                      ? 'Xenosh · Samar'
-                      : 'Xenosh · Tara')
+                  data.voice || getVoiceDisplayLabel(effectiveChar, resolvedVoiceURI)
                 );
                 await audioRef.current.play();
                 if (gen !== speechGenRef.current) {
@@ -1149,6 +1177,75 @@ export function useSpeech(options?: {
     setActiveMessageId(null);
     currentEndCallbackRef.current = null;
   }, [abortAllPendingTts]);
+
+  // Background Speak Mode: MediaSession metadata + OS media controls + WakeLock + visibilitychange recovery + Android AudioFocus bridge
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const isActive = playbackState === 'playing' || playbackState === 'loading' || playbackState === 'paused';
+
+    try {
+      (window as any).NovaAndroidBridge?.setBackgroundSpeakMode?.(
+        playbackState === 'playing' || playbackState === 'loading'
+      );
+    } catch {}
+
+    if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
+      try {
+        const ms = navigator.mediaSession;
+        if (isActive && typeof MediaMetadata !== 'undefined') {
+          ms.metadata = new MediaMetadata({
+            title: activeVoiceName || 'Xenosh Live Voice',
+            artist: 'Xenosh 2.1 Pro',
+            album: 'Speak Mode',
+          });
+        }
+        ms.playbackState =
+          playbackState === 'playing' || playbackState === 'loading'
+            ? 'playing'
+            : playbackState === 'paused'
+            ? 'paused'
+            : 'none';
+        ms.setActionHandler('play', () => resume());
+        ms.setActionHandler('pause', () => pause());
+        ms.setActionHandler('stop', () => stop());
+      } catch {
+        // Non-fatal on older WebViews
+      }
+    }
+
+    // Acquire Screen WakeLock while actively speaking so mobile sleep doesn't kill audio streams
+    const navAny = typeof navigator !== 'undefined' ? (navigator as any) : null;
+    if (playbackState === 'playing' || playbackState === 'loading') {
+      if (navAny?.wakeLock?.request && !wakeLockRef.current) {
+        navAny.wakeLock
+          .request('screen')
+          .then((sentinel: any) => {
+            wakeLockRef.current = sentinel;
+            sentinel.addEventListener?.('release', () => {
+              if (wakeLockRef.current === sentinel) wakeLockRef.current = null;
+            });
+          })
+          .catch(() => {});
+      }
+    } else if (wakeLockRef.current) {
+      wakeLockRef.current.release?.().catch(() => {});
+      wakeLockRef.current = null;
+    }
+  }, [playbackState, activeVoiceName, pause, resume, stop]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const handleVisibilityChange = () => {
+      // Keep active HTMLAudio playback alive across background/foreground transitions
+      if (playbackStateRef.current === 'playing' && audioRef.current) {
+        if (audioRef.current.paused && audioRef.current.src && !audioRef.current.ended) {
+          audioRef.current.play().catch(() => {});
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }, []);
 
   const finalizeAndTranscribe = useCallback(
     async (chunks: BlobPart[], mimeType: string) => {

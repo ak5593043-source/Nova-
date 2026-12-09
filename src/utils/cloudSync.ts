@@ -387,10 +387,20 @@ export function mergeCloudAndLocalConversations(
         if ((!nextMsg.generatedImages || nextMsg.generatedImages.length === 0) && localMatch.generatedImages && localMatch.generatedImages.length > 0) {
           nextMsg.generatedImages = localMatch.generatedImages;
         }
-        if (localMatch.attachedFiles?.some((f) => f.base64Data) && nextMsg.attachedFiles) {
+        if ((!nextMsg.utilityFiles || nextMsg.utilityFiles.length === 0) && localMatch.utilityFiles && localMatch.utilityFiles.length > 0) {
+          nextMsg.utilityFiles = localMatch.utilityFiles;
+        }
+        if (localMatch.attachedFiles && localMatch.attachedFiles.length > 0 && nextMsg.attachedFiles) {
           nextMsg.attachedFiles = nextMsg.attachedFiles.map((cf) => {
             const lf = localMatch.attachedFiles?.find((x) => x.id === cf.id || x.name === cf.name);
-            return lf?.base64Data ? { ...cf, base64Data: lf.base64Data } : cf;
+            if (!lf) return cf;
+            const keepLocalText =
+              typeof lf.text === 'string' && lf.text.length > (typeof cf.text === 'string' ? cf.text.length : 0);
+            return {
+              ...cf,
+              ...(lf.base64Data ? { base64Data: lf.base64Data } : {}),
+              ...(keepLocalText ? { text: lf.text } : {}),
+            };
           });
         }
         return nextMsg;

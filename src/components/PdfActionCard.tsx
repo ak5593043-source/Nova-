@@ -9,13 +9,17 @@ interface PdfActionCardProps {
 export const PdfActionCard: React.FC<PdfActionCardProps> = ({ pdf }) => {
   const [status, setStatus] = useState<'idle' | 'generating' | 'done' | 'error'>('idle');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [downloadedKb, setDownloadedKb] = useState<string | null>(null);
 
   const handleDownload = async () => {
     if (status === 'generating') return;
     setStatus('generating');
     setErrorMsg(null);
     try {
-      await downloadRealPdf(pdf);
+      const res = await downloadRealPdf(pdf);
+      if (res?.bytes) {
+        setDownloadedKb(`${(res.bytes / 1024).toFixed(1)} KB`);
+      }
       setStatus('done');
       setTimeout(() => setStatus('idle'), 3500);
     } catch (err: any) {
@@ -25,7 +29,7 @@ export const PdfActionCard: React.FC<PdfActionCardProps> = ({ pdf }) => {
   };
 
   return (
-    <div className="nova-settings-card relative z-10 my-3.5 rounded-2xl p-3.5">
+    <div className="nova-settings-card relative z-10 my-3.5 rounded-[24px] p-3.5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#F0FDFA] dark:bg-[#0F766E]/20 border border-[#99F6E4] dark:border-[#14B8A6]/30 text-[#0F766E] dark:text-[#2DD4BF]">
@@ -36,7 +40,12 @@ export const PdfActionCard: React.FC<PdfActionCardProps> = ({ pdf }) => {
               {pdf.title}
             </div>
             <div className="text-xs text-[#71717A] dark:text-[#9CA3AF] truncate">
-              {pdf.filename} · Ready for PDF download
+              {pdf.filename}
+              {downloadedKb
+                ? ` · ${downloadedKb} verified`
+                : pdf.maxSizeKb
+                ? ` · Target ≤ ${pdf.maxSizeKb} KB`
+                : ' · Ready for PDF download'}
             </div>
           </div>
         </div>

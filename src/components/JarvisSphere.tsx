@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { Mic, MicOff, X, Pause, Play, VolumeX } from 'lucide-react';
+import { Mic, MicOff, X, Pause, Play, VolumeX, Minimize2 } from 'lucide-react';
 import { PlaybackState } from '../hooks/useSpeech.ts';
 import { AccentColor } from '../types/chat.ts';
 import type {
@@ -15,6 +15,7 @@ import { triggerHaptic, HAPTIC_PATTERNS } from '../utils/haptics.ts';
 interface JarvisSphereProps {
   isOpen: boolean;
   onClose: () => void;
+  onMinimize?: () => void;
   isListening: boolean;
   isMicMuted?: boolean;
   isStreaming: boolean;
@@ -48,6 +49,7 @@ interface JarvisSphereProps {
 export const JarvisSphere: React.FC<JarvisSphereProps> = ({
   isOpen,
   onClose,
+  onMinimize,
   isListening,
   isMicMuted = false,
   isStreaming,
@@ -146,7 +148,7 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
             Xenosh 2.1 Pro
           </div>
           <div className="text-[11px] font-medium text-[#64748B] dark:text-slate-400 truncate">
-            {characterId === 'jarvis-male' ? 'Samar · Boy Voice' : 'Tara · Girl Voice'}
+            {activeVoiceName || (characterId === 'jarvis-male' ? 'Xenosh · Samar (Boy)' : 'Xenosh · Tara (Girl)')}
           </div>
         </div>
 
@@ -162,7 +164,7 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
                     : 'text-[#52525B] dark:text-white/70 hover:text-[#18181B] dark:hover:text-white'
                 }`}
               >
-                Tara
+                Girl
               </button>
               <button
                 type="button"
@@ -173,9 +175,24 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
                     : 'text-[#52525B] dark:text-white/70 hover:text-[#18181B] dark:hover:text-white'
                 }`}
               >
-                Samar
+                Boy
               </button>
             </div>
+          )}
+
+          {onMinimize && (
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic(HAPTIC_PATTERNS.voiceModeOff);
+                onMinimize();
+              }}
+              aria-label="Minimize to background"
+              title="Play in background"
+              className="nova-header-glass flex h-10 w-10 items-center justify-center rounded-full text-[#334155] dark:text-white/90 hover:scale-105 active:scale-95 transition-all cursor-pointer"
+            >
+              <Minimize2 className="h-4.5 w-4.5" />
+            </button>
           )}
 
           <button

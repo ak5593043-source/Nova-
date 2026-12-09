@@ -41,7 +41,7 @@ export interface SearchIntentDecision {
 }
 
 const EXPLICIT_SEARCH_RE =
-  /\b(search\s+(?:the\s+)?(?:web|online|internet|google|for|karo|kar|ke|karke)|google\s+(?:karo|kar|ke|it|this|for|pe|par)|web\s*(?:search|par|pe|se|me|mein)|net\s*(?:par|pe|se)|internet\s*(?:par|pe|se|me|mein)|online\s+(?:check|search|dekho|batao|pata|dhundh|dhoondh|dundh|find|mil|available)|check\s+online|look\s*up|find\s+(?:out\s+)?(?:online|me\s+(?:the\s+)?|the\s+(?:exact\s+)?(?:id|voice\s*id|link|url|number|code|price|rate|timing|schedule|address|website|site|status)|voice\s*id)|dhundh(?:o|ke|ne|na|kar|lo|do)?|dhoondh(?:o|ke|ne|na|kar|lo|do)?|dundh(?:o|ke|ne|na|kar|lo|do)?|dhundo|dhoondo|dundo|khoj(?:o|ke|ne|na|kar)?|nikal(?:o|ke|kar)?\s*(?:do|de|batao|ke\s*do)?|pata\s*(?:karo|kar|lagao|laga|karke)|check\s*kar(?:o|ke)|latest\s+(?:docs|documentation|release\s*notes|changelog|version\s+of|update|info|information)|fact[- ]check|verify\s+(?:this|online|if|whether))\b|इंटरनेट\s*(?:पर|पे|से)|वेब\s*(?:पर|पे|से)|ऑनलाइन\s*(?:देखो|बताओ|सर्च|ढूंढ|खोज)|गूगल\s*(?:करो|सर्च|पर)|ढूंढ(?:ो|कर|के|ने|ना|दो)?|खोज(?:ो|कर|के|ने)|पता\s*(?:करो|लगाओ)|निकाल\s*(?:दो|के\s*दो)/i;
+  /\b(search\s+(?:the\s+)?(?:web|online|internet|google|for|karo|kar|ke|karke)|google\s+(?:karo|kar|ke|it|this|for|pe|par|search)|web\s*(?:search|par|pe|se|me|mein)|net\s*(?:par|pe|se)|internet\s*(?:par|pe|se|me|mein)|online\s+(?:check|search|dekho|batao|pata|dhundh|dhoondh|dundh|find|mil|available)|check\s+online|look\s*up|find\s+(?:out\s+)?(?:online|me\s+(?:the\s+)?|the\s+(?:exact\s+)?(?:id|voice\s*id|link|url|number|code|price|rate|timing|schedule|address|website|site|status)|voice\s*id)|dhundh(?:o|ke|ne|na|kar|lo|do)?|dhoondh(?:o|ke|ne|na|kar|lo|do)?|dundh(?:o|ke|ne|na|kar|lo|do)?|dhundo|dhoondo|dundo|khoj(?:o|ke|ne|na|kar)?|nikal(?:o|ke|kar)?\s*(?:do|de|batao|ke\s*do)?|pata\s*(?:karo|kar|lagao|laga|karke)|check\s*kar(?:o|ke)|latest\s+(?:docs|documentation|release\s*notes|changelog|version\s+of|update|info|information)|fact[- ]check|verify\s+(?:this|online|if|whether)|sahi\s*jankari|accurate\s*(?:info|search|data|result))\b|इंटरनेट\s*(?:पर|पे|से)|वेब\s*(?:पर|पे|से|सर्च)|ऑनलाइन\s*(?:देखो|बताओ|सर्च|ढूंढ|खोज)|गूगल\s*(?:करो|सर्च|पर|पे)|ढूंढ(?:ो|कर|के|ने|ना|दो)?|खोज(?:ो|कर|के|ने)|पता\s*(?:करो|लगाओ)|निकाल\s*(?:दो|के\s*दो)|सर्च\s*करके/i;
 
 const NEWS_INTENT_RE =
   /\b(news|headlines?|breaking\s*news|samachar|khabar|khabrein|khabren|taza\s*khabar|taaza\s*khabar|top\s*stories|current\s*affairs|aaj\s*ki\s*(?:news|khabar|headlines?)|today'?s?\s*(?:news|headlines?)|latest\s*(?:news|updates?|headlines?))\b|समाचार|खबरें?|ताज़ा\s*खबर|ताजा\s*खबर|न्यूज़|न्यूज|आज\s*की\s*खबर/i;
@@ -1281,18 +1281,19 @@ export async function queryGeminiGoogleSearch(
   try {
     const response = await Promise.race([
       ai.models.generateContent({
-        model: 'gemini-3.1-flash-lite',
+        model: 'gemini-4-hydrogen',
         contents: `Today is ${todayIso}. Search the live web right now using Google Search for exact, verified, up-to-date ${currentYear}/${nextYear} facts about: ${query}.
 CRITICAL ACCURACY RULES:
-- Prioritize official websites (.gov.in, cbse.gov.in, biharboardonline.org, upmsp.edu.in, official newsrooms) and newest published schedules.
-- For board exam dates (10th/12th) or upcoming schedules when today is ${todayIso}, check the exact ${nextYear} date sheet/time table (exact start date, end date, practical dates, and board name — CBSE, Bihar Board BSEB, UP Board, ISC if board is unspecified).
-- Give concise verified bullet points with exact dates, numbers, and official names. Never guess or rely on outdated pre-2026 training memory.`,
+- Prioritize official websites (.gov.in, cbse.gov.in, biharboardonline.org, upmsp.edu.in, official newsrooms, official docs) and newest published schedules/releases.
+- Cross-verify dates, prices, statistics, rankings, winners, officeholders, and specifications carefully — never fabricate or guess uncertain details.
+- For board exam dates (10th/12th) or upcoming schedules when today is ${todayIso}, check the exact ${nextYear} date sheet/time table (exact start date, end date, practical dates, and board name).
+- Give concise verified bullet points with exact dates, numbers, and official names. Never rely on outdated pre-${currentYear} memory when live search has newer info.`,
         config: {
           tools: [{ googleSearch: {} }],
         },
       }),
       new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error('Gemini Google Search timeout')), 6_500)
+        setTimeout(() => reject(new Error('Gemini Google Search timeout')), 8_500)
       ),
     ]);
 
