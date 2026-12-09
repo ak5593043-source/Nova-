@@ -441,3 +441,383 @@ export async function convertImagesToTargetPdf(
     await fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
   }
 }
+
+export interface PdfRenderedPageImage {
+  pageNumber: number;
+  filename: string;
+  mimeType: string;
+  buffer: Buffer;
+}
+
+/**
+ * Renders pages of a PDF into crisp PNG or JPEG images using Ghostscript.
+ */
+export async function convertPdfToImages(
+  pdfBuffer: Buffer,
+  options: {
+    format?: 'png' | 'jpeg';
+    dpi?: number;
+    maxPages?: number;
+    baseName?: string;
+  } = {}
+): Promise<{ pages: PdfRenderedPageImage[]; totalPages: number }> {
+  if (!fs.existsSync(GS_BIN)) {
+    throw new Error('PDF rendering engine (Ghostscript) is unavailable on this server.');
+  }
+
+  const format = options.format === 'jpeg' ? 'jpeg' : 'png';
+  const dpi = Math.max(72, Math.min(240, Number(options.dpi) || 150));
+  const maxPages = Math.max(1, Math.min(12, Number(options.maxPages) || 10));
+  const totalPages = estimatePdfPages(pdfBuffer);
+  const safeBase =
+    String(options.baseName || 'document')
+      .replace(/\.pdf$/i, '')
+      .replace(/[^a-zA-Z0-9_\-]/g, '_')
+      .slice(0, 40) || 'document';
+
+  const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'xenosh-pdf2img-'));
+  const inPdf = path.join(tmpDir, 'input.pdf');
+  const ext = format === 'jpeg' ? 'jpg' : 'png';
+  const device = format === 'jpeg' ? 'jpeg' : 'png16m';
+  const mimeType = format === 'jpeg' ? 'image/jpeg' : 'image/png';
+  const pattern = path.join(tmpDir, `page_%03d.${ext}`);
+
+  try {
+    await fs.promises.writeFile(inPdf, pdfBuffer);
+    const gsArgs = [
+      '-q',
+      '-dNOPAUSE',
+      '-dBATCH',
+      '-dSAFER',
+      `-sDEVICE=${device}`,
+      `-r${dpi}`,
+      '-dTextAlphaBits=4',
+      '-dGraphicsAlphaBits=4',
+      '-dFirstPage=1',
+      `-dLastPage=${maxPages}`,
+      ...(format === 'jpeg' ? ['-dJPEGQ=90'] : []),
+      `-sOutputFile=${pattern}`,
+      inPdf,
+    ];
+
+    await execFileAsync(GS_BIN, gsArgs, { timeout: 25_000, maxBuffer: 8 * 1024 * 1024 });
+
+    const files = (await fs.promises.readdir(tmpDir))
+      .filter((f) => f.startsWith('page_') && f.endsWith(`.${ext}`))
+      .sort();
+
+    if (files.length === 0) {
+      throw new Error('Could not render any pages from this PDF.');
+    }
+
+    const pages: PdfRenderedPageImage[] = [];
+    for (let i = 0; i < files.length; i++) {
+      const buf = await fs.promises.readFile(path.join(tmpDir, files[i]));
+      pages.push({
+        pageNumber: i + 1,
+        filename: files.length === 1 ? `${safeBase}.${ext}` : `${safeBase}_page_${i + 1}.${ext}`,
+        mimeType,
+        buffer: buf,
+      });
+    }
+
+    return { pages, totalPages: Math.max(totalPages, pages.length) };
+  } finally {
+    await fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+function escapeHtmlText(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+async function extractPdfTextPagesViaGs(pdfBuffer: Buffer): Promise<string[]> {
+  if (!fs.existsSync(GS_BIN)) return [];
+  const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'xenosh-pdf2txt-'));
+  const inPdf = path.join(tmpDir, 'input.pdf');
+  const outTxt = path.join(tmpDir, 'output.txt');
+  try {
+    await fs.promises.writeFile(inPdf, pdfBuffer);
+    await execFileAsync(
+      GS_BIN,
+      [
+        '-q',
+        '-dNOPAUSE',
+        '-dBATCH',
+        '-dSAFER',
+        '-sDEVICE=txtwrite',
+        `-sOutputFile=${outTxt}`,
+        inPdf,
+      ],
+      { timeout: 20_000, maxBuffer: 8 * 1024 * 1024 }
+    );
+    const raw = await fs.promises.readFile(outTxt, 'utf8').catch(() => '');
+    if (!raw.trim()) return [];
+    const pages = raw
+      .split('\f')
+      .map((p) => p.replace(/\r\n/g, '\n').trim())
+      .filter((p) => p.length > 0);
+    return pages;
+  } catch {
+    return [];
+  } finally {
+    await fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/**
+ * Converts a PDF into clean standalone HTML, TXT, Markdown, or JSON.
+ * For scanned/image-only PDFs targeting HTML, embeds crisp rendered page images automatically!
+ */
+export async function convertPdfToDocumentFormat(
+  pdfBuffer: Buffer,
+  options: {
+    targetFormat: 'html' | 'txt' | 'md' | 'json';
+    originalName?: string;
+    extractedTextHint?: string;
+  }
+): Promise<{
+  filename: string;
+  mimeType: string;
+  buffer: Buffer;
+  pageCount: number;
+  summary: string;
+}> {
+  const safeBase =
+    String(options.originalName || 'document')
+      .replace(/\.pdf$/i, '')
+      .replace(/[^a-zA-Z0-9_\-\s]/g, '')
+      .trim()
+      .replace(/\s+/g, '-')
+      .slice(0, 48) || 'document';
+  const titleText = String(options.originalName || 'Converted Document').replace(/\.pdf$/i, '');
+
+  let pages = await extractPdfTextPagesViaGs(pdfBuffer);
+  if (pages.length === 0 && options.extractedTextHint?.trim()) {
+    pages = [options.extractedTextHint.trim()];
+  }
+  const pageCount = Math.max(estimatePdfPages(pdfBuffer), pages.length);
+
+  if (options.targetFormat === 'txt') {
+    const body =
+      pages.length > 0
+        ? pages.map((p, idx) => `--- Page ${idx + 1} ---\n${p}`).join('\n\n')
+        : '(No selectable text found in this PDF. Try converting to PNG/JPG or HTML.)';
+    return {
+      filename: `${safeBase}.txt`,
+      mimeType: 'text/plain; charset=utf-8',
+      buffer: Buffer.from(body, 'utf8'),
+      pageCount,
+      summary: `${pageCount} page${pageCount === 1 ? '' : 's'} · Plain Text (.txt)`,
+    };
+  }
+
+  if (options.targetFormat === 'md') {
+    const body =
+      pages.length > 0
+        ? `# ${titleText}\n\n` + pages.map((p, idx) => `## Page ${idx + 1}\n\n${p}`).join('\n\n---\n\n')
+        : `# ${titleText}\n\n_(No selectable text found in this PDF.)_`;
+    return {
+      filename: `${safeBase}.md`,
+      mimeType: 'text/markdown; charset=utf-8',
+      buffer: Buffer.from(body, 'utf8'),
+      pageCount,
+      summary: `${pageCount} page${pageCount === 1 ? '' : 's'} · Markdown (.md)`,
+    };
+  }
+
+  if (options.targetFormat === 'json') {
+    const payload = {
+      title: titleText,
+      sourceFilename: options.originalName || `${safeBase}.pdf`,
+      pageCount,
+      pages: pages.map((text, idx) => ({
+        page: idx + 1,
+        text,
+        lines: text
+          .split('\n')
+          .map((l) => l.trim())
+          .filter(Boolean),
+      })),
+    };
+    return {
+      filename: `${safeBase}.json`,
+      mimeType: 'application/json; charset=utf-8',
+      buffer: Buffer.from(JSON.stringify(payload, null, 2), 'utf8'),
+      pageCount,
+      summary: `${pageCount} page${pageCount === 1 ? '' : 's'} · Structured JSON`,
+    };
+  }
+
+  // HTML conversion: rich semantic layout, with automatic image fallback for scanned PDFs!
+  const totalTextLen = pages.reduce((acc, p) => acc + p.replace(/\s+/g, '').length, 0);
+  let sectionsHtml = '';
+
+  if (totalTextLen < 40) {
+    // Scanned or image-based PDF -> render pages as crisp embedded JPEGs inside responsive HTML
+    const rendered = await convertPdfToImages(pdfBuffer, {
+      format: 'jpeg',
+      dpi: 135,
+      maxPages: 10,
+      baseName: safeBase,
+    });
+    sectionsHtml = rendered.pages
+      .map(
+        (pg) => `    <section class="page page-image">
+      <div class="page-label">Page ${pg.pageNumber}</div>
+      <img src="data:image/jpeg;base64,${pg.buffer.toString('base64')}" alt="Page ${pg.pageNumber}" />
+    </section>`
+      )
+      .join('\n');
+  } else {
+    sectionsHtml = pages
+      .map((pageText, idx) => {
+        const blocks = pageText
+          .split(/\n{2,}/)
+          .map((b) => b.trim())
+          .filter(Boolean)
+          .map((block) => {
+            const lines = block.split('\n').map((l) => l.trim()).filter(Boolean);
+            if (lines.length === 1 && lines[0].length <= 80 && !/[.,;!?]$/.test(lines[0])) {
+              return `      <h2>${escapeHtmlText(lines[0])}</h2>`;
+            }
+            return `      <p>${lines.map(escapeHtmlText).join('<br />')}</p>`;
+          })
+          .join('\n');
+        return `    <section class="page">
+      <div class="page-label">Page ${idx + 1}</div>
+${blocks}
+    </section>`;
+      })
+      .join('\n');
+  }
+
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${escapeHtmlText(titleText)}</title>
+  <style>
+    :root { color-scheme: light dark; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 28px 16px 48px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      line-height: 1.68;
+      background: #f4f6f9;
+      color: #18181b;
+    }
+    @media (prefers-color-scheme: dark) {
+      body { background: #090d16; color: #f4f4f5; }
+      .page { background: #111827 !important; border-color: rgba(255,255,255,0.10) !important; }
+      .page-label { color: #94a3b8 !important; }
+    }
+    main { max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+    header { padding: 4px 4px 8px; }
+    header h1 { margin: 0; font-size: 1.5rem; letter-spacing: -0.02em; }
+    header .meta { margin-top: 4px; font-size: 0.85rem; opacity: 0.68; }
+    .page {
+      background: #ffffff;
+      border: 1px solid rgba(15, 23, 42, 0.08);
+      border-radius: 16px;
+      padding: 24px 28px;
+      box-shadow: 0 10px 30px -14px rgba(15, 23, 42, 0.14);
+    }
+    .page-label {
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #64748b;
+      margin-bottom: 12px;
+    }
+    .page h2 { margin: 14px 0 6px; font-size: 1.12rem; }
+    .page p { margin: 8px 0; white-space: pre-wrap; word-break: break-word; }
+    .page-image img { width: 100%; height: auto; border-radius: 10px; display: block; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>${escapeHtmlText(titleText)}</h1>
+      <div class="meta">${pageCount} page${pageCount === 1 ? '' : 's'} · Converted from PDF</div>
+    </header>
+${sectionsHtml}
+  </main>
+</body>
+</html>`;
+
+  return {
+    filename: `${safeBase}.html`,
+    mimeType: 'text/html; charset=utf-8',
+    buffer: Buffer.from(html, 'utf8'),
+    pageCount,
+    summary: `${pageCount} page${pageCount === 1 ? '' : 's'} · Responsive HTML`,
+  };
+}
+
+/**
+ * Converts plain text, Markdown, HTML, CSV, or JSON into a clean downloadable PDF document.
+ */
+export async function convertTextContentToPdf(
+  rawText: string,
+  options: { title?: string; isHtml?: boolean; targetKb?: number; minKb?: number } = {}
+): Promise<Buffer> {
+  let cleanText = String(rawText || '');
+  if (options.isHtml) {
+    cleanText = cleanText
+      .replace(/<style[\s\S]*?<\/style>/gi, '')
+      .replace(/<script[\s\S]*?<\/script>/gi, '')
+      .replace(/<(br|\/p|\/div|\/h[1-6]|\/li|\/tr)[^>]*>/gi, '\n')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&amp;/gi, '&')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&quot;/gi, '"')
+      .replace(/[ \t]{2,}/g, ' ')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+
+  const baseBuffer = await new Promise<Buffer>((resolve, reject) => {
+    const doc = new PDFDocument({
+      size: 'A4',
+      margin: 48,
+      compress: true,
+      info: { Title: options.title || 'Converted Document', Producer: 'Xenosh' },
+    });
+    const chunks: Buffer[] = [];
+    doc.on('data', (c: Buffer) => chunks.push(c));
+    doc.on('end', () => resolve(Buffer.concat(chunks)));
+    doc.on('error', reject);
+
+    if (options.title) {
+      doc.font('Helvetica-Bold').fontSize(17).fillColor('#111827').text(options.title, { align: 'left' });
+      doc.moveDown(0.75);
+    }
+
+    doc
+      .font('Helvetica')
+      .fontSize(11)
+      .fillColor('#1f2937')
+      .text(cleanText || '(Empty document)', { lineGap: 4 });
+    doc.end();
+  });
+
+  if (options.targetKb && options.targetKb >= 10) {
+    const compressed = await compressPdfToTargetKb(baseBuffer, {
+      targetKb: options.targetKb,
+      minKb: options.minKb,
+    });
+    return compressed.buffer;
+  }
+
+  return baseBuffer;
+}

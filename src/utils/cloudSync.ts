@@ -202,9 +202,19 @@ export function buildCloudUserProfileFields(
   const validReasoning = ['fast', 'balanced', 'thinking', 'emotional', 'pro'].includes(settings.reasoningMode)
     ? settings.reasoningMode
     : 'balanced';
-  const validProvider = ['auto', 'groq', 'openrouter', 'gemini', 'nvidia', 'mistral', 'pollinations'].includes(
-    settings.preferredProvider
-  )
+  const validProvider = [
+    'auto',
+    'groq',
+    'openrouter',
+    'gemini',
+    'nvidia',
+    'mistral',
+    'pollinations',
+    'sambanova',
+    'cerebras',
+    'huggingface',
+    'custom',
+  ].includes(settings.preferredProvider)
     ? settings.preferredProvider
     : 'auto';
   const validLength = ['concise', 'balanced', 'detailed'].includes(settings.responseLength)

@@ -60,6 +60,7 @@ import {
   ChartJsBlock,
   EducationalSvgBlock,
 } from './RichVisualBlock.tsx';
+import { getInitialInstaStyle } from '../utils/instaMessageGradient.ts';
 
 function extractPlainText(node: React.ReactNode): string {
   if (node == null || typeof node === 'boolean') return '';
@@ -184,6 +185,7 @@ function stripUnsolicitedDiagramFences(markdown: string): string {
 
 interface ChatMessageProps {
   message: Message;
+  messageIndex?: number;
   previousUserPrompt?: string;
   isStreaming?: boolean;
   theme?: 'light' | 'dark';
@@ -446,6 +448,7 @@ const NovaWritingIndicator: React.FC<{
 
 const ChatMessageInner: React.FC<ChatMessageProps> = ({
   message,
+  messageIndex = 0,
   previousUserPrompt = '',
   isStreaming,
   theme = 'dark',
@@ -469,6 +472,14 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({
   const [manualPdfOpen, setManualPdfOpen] = useState(false);
 
   const isUser = message.role === 'user';
+  const initialInstaStyle = useMemo(
+    () => getInitialInstaStyle(messageIndex, isUser ? 'user' : 'assistant', theme === 'dark'),
+    [messageIndex, isUser, theme]
+  );
+  const driftDelayStyle = useMemo(
+    () => ({ animationDelay: `${-((messageIndex % 7) * 2.8)}s` }),
+    [messageIndex]
+  );
   const isThisMessageActive = activeSpeakingId === message.id;
   const isPlaying = isThisMessageActive && playbackState === 'playing';
   const isPaused = isThisMessageActive && playbackState === 'paused';
@@ -688,8 +699,17 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({
                   <Pencil className="h-3.5 w-3.5" />
                 </button>
               )}
-              <div className="nova-chat-user-box rounded-3xl rounded-tr-md px-4.5 py-2.5 text-[15.5px] leading-relaxed whitespace-pre-wrap break-words">
-                {message.content}
+              <div
+                data-insta-msg="true"
+                data-insta-role="user"
+                data-insta-index={messageIndex}
+                data-insta-visible="true"
+                style={initialInstaStyle}
+                className="nova-chat-user-box rounded-3xl rounded-tr-md px-4.5 py-2.5 text-[15.5px] leading-relaxed whitespace-pre-wrap break-words"
+              >
+                <span aria-hidden="true" className="nova-insta-user-bg" />
+                <span aria-hidden="true" className="nova-insta-user-glow" style={driftDelayStyle} />
+                <span className="relative z-10">{message.content}</span>
               </div>
             </div>
           )}
@@ -701,16 +721,25 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({
   const hasSources = Boolean(message.sources && message.sources.length > 0);
 
   return (
-    <div className="nova-msg-enter group flex w-full justify-start px-4 sm:px-6 py-3">
-      <div className="relative flex w-full max-w-3xl mx-auto flex-col min-w-0">
-        {/* Clean text-only Xenosh sender label */}
-        <div className="mb-1.5 flex items-center gap-2">
-          <span className="text-[11px] font-semibold uppercase tracking-[0.18em] nova-accent-text">
+    <div className="nova-msg-enter group flex w-full justify-start px-4 sm:px-6 py-2.5">
+      <div
+        data-insta-msg="true"
+        data-insta-role="assistant"
+        data-insta-index={messageIndex}
+        data-insta-visible="true"
+        style={initialInstaStyle}
+        className="nova-ai-msg-surface relative flex w-full max-w-3xl mx-auto flex-col min-w-0"
+      >
+        <span aria-hidden="true" className="nova-ai-msg-wash" style={driftDelayStyle} />
+        {/* Clean text-only Xenosh sender label tinted in complementary AI chromatic hue */}
+        <div className="relative z-10 mb-1.5 flex items-center gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-[0.18em] nova-ai-sender-label">
             XENOSH
           </span>
         </div>
 
         {/* Error Box */}
+        <div className="relative z-10 flex flex-col min-w-0">
         {message.error ? (
           <div className="flex items-start gap-2.5 rounded-2xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 p-3.5 text-sm text-red-700 dark:text-red-300">
             <AlertCircle className="h-5 w-5 shrink-0 mt-0.5" />
@@ -1154,6 +1183,7 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({
               disabled={disableFollowUps}
             />
           )}
+        </div>
       </div>
     </div>
   );
@@ -1161,6 +1191,7 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({
 
 export const ChatMessage = React.memo(ChatMessageInner, (prev, next) => {
   if (prev.message !== next.message) return false;
+  if (prev.messageIndex !== next.messageIndex) return false;
   if (prev.isStreaming !== next.isStreaming) return false;
   if (prev.theme !== next.theme) return false;
   if (prev.isLatestAssistant !== next.isLatestAssistant) return false;

@@ -19,6 +19,9 @@ import {
 import {
   compressPdfToTargetKb,
   convertImagesToTargetPdf,
+  convertPdfToImages,
+  convertPdfToDocumentFormat,
+  convertTextContentToPdf,
 } from './src/server/mediaUtilities.ts';
 import {
   resolveRequestAccountVerified,
@@ -655,6 +658,126 @@ app.post('/api/utility/images-to-pdf', async (req: Request, res: Response) => {
   }
 });
 
+// Accurate PDF-to-Image(s) Endpoint (PNG / JPG via Ghostscript)
+app.post('/api/utility/pdf-to-images', async (req: Request, res: Response) => {
+  try {
+    const { filename, base64, format = 'png', dpi = 150, maxPages = 10 } = req.body;
+    if (!base64 || typeof base64 !== 'string') {
+      return res.status(400).json({ error: 'PDF base64 data is required.' });
+    }
+    const cleanBase64 = base64.includes(',') ? base64.split(',')[1] : base64;
+    const pdfBuffer = Buffer.from(cleanBase64, 'base64');
+    if (pdfBuffer.length < 32) {
+      return res.status(400).json({ error: 'Uploaded PDF appears empty or corrupted.' });
+    }
+
+    const normalizedFormat = format === 'jpeg' || format === 'jpg' ? 'jpeg' : 'png';
+    const result = await convertPdfToImages(pdfBuffer, {
+      format: normalizedFormat,
+      dpi: Number(dpi) || 150,
+      maxPages: Number(maxPages) || 10,
+      baseName: String(filename || 'document'),
+    });
+
+    return res.json({
+      success: true,
+      totalPages: result.totalPages,
+      pages: result.pages.map((p) => ({
+        pageNumber: p.pageNumber,
+        filename: p.filename,
+        mimeType: p.mimeType,
+        sizeBytes: p.buffer.length,
+        base64: p.buffer.toString('base64'),
+      })),
+    });
+  } catch (err: any) {
+    console.error('PDF-to-Images utility error:', err);
+    return res.status(500).json({ error: err.message || 'Failed to convert PDF to images' });
+  }
+});
+
+// Accurate PDF-to-HTML / TXT / Markdown / JSON Endpoint
+app.post('/api/utility/pdf-to-format', async (req: Request, res: Response) => {
+  try {
+    const { filename, base64, targetFormat = 'html', extractedTextHint } = req.body;
+    if (!base64 || typeof base64 !== 'string') {
+      return res.status(400).json({ error: 'PDF base64 data is required.' });
+    }
+    const cleanBase64 = base64.includes(',') ? base64.split(',')[1] : base64;
+    const pdfBuffer = Buffer.from(cleanBase64, 'base64');
+    if (pdfBuffer.length < 32) {
+      return res.status(400).json({ error: 'Uploaded PDF appears empty or corrupted.' });
+    }
+
+    const fmt = ['html', 'txt', 'md', 'json'].includes(String(targetFormat).toLowerCase())
+      ? (String(targetFormat).toLowerCase() as 'html' | 'txt' | 'md' | 'json')
+      : 'html';
+
+    const result = await convertPdfToDocumentFormat(pdfBuffer, {
+      targetFormat: fmt,
+      originalName: String(filename || 'document.pdf'),
+      extractedTextHint: typeof extractedTextHint === 'string' ? extractedTextHint : undefined,
+    });
+
+    return res.json({
+      success: true,
+      filename: result.filename,
+      mimeType: result.mimeType,
+      base64: result.buffer.toString('base64'),
+      originalBytes: pdfBuffer.length,
+      finalBytes: result.buffer.length,
+      pageCount: result.pageCount,
+      summary: result.summary,
+    });
+  } catch (err: any) {
+    console.error('PDF-to-Format utility error:', err);
+    return res.status(500).json({ error: err.message || 'Failed to convert PDF format' });
+  }
+});
+
+// Accurate HTML / TXT / Markdown / CSV / JSON / Document Text-to-PDF Endpoint
+app.post('/api/utility/text-to-pdf', async (req: Request, res: Response) => {
+  try {
+    const { filename, content, isHtml = false, targetKb, minKb } = req.body;
+    if (typeof content !== 'string' || !content.trim()) {
+      return res.status(400).json({ error: 'Document content is required for PDF conversion.' });
+    }
+    const safeBase =
+      String(filename || 'document')
+        .replace(/\.[^.]+$/, '')
+        .replace(/[^a-zA-Z0-9_\-\s]/g, '')
+        .trim()
+        .replace(/\s+/g, '-')
+        .slice(0, 48) || 'document';
+
+    const parsedTargetKb = Number(targetKb);
+    const parsedMinKb = Number(minKb);
+    const pdfBuf = await convertTextContentToPdf(content.slice(0, 250_000), {
+      title: String(filename || 'Document').replace(/\.[^.]+$/, ''),
+      isHtml: Boolean(isHtml),
+      targetKb: Number.isFinite(parsedTargetKb) && parsedTargetKb >= 10 ? parsedTargetKb : undefined,
+      minKb: Number.isFinite(parsedMinKb) && parsedMinKb > 0 ? parsedMinKb : undefined,
+    });
+
+    return res.json({
+      success: true,
+      filename: `${safeBase}.pdf`,
+      mimeType: 'application/pdf',
+      pdfBase64: pdfBuf.toString('base64'),
+      originalBytes: Buffer.byteLength(content, 'utf8'),
+      finalBytes: pdfBuf.length,
+      targetKb: Number.isFinite(parsedTargetKb) && parsedTargetKb >= 10 ? parsedTargetKb : undefined,
+      targetMet:
+        !Number.isFinite(parsedTargetKb) || parsedTargetKb < 10
+          ? true
+          : pdfBuf.length <= Math.floor(parsedTargetKb * 1024),
+    });
+  } catch (err: any) {
+    console.error('Text-to-PDF utility error:', err);
+    return res.status(500).json({ error: err.message || 'Failed to convert document to PDF' });
+  }
+});
+
 // Silent Server-Side Speech-to-Text Endpoint with Auto Voice Precision
 app.post('/api/transcribe', async (req: Request, res: Response) => {
   try {
@@ -841,6 +964,7 @@ interface CachedTtsEntry {
   audioBase64: string;
   format: string;
   voice: string;
+  gender: 'male' | 'female';
   provider: 'elevenlabs' | 'gemini-tts' | 'edge-neural' | 'google-tts';
   modelUsed?: string;
   detectedLanguage: string;
@@ -1160,6 +1284,7 @@ app.post('/api/tts', async (req: Request, res: Response) => {
           audioBase64: cached.audioBase64,
           format: cached.format || 'audio/mpeg',
           voice: cached.voice,
+          gender: cached.gender || (isMaleVoice ? 'male' : 'female'),
           provider: cached.provider,
           ...(cached.modelUsed ? { modelUsed: cached.modelUsed } : {}),
           detectedLanguage: cached.detectedLanguage,
@@ -1185,6 +1310,7 @@ app.post('/api/tts', async (req: Request, res: Response) => {
             audioBase64,
             format: 'audio/wav',
             voice: resolvedDisplayLabel,
+            gender: isMaleVoice ? 'male' : 'female',
             provider: 'gemini-tts',
             modelUsed: 'gemini-3.8-flash-lite-tts',
             detectedLanguage: detectedLang,
@@ -1196,6 +1322,7 @@ app.post('/api/tts', async (req: Request, res: Response) => {
           audioBase64,
           format: 'audio/wav',
           voice: resolvedDisplayLabel,
+          gender: isMaleVoice ? 'male' : 'female',
           provider: 'gemini-tts',
           modelUsed: 'gemini-3.8-flash-lite-tts',
           detectedLanguage: detectedLang,
@@ -1263,6 +1390,7 @@ app.post('/api/tts', async (req: Request, res: Response) => {
                 audioBase64,
                 format: 'audio/mpeg',
                 voice: resolvedDisplayLabel,
+                gender: isMaleVoice ? 'male' : 'female',
                 provider: 'elevenlabs',
                 modelUsed: elResult.modelUsed,
                 detectedLanguage: detectedLang,
@@ -1274,6 +1402,7 @@ app.post('/api/tts', async (req: Request, res: Response) => {
               audioBase64,
               format: 'audio/mpeg',
               voice: resolvedDisplayLabel,
+              gender: isMaleVoice ? 'male' : 'female',
               voiceIdUsed: candidateId,
               provider: 'elevenlabs',
               modelUsed: elResult.modelUsed,
@@ -1340,6 +1469,7 @@ app.post('/api/tts', async (req: Request, res: Response) => {
           audioBase64,
           format: 'audio/mpeg',
           voice: resolvedDisplayLabel,
+          gender: isMaleVoice ? 'male' : 'female',
           provider: 'edge-neural',
           detectedLanguage: detectedLang,
           cachedAt: Date.now(),
@@ -1351,6 +1481,7 @@ app.post('/api/tts', async (req: Request, res: Response) => {
         audioBase64,
         format: 'audio/mpeg',
         voice: resolvedDisplayLabel,
+        gender: isMaleVoice ? 'male' : 'female',
         provider: 'edge-neural',
         ...(elevenLabsFallbackReason ? { fallbackReason: elevenLabsFallbackReason } : {}),
         detectedLanguage: detectedLang,
@@ -1370,6 +1501,7 @@ app.post('/api/tts', async (req: Request, res: Response) => {
             audioBase64,
             format: 'audio/wav',
             voice: resolvedDisplayLabel,
+            gender: isMaleVoice ? 'male' : 'female',
             provider: 'gemini-tts',
             modelUsed: 'gemini-3.8-flash-lite-tts',
             detectedLanguage: detectedLang,
@@ -1381,6 +1513,7 @@ app.post('/api/tts', async (req: Request, res: Response) => {
           audioBase64,
           format: 'audio/wav',
           voice: resolvedDisplayLabel,
+          gender: isMaleVoice ? 'male' : 'female',
           provider: 'gemini-tts',
           modelUsed: 'gemini-3.8-flash-lite-tts',
           ...(elevenLabsFallbackReason ? { fallbackReason: elevenLabsFallbackReason } : {}),
@@ -1404,6 +1537,7 @@ app.post('/api/tts', async (req: Request, res: Response) => {
             audioBase64,
             format: 'audio/mpeg',
             voice: resolvedDisplayLabel,
+            gender: 'female',
             provider: 'google-tts',
             detectedLanguage: detectedLang,
             cachedAt: Date.now(),
@@ -1415,6 +1549,7 @@ app.post('/api/tts', async (req: Request, res: Response) => {
           audioBase64,
           format: 'audio/mpeg',
           voice: resolvedDisplayLabel,
+          gender: 'female',
           provider: 'google-tts',
           ...(elevenLabsFallbackReason ? { fallbackReason: elevenLabsFallbackReason } : {}),
           detectedLanguage: detectedLang,

@@ -9,6 +9,7 @@ export interface SessionStoredFile {
   mimeType: string;
   size: number;
   dataUrl: string;
+  textContent?: string;
   isPdf: boolean;
   isImage: boolean;
   uploadedAt: number;
@@ -20,7 +21,7 @@ const fileById = new Map<string, SessionStoredFile>();
 const orderedIds: string[] = [];
 
 export function saveSessionFile(entry: SessionStoredFile): void {
-  if (!entry?.id || !entry?.dataUrl) return;
+  if (!entry?.id || (!entry?.dataUrl && !entry?.textContent)) return;
   fileById.set(entry.id, entry);
   const existingIdx = orderedIds.indexOf(entry.id);
   if (existingIdx !== -1) orderedIds.splice(existingIdx, 1);
@@ -46,17 +47,22 @@ export function bindSessionFilesToConversation(fileIds: string[], conversationId
 }
 
 /**
- * Finds the most recent uploaded PDF or Image(s) matching the current attachments
+ * Finds the most recent uploaded PDF, Image(s), or Document(s) matching the current attachments
  * or earlier messages in the same conversation.
  */
 export function findLatestSessionFiles(options: {
   attachedIds?: string[];
   conversationId?: string | null;
-  kind: 'pdf' | 'image';
+  kind: 'pdf' | 'image' | 'document' | 'any';
   maxCount?: number;
 }): SessionStoredFile[] {
   const { attachedIds = [], conversationId, kind, maxCount = 1 } = options;
-  const matchesKind = (f: SessionStoredFile) => (kind === 'pdf' ? f.isPdf : f.isImage);
+  const matchesKind = (f: SessionStoredFile) => {
+    if (kind === 'pdf') return f.isPdf;
+    if (kind === 'image') return f.isImage;
+    if (kind === 'document') return !f.isPdf && !f.isImage;
+    return true;
+  };
 
   // 1. Prioritize files directly attached to the current message
   const direct: SessionStoredFile[] = [];

@@ -1,10 +1,27 @@
 import React, { useState } from 'react';
-import { Download, Check, FileText, Image as ImageIcon, CheckCircle2, AlertTriangle } from 'lucide-react';
+import {
+  Download,
+  Check,
+  FileText,
+  FileCode2,
+  Image as ImageIcon,
+  CheckCircle2,
+  AlertTriangle,
+} from 'lucide-react';
 import { UtilityFileOutput } from '../types/chat.ts';
 import { downloadUtilityFile, formatBytesExact } from '../utils/mediaUtilityEngine.ts';
 
 interface UtilityFileCardProps {
   file: UtilityFileOutput;
+}
+
+function getFormatDownloadLabel(file: UtilityFileOutput): string {
+  const ext = file.filename.split('.').pop()?.toUpperCase();
+  if (ext && ext.length <= 5) return `Download ${ext}`;
+  if (file.kind === 'photo') return 'Download Image';
+  if (file.kind === 'html') return 'Download HTML';
+  if (file.kind === 'pdf') return 'Download PDF';
+  return 'Download File';
 }
 
 export const UtilityFileCard: React.FC<UtilityFileCardProps> = ({ file }) => {
@@ -40,6 +57,8 @@ export const UtilityFileCard: React.FC<UtilityFileCardProps> = ({ file }) => {
             <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#F0FDFA] dark:bg-[#0F766E]/20 border border-[#99F6E4] dark:border-[#14B8A6]/30 text-[#0F766E] dark:text-[#2DD4BF]">
               {file.kind === 'photo' ? (
                 <ImageIcon className="h-6 w-6" />
+              ) : file.kind === 'html' ? (
+                <FileCode2 className="h-6 w-6" />
               ) : (
                 <FileText className="h-6 w-6" />
               )}
@@ -98,7 +117,7 @@ export const UtilityFileCard: React.FC<UtilityFileCardProps> = ({ file }) => {
           ) : (
             <>
               <Download className="h-3.5 w-3.5" />
-              <span>Download {file.kind === 'photo' ? 'Photo' : 'PDF'}</span>
+              <span>{getFormatDownloadLabel(file)}</span>
             </>
           )}
         </button>

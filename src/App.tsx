@@ -51,11 +51,20 @@ import {
 import {
   detectMediaUtilityRequest,
   resizePhotoAccuratelyInBrowser,
+  convertImageToSpecialFormatInBrowser,
   compressPdfViaServer,
   convertImagesToPdfViaServer,
+  convertPdfToImagesViaServer,
+  convertPdfToFormatViaServer,
+  convertDocumentToFormat,
   formatBytesExact,
 } from './utils/mediaUtilityEngine.ts';
 import { resolveAccentColor } from './utils/accentThemes.ts';
+import { startMixedAccentCycle } from './utils/mixedAccentCycler.ts';
+import {
+  attachInstaMessageScrollEngine,
+  type InstaScrollController,
+} from './utils/instaMessageGradient.ts';
 import { apiUrl, getBundledBackendConfigError, syncNativeSystemBars } from './utils/apiBase.ts';
 import { consumeSseChunk, validateChatStreamResponse } from './utils/chatStream.ts';
 import {
@@ -78,6 +87,7 @@ import {
   Lock,
   WifiOff,
   Maximize2,
+  MessageCircleDashed,
 } from 'lucide-react';
 
 function isAssistantQueryLaunch(): boolean {
@@ -89,6 +99,8 @@ function isAssistantQueryLaunch(): boolean {
 export default function App() {
   const [conversations, setConversations] = useState<Conversation[]>(() => loadConversations());
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [isTemporaryChat, setIsTemporaryChat] = useState<boolean>(false);
+  const [tempConversation, setTempConversation] = useState<Conversation | null>(null);
   const [settings, setSettings] = useState<UserSettings>(() => loadSettings());
   const [previewAppearance, setPreviewAppearance] = useState<{
     theme: ThemeMode;
@@ -155,7 +167,7 @@ export default function App() {
     effectiveTheme === 'system' ? (systemPrefersDark ? 'dark' : 'light') : effectiveTheme;
   const effectiveAccent = resolveAccentColor(previewAppearance?.accentColor ?? settings.accentColor);
 
-  // Sync Tri-Mode Theme (Light / Dark AMOLED / System), 12-Color Accent & Reduced Motion
+  // Sync Tri-Mode Theme (Light / Dark AMOLED / System), 26-Color Accent & Reduced Motion
   useEffect(() => {
     const isDark = resolvedTheme === 'dark';
     document.documentElement.classList.toggle('dark', isDark);
@@ -170,6 +182,34 @@ export default function App() {
     }
     syncNativeSystemBars(isDark);
   }, [resolvedTheme, effectiveAccent, settings.reducedMotion]);
+
+  // Smooth automatic color cycling whenever a Mixed color palette is active
+  useEffect(() => {
+    return startMixedAccentCycle(
+      effectiveAccent,
+      resolvedTheme === 'dark',
+      Boolean(settings.reducedMotion)
+    );
+  }, [effectiveAccent, resolvedTheme, settings.reducedMotion]);
+
+  // Instagram DM-style scroll-reactive & per-message chromatic color engine (zero React re-renders)
+  const instaScrollRef = useRef<InstaScrollController | null>(null);
+  useEffect(() => {
+    const container = chatContainerRef.current;
+    if (!container) return;
+    const ctrl = attachInstaMessageScrollEngine(
+      container,
+      resolvedTheme === 'dark',
+      Boolean(settings.reducedMotion)
+    );
+    instaScrollRef.current = ctrl;
+    return () => {
+      ctrl.destroy();
+      if (instaScrollRef.current === ctrl) {
+        instaScrollRef.current = null;
+      }
+    };
+  }, [resolvedTheme, settings.reducedMotion]);
 
   // Multi-Device Cloud Sync + Strict Per-Account Workspace Isolation
   const activeAccountUidRef = useRef<string | null>(null);
@@ -203,6 +243,9 @@ export default function App() {
       const next: UserSettings = {
         ...prev,
         ...partial,
+        // Keep session reasoningMode (starts in Balanced on every app open) immune to cloud override
+        reasoningMode: prev.reasoningMode,
+        emotionalMode: prev.emotionalMode,
         customInstructions: safeCustomInstructions,
         smartMemories: safeSmartMemories,
         memories: safeLegacyMemories,
@@ -223,6 +266,8 @@ export default function App() {
     setConversations(scopedConvs);
     setSettings(scopedSettings);
     setActiveId(null);
+    setIsTemporaryChat(false);
+    setTempConversation(null);
     setUnlockedChatIds(new Set());
   }, []);
 
@@ -558,9 +603,24 @@ export default function App() {
     saveActiveConversationId(activeId, cloudUser?.uid ?? null);
   }, [activeId, cloudUser?.uid]);
 
-  const activeConversation = conversations.find((c) => c.id === activeId) || null;
+  const activeConversation = isTemporaryChat
+    ? tempConversation
+    : conversations.find((c) => c.id === activeId) || null;
+  const effectiveActiveConvId = isTemporaryChat ? (tempConversation?.id ?? null) : activeId;
   const isActiveLockedAndBlocked = Boolean(
-    activeConversation?.locked && !unlockedChatIds.has(activeConversation.id)
+    !isTemporaryChat && activeConversation?.locked && !unlockedChatIds.has(activeConversation.id)
+  );
+
+  // Unified updater: Temporary chats stay strictly in RAM (zero localStorage / zero Firestore cloud sync)
+  const updateConversationById = useCallback(
+    (targetId: string, updater: (conv: Conversation) => Conversation) => {
+      if (targetId.startsWith('temp_')) {
+        setTempConversation((prev) => (prev && prev.id === targetId ? updater(prev) : prev));
+        return;
+      }
+      setConversations((prev) => prev.map((c) => (c.id === targetId ? updater(c) : c)));
+    },
+    []
   );
 
   // Reset activeId if conversation was deleted
@@ -606,6 +666,12 @@ export default function App() {
       scrollToBottom(false);
     }
   }, [activeConversation?.messages, isStreaming, scrollToBottom]);
+
+  // Re-sync Instagram per-message colors when switching chats or appending new messages
+  const activeMsgCount = activeConversation?.messages.length ?? 0;
+  useEffect(() => {
+    instaScrollRef.current?.refresh();
+  }, [effectiveActiveConvId, activeMsgCount]);
 
   const handleScroll = useCallback(() => {
     const el = chatContainerRef.current;
@@ -653,11 +719,31 @@ export default function App() {
       setIsStreaming(false);
     }
     stop();
-    // Stay on a single clean New Conversation screen without creating empty duplicate items in history
-    setActiveId(null);
+    if (isTemporaryChat) {
+      setTempConversation(null);
+    } else {
+      // Stay on a single clean New Conversation screen without creating empty duplicate items in history
+      setActiveId(null);
+    }
     setClearInputSignal((n) => n + 1);
     setAttachedFiles([]);
     setUploadError(null);
+  };
+
+  const handleToggleTemporaryChat = () => {
+    if (isStreaming && abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      setIsStreaming(false);
+    }
+    stop();
+    setAttachedFiles([]);
+    setUploadError(null);
+    setClearInputSignal((n) => n + 1);
+    setIsTemporaryChat((prev) => {
+      const next = !prev;
+      setTempConversation(null);
+      return next;
+    });
   };
 
   const handleSelectConversation = (id: string) => {
@@ -679,6 +765,8 @@ export default function App() {
       setIsStreaming(false);
     }
     stop();
+    setIsTemporaryChat(false);
+    setTempConversation(null);
     setActiveId(id);
     setAttachedFiles([]);
   };
@@ -1043,10 +1131,10 @@ export default function App() {
                 optimizeImageFile(file),
               ]);
 
-              // Keep full-resolution original in RAM for exact photo resizing & photo-to-PDF conversion
+              // Keep full-resolution original in RAM for exact photo resizing & format conversion
               saveSessionFile({
                 id: fileId,
-                conversationId: activeId,
+                conversationId: effectiveActiveConvId,
                 name: file.name || optimized.name,
                 mimeType: file.type || optimized.type || 'image/jpeg',
                 size: file.size || optimized.size,
@@ -1077,17 +1165,41 @@ export default function App() {
               file.type === 'application/pdf' ||
               file.name.toLowerCase().endsWith('.pdf') ||
               rawB64Payload.startsWith('JVBERi0'); // "%PDF-" magic bytes
+            const isPlainTextReadable =
+              !looksLikePdf &&
+              (/\.(txt|md|markdown|html?|css|js|ts|tsx|jsx|json|csv|xml|yaml|yml|py|java|c|cpp|sql|log)$/i.test(
+                file.name
+              ) ||
+                file.type.startsWith('text/') ||
+                file.type.includes('json') ||
+                file.type.includes('xml'));
+            const localTextFallback = isPlainTextReadable
+              ? await file.text().catch(() => '')
+              : '';
 
             if (looksLikePdf) {
               saveSessionFile({
                 id: fileId,
-                conversationId: activeId,
+                conversationId: effectiveActiveConvId,
                 name: file.name.toLowerCase().endsWith('.pdf') ? file.name : `${file.name}.pdf`,
                 mimeType: 'application/pdf',
                 size: file.size,
                 dataUrl: base64,
                 isImage: false,
                 isPdf: true,
+                uploadedAt: Date.now(),
+              });
+            } else {
+              saveSessionFile({
+                id: fileId,
+                conversationId: effectiveActiveConvId,
+                name: file.name || 'document.txt',
+                mimeType: file.type || 'text/plain',
+                size: file.size,
+                dataUrl: base64,
+                textContent: localTextFallback || undefined,
+                isImage: false,
+                isPdf: false,
                 uploadedAt: Date.now(),
               });
             }
@@ -1103,7 +1215,22 @@ export default function App() {
                     size: file.size,
                     category: 'document',
                     isImage: false,
-                    text: `[PDF attached offline: ${file.name} (${formatBytesExact(file.size)}). Connect to the internet to extract text or compress to target KB.]`,
+                    text: `[PDF attached offline: ${file.name} (${formatBytesExact(file.size)}). Connect to the internet to extract text, convert format, or compress to target KB.]`,
+                  },
+                ]);
+                return;
+              }
+              if (localTextFallback) {
+                setAttachedFiles((prev) => [
+                  ...prev,
+                  {
+                    id: fileId,
+                    name: file.name,
+                    type: file.type || 'text/plain',
+                    size: file.size,
+                    category: 'document',
+                    isImage: false,
+                    text: localTextFallback.slice(0, 20000),
                   },
                 ]);
                 return;
@@ -1145,6 +1272,22 @@ export default function App() {
             }
 
             if (parsed) {
+              // Refresh RAM session file with extracted text for accurate PDF/document format conversion
+              saveSessionFile({
+                id: fileId,
+                conversationId: effectiveActiveConvId,
+                name: parsed.name || file.name,
+                mimeType: parsed.type || (looksLikePdf ? 'application/pdf' : file.type || 'text/plain'),
+                size: parsed.size || file.size,
+                dataUrl: base64,
+                textContent:
+                  typeof parsed.text === 'string' && parsed.text.trim().length > 0
+                    ? parsed.text
+                    : localTextFallback || undefined,
+                isImage: Boolean(parsed.isImage),
+                isPdf: looksLikePdf,
+                uploadedAt: Date.now(),
+              });
               const newAttached: AttachedFile = {
                 id: fileId,
                 name: parsed.name || file.name,
@@ -1158,7 +1301,7 @@ export default function App() {
               };
               setAttachedFiles((prev) => [...prev, newAttached]);
             } else if (looksLikePdf) {
-              // Never fail PDF upload even if text extraction timed out — keep PDF attached for compression & Q&A
+              // Never fail PDF upload even if text extraction timed out — keep PDF attached for conversion, compression & Q&A
               const fallbackPdf: AttachedFile = {
                 id: fileId,
                 name: file.name.toLowerCase().endsWith('.pdf') ? file.name : `${file.name}.pdf`,
@@ -1166,9 +1309,20 @@ export default function App() {
                 size: file.size,
                 category: 'document',
                 isImage: false,
-                text: `[PDF File Uploaded: ${file.name} (${formatBytesExact(file.size)}). Ready for target-KB PDF compression or follow-up questions.]`,
+                text: `[PDF File Uploaded: ${file.name} (${formatBytesExact(file.size)}). Ready for format conversion, target-KB PDF compression, or follow-up questions.]`,
               };
               setAttachedFiles((prev) => [...prev, fallbackPdf]);
+            } else if (localTextFallback) {
+              const fallbackDoc: AttachedFile = {
+                id: fileId,
+                name: file.name,
+                type: file.type || 'text/plain',
+                size: file.size,
+                category: 'document',
+                isImage: false,
+                text: localTextFallback.slice(0, 20000),
+              };
+              setAttachedFiles((prev) => [...prev, fallbackDoc]);
             } else {
               throw new Error(parseErrMsg || `Failed to process "${file.name}"`);
             }
@@ -1208,12 +1362,14 @@ export default function App() {
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
+    const isTempSession = targetConvId.startsWith('temp_');
+
     // Smart Memory 2.0 + Self-Learning Language Preference:
-    // Read freshest settingsRef so newly learned preferences apply IMMEDIATELY on this turn and all future chats
+    // Disabled completely in Temporary Chat Mode so nothing is persisted to settings, memories, or cloud
     let latestSettings = settingsRef.current;
     let currentSmartMemories = latestSettings.smartMemories || [];
 
-    if (userMessage.content) {
+    if (!isTempSession && userMessage.content) {
       // 1. Self-learning language preference (e.g., "Mujhse English mein baat karna", "Talk to me in English", "Ab se Hindi me baat karo")
       const learnedLang = extractLearnedLanguagePreference(userMessage.content);
       if (learnedLang) {
@@ -1300,10 +1456,9 @@ export default function App() {
       bindSessionFilesToConversation(currentAttachedIds, targetConvId);
     }
 
-    // Check deterministic high-accuracy File Utility tasks:
-    // 1. Photo resizing / exact target-KB image compression (passport, signature, PAN, UPSC, custom KB/px)
-    // 2. Uploaded PDF compression to exact target KB
-    // 3. Photo(s) to target-KB PDF conversion
+    // Check deterministic high-accuracy Universal File & Format Converter tasks:
+    // Image <-> PDF/PNG/JPG/WEBP/BMP/ICO/SVG/HTML, PDF <-> Image/HTML/TXT/MD/JSON/Compressed PDF,
+    // and Document/HTML/TXT/MD/CSV/JSON <-> PDF/HTML/TXT/MD/JSON/CSV
     const latestPdfs = findLatestSessionFiles({
       attachedIds: currentAttachedIds,
       conversationId: targetConvId,
@@ -1316,18 +1471,33 @@ export default function App() {
       kind: 'image',
       maxCount: 12,
     });
+    const latestDocs = findLatestSessionFiles({
+      attachedIds: currentAttachedIds,
+      conversationId: targetConvId,
+      kind: 'document',
+      maxCount: 1,
+    });
     const utilityReq = detectMediaUtilityRequest(userMessage.content || '', {
       hasPdf: latestPdfs.length > 0,
       hasImage: latestImages.length > 0,
+      hasDocument: latestDocs.length > 0,
     });
 
     if (utilityReq) {
       const processingLabel =
         utilityReq.kind === 'photo-resize'
-          ? 'Resizing photo with exact accuracy...'
+          ? 'Resizing & converting photo with exact accuracy...'
+          : utilityReq.kind === 'image-to-format'
+          ? `Converting image to ${utilityReq.targetFormat.toUpperCase()}...`
           : utilityReq.kind === 'pdf-compress'
           ? 'Compressing PDF to target KB...'
-          : 'Converting photo(s) into target-KB PDF...';
+          : utilityReq.kind === 'pdf-to-images'
+          ? `Rendering PDF pages to ${utilityReq.format.toUpperCase()} images...`
+          : utilityReq.kind === 'pdf-to-format'
+          ? `Converting PDF to ${utilityReq.targetFormat.toUpperCase()}...`
+          : utilityReq.kind === 'file-to-format'
+          ? `Converting document to ${utilityReq.targetFormat.toUpperCase()}...`
+          : 'Converting photo(s) into PDF...';
 
       const utilityInitialMsg: Message = {
         id: assistantMsgId,
@@ -1339,51 +1509,91 @@ export default function App() {
         streamingPhaseKind: 'generating',
       };
 
-      setConversations((prev) =>
-        prev.map((c) => {
-          if (c.id !== targetConvId) return c;
-          const shouldSetProvisionalTitle =
-            !c.customTitle && (c.messages.length === 0 || isGenericConversationTitle(c.title));
-          return {
-            ...c,
-            title: shouldSetProvisionalTitle ? generateTitleFromMessage(userMessage.content) : c.title,
-            updatedAt: Date.now(),
-            messages: [...historyMessages, userMessage, utilityInitialMsg],
-          };
-        })
-      );
+      updateConversationById(targetConvId, (c) => {
+        const shouldSetProvisionalTitle =
+          !isTempSession &&
+          !c.customTitle &&
+          (c.messages.length === 0 || isGenericConversationTitle(c.title));
+        return {
+          ...c,
+          title: shouldSetProvisionalTitle ? generateTitleFromMessage(userMessage.content) : c.title,
+          updatedAt: Date.now(),
+          messages: [...historyMessages, userMessage, utilityInitialMsg],
+        };
+      });
 
       try {
-        let outputFile: UtilityFileOutput;
+        let outputFiles: UtilityFileOutput[] = [];
         let summaryText = '';
 
         if (utilityReq.kind === 'photo-resize') {
           const targetPhoto = latestImages[0];
-          outputFile = await resizePhotoAccuratelyInBrowser(
+          const outputFile = await resizePhotoAccuratelyInBrowser(
             targetPhoto.dataUrl,
             targetPhoto.name,
             targetPhoto.size,
             utilityReq
           );
+          outputFiles = [outputFile];
           const dimText =
             outputFile.width && outputFile.height ? ` (${outputFile.width}×${outputFile.height} px)` : '';
           summaryText = `Photo ready hai! **${outputFile.filename}**${dimText} ko **${formatBytesExact(
             outputFile.originalSizeBytes || targetPhoto.size
-          )}** se **${formatBytesExact(outputFile.finalSizeBytes)}** me accurately resize kar diya hai.${
+          )}** se **${formatBytesExact(outputFile.finalSizeBytes)}** me accurately convert/resize kar diya hai.${
             outputFile.targetSizeKb
               ? outputFile.targetMet
                 ? ` Target **${outputFile.targetSizeKb} KB** verified hai.`
                 : ` Best possible size achieve kiya gaya hai.`
               : ''
           }`;
+        } else if (utilityReq.kind === 'image-to-format') {
+          const targetPhoto = latestImages[0];
+          let outputFile: UtilityFileOutput;
+          if (
+            utilityReq.targetFormat === 'png' ||
+            utilityReq.targetFormat === 'jpeg' ||
+            utilityReq.targetFormat === 'webp'
+          ) {
+            outputFile = await resizePhotoAccuratelyInBrowser(
+              targetPhoto.dataUrl,
+              targetPhoto.name,
+              targetPhoto.size,
+              {
+                kind: 'photo-resize',
+                widthPx: utilityReq.widthPx,
+                heightPx: utilityReq.heightPx,
+                targetKb: utilityReq.targetKb,
+                minKb: utilityReq.minKb,
+                format:
+                  utilityReq.targetFormat === 'png'
+                    ? 'image/png'
+                    : utilityReq.targetFormat === 'webp'
+                    ? 'image/webp'
+                    : 'image/jpeg',
+                cropMode: utilityReq.cropMode,
+              }
+            );
+          } else {
+            outputFile = await convertImageToSpecialFormatInBrowser(
+              targetPhoto.dataUrl,
+              targetPhoto.name,
+              targetPhoto.size,
+              utilityReq
+            );
+          }
+          outputFiles = [outputFile];
+          summaryText = `Format change ho gaya! **${targetPhoto.name}** ko **${utilityReq.targetFormat.toUpperCase()}** (**${outputFile.filename}**, ${formatBytesExact(
+            outputFile.finalSizeBytes
+          )}) me convert kar diya hai.`;
         } else if (utilityReq.kind === 'pdf-compress') {
           const targetPdf = latestPdfs[0];
-          outputFile = await compressPdfViaServer(
+          const outputFile = await compressPdfViaServer(
             targetPdf.dataUrl,
             targetPdf.name,
             utilityReq.targetKb,
             utilityReq.minKb
           );
+          outputFiles = [outputFile];
           summaryText = `PDF ready hai! **${outputFile.filename}** ko **${formatBytesExact(
             outputFile.originalSizeBytes || targetPdf.size
           )}** se **${formatBytesExact(outputFile.finalSizeBytes)}** me compress kar diya hai${
@@ -1393,10 +1603,45 @@ export default function App() {
               ? ' Minimum possible lossless/raster size achieve kar diya gaya hai.'
               : ''
           }`;
+        } else if (utilityReq.kind === 'pdf-to-images') {
+          const targetPdf = latestPdfs[0];
+          const result = await convertPdfToImagesViaServer(
+            targetPdf.dataUrl,
+            targetPdf.name,
+            utilityReq.format
+          );
+          outputFiles = result.files;
+          summaryText = `PDF se image ready hai! **${targetPdf.name}** ke **${outputFiles.length}** page${
+            outputFiles.length > 1 ? 's' : ''
+          }${
+            result.totalPages > outputFiles.length ? ` (out of ${result.totalPages})` : ''
+          } ko **${utilityReq.format.toUpperCase()}** me convert kar diya hai. Neeche se download kar sakte ho.`;
+        } else if (utilityReq.kind === 'pdf-to-format') {
+          const targetPdf = latestPdfs[0];
+          const outputFile = await convertPdfToFormatViaServer(
+            targetPdf.dataUrl,
+            targetPdf.name,
+            utilityReq.targetFormat,
+            targetPdf.textContent
+          );
+          outputFiles = [outputFile];
+          summaryText = `PDF convert ho gaya! **${targetPdf.name}** ko **${utilityReq.targetFormat.toUpperCase()}** (**${outputFile.filename}**, ${formatBytesExact(
+            outputFile.finalSizeBytes
+          )}) me accurately convert kar diya hai.`;
+        } else if (utilityReq.kind === 'file-to-format') {
+          const targetDoc = latestDocs[0];
+          const outputFile = await convertDocumentToFormat(targetDoc, utilityReq.targetFormat, {
+            targetKb: utilityReq.targetKb,
+            minKb: utilityReq.minKb,
+          });
+          outputFiles = [outputFile];
+          summaryText = `Document convert ho gaya! **${targetDoc.name}** ko **${utilityReq.targetFormat.toUpperCase()}** (**${outputFile.filename}**, ${formatBytesExact(
+            outputFile.finalSizeBytes
+          )}) me convert kar diya hai.`;
         } else {
           // images-to-pdf
           const selectedImgs = latestImages.slice(0, 12);
-          outputFile = await convertImagesToPdfViaServer(
+          const outputFile = await convertImagesToPdfViaServer(
             selectedImgs.map((img) => ({
               name: img.name,
               mimeType: img.mimeType,
@@ -1405,6 +1650,7 @@ export default function App() {
             utilityReq.targetKb,
             utilityReq.minKb
           );
+          outputFiles = [outputFile];
           summaryText = `PDF ban gaya hai! ${selectedImgs.length} photo${
             selectedImgs.length > 1 ? 's' : ''
           } se **${outputFile.filename}** (**${formatBytesExact(outputFile.finalSizeBytes)}**) ready hai${
@@ -1412,28 +1658,22 @@ export default function App() {
           }.`;
         }
 
-        setConversations((prev) =>
-          prev.map((c) =>
-            c.id === targetConvId
+        updateConversationById(targetConvId, (c) => ({
+          ...c,
+          updatedAt: Date.now(),
+          messages: c.messages.map((m) =>
+            m.id === assistantMsgId
               ? {
-                  ...c,
-                  updatedAt: Date.now(),
-                  messages: c.messages.map((m) =>
-                    m.id === assistantMsgId
-                      ? {
-                          ...m,
-                          content: summaryText,
-                          isStreaming: false,
-                          streamingPhase: undefined,
-                          streamingPhaseKind: undefined,
-                          utilityFiles: [outputFile],
-                        }
-                      : m
-                  ),
+                  ...m,
+                  content: summaryText,
+                  isStreaming: false,
+                  streamingPhase: undefined,
+                  streamingPhaseKind: undefined,
+                  utilityFiles: outputFiles,
                 }
-              : c
-          )
-        );
+              : m
+          ),
+        }));
 
         const shouldSpeakUtility =
           settingsRef.current.autoSpeak ||
@@ -1454,27 +1694,21 @@ export default function App() {
           );
         }
       } catch (utilErr: any) {
-        setConversations((prev) =>
-          prev.map((c) =>
-            c.id === targetConvId
+        updateConversationById(targetConvId, (c) => ({
+          ...c,
+          updatedAt: Date.now(),
+          messages: c.messages.map((m) =>
+            m.id === assistantMsgId
               ? {
-                  ...c,
-                  updatedAt: Date.now(),
-                  messages: c.messages.map((m) =>
-                    m.id === assistantMsgId
-                      ? {
-                          ...m,
-                          error: utilErr?.message || 'Could not process the file accurately. Please try again.',
-                          isStreaming: false,
-                          streamingPhase: undefined,
-                          streamingPhaseKind: undefined,
-                        }
-                      : m
-                  ),
+                  ...m,
+                  error: utilErr?.message || 'Could not process the file accurately. Please try again.',
+                  isStreaming: false,
+                  streamingPhase: undefined,
+                  streamingPhaseKind: undefined,
                 }
-              : c
-          )
-        );
+              : m
+          ),
+        }));
       } finally {
         setIsStreaming(false);
         abortControllerRef.current = null;
@@ -1491,21 +1725,18 @@ export default function App() {
       isImageGenerating: Boolean(options?.forceImageGen),
     };
 
-    setConversations((prev) =>
-      prev.map((c) => {
-        if (c.id === targetConvId) {
-          const shouldSetProvisionalTitle =
-            !c.customTitle && (c.messages.length === 0 || isGenericConversationTitle(c.title));
-          return {
-            ...c,
-            title: shouldSetProvisionalTitle ? generateTitleFromMessage(userMessage.content) : c.title,
-            updatedAt: Date.now(),
-            messages: [...historyMessages, userMessage, initialAssistantMsg],
-          };
-        }
-        return c;
-      })
-    );
+    updateConversationById(targetConvId, (c) => {
+      const shouldSetProvisionalTitle =
+        !isTempSession &&
+        !c.customTitle &&
+        (c.messages.length === 0 || isGenericConversationTitle(c.title));
+      return {
+        ...c,
+        title: shouldSetProvisionalTitle ? generateTitleFromMessage(userMessage.content) : c.title,
+        updatedAt: Date.now(),
+        messages: [...historyMessages, userMessage, initialAssistantMsg],
+      };
+    });
 
     let assistantContent = '';
     let sources: SearchSource[] = [];
@@ -1558,13 +1789,13 @@ export default function App() {
 
       const activeSendSettings = settingsRef.current;
       const relevantMemories =
-        activeSendSettings.memoryEnabled !== false
+        !isTempSession && activeSendSettings.memoryEnabled !== false
           ? retrieveRelevantMemories(currentSmartMemories, userMessage.content, 20).map(
               (m) => `[${m.category}] ${m.content}`
             )
           : [];
       const pastChatContext =
-        activeSendSettings.memoryEnabled !== false
+        !isTempSession && activeSendSettings.memoryEnabled !== false
           ? retrieveRelevantPastChatContext(conversations, targetConvId, userMessage.content, 3)
           : [];
 
@@ -1806,25 +2037,19 @@ export default function App() {
               : phase === 'thinking'
               ? 'thinking'
               : 'generating';
-          setConversations((prev) =>
-            prev.map((c) =>
-              c.id === targetConvId
+          updateConversationById(targetConvId, (c) => ({
+            ...c,
+            messages: c.messages.map((m) =>
+              m.id === assistantMsgId
                 ? {
-                    ...c,
-                    messages: c.messages.map((m) =>
-                      m.id === assistantMsgId
-                        ? {
-                            ...m,
-                            streamingPhase: data.message,
-                            streamingPhaseKind: phaseKind,
-                            isImageGenerating: phase === 'image_gen' ? true : m.isImageGenerating,
-                          }
-                        : m
-                    ),
+                    ...m,
+                    streamingPhase: data.message,
+                    streamingPhaseKind: phaseKind,
+                    isImageGenerating: phase === 'image_gen' ? true : m.isImageGenerating,
                   }
-                : c
-            )
-          );
+                : m
+            ),
+          }));
         } else if (eventType === 'provider') {
           if (data.switchedFrom && settings.showProviderSwitchNotice !== false) {
             setProviderNotice(
@@ -1833,142 +2058,96 @@ export default function App() {
               } automatically.`
             );
           }
-          setConversations((prev) =>
-            prev.map((c) =>
-              c.id === targetConvId
+          updateConversationById(targetConvId, (c) => ({
+            ...c,
+            messages: c.messages.map((m) =>
+              m.id === assistantMsgId
                 ? {
-                    ...c,
-                    messages: c.messages.map((m) =>
-                      m.id === assistantMsgId
-                        ? {
-                            ...m,
-                            providerUsed: data.providerLabel || data.provider,
-                            switchedFromProvider: data.switchedFromLabel || data.switchedFrom,
-                            switchReason: data.reason,
-                          }
-                        : m
-                    ),
+                    ...m,
+                    providerUsed: data.providerLabel || data.provider,
+                    switchedFromProvider: data.switchedFromLabel || data.switchedFrom,
+                    switchReason: data.reason,
                   }
-                : c
-            )
-          );
+                : m
+            ),
+          }));
         } else if (eventType === 'delta') {
           const chunk = typeof data.content === 'string' ? data.content : '';
           if (!chunk) return;
           assistantContent += chunk;
           flushVoiceSentences(assistantContent, false);
-          setConversations((prev) =>
-            prev.map((c) =>
-              c.id === targetConvId
+          updateConversationById(targetConvId, (c) => ({
+            ...c,
+            messages: c.messages.map((m) =>
+              m.id === assistantMsgId
                 ? {
-                    ...c,
-                    messages: c.messages.map((m) =>
-                      m.id === assistantMsgId
-                        ? {
-                            ...m,
-                            content: assistantContent,
-                            isStreaming: true,
-                            isImageGenerating: false,
-                            streamingPhase: 'Writing...',
-                            streamingPhaseKind: 'writing',
-                          }
-                        : m
-                    ),
+                    ...m,
+                    content: assistantContent,
+                    isStreaming: true,
+                    isImageGenerating: false,
+                    streamingPhase: 'Writing...',
+                    streamingPhaseKind: 'writing',
                   }
-                : c
-            )
-          );
+                : m
+            ),
+          }));
         } else if (eventType === 'sources') {
           sources = Array.isArray(data.sources) ? data.sources : [];
-          setConversations((prev) =>
-            prev.map((c) =>
-              c.id === targetConvId
-                ? {
-                    ...c,
-                    messages: c.messages.map((m) =>
-                      m.id === assistantMsgId ? { ...m, sources } : m
-                    ),
-                  }
-                : c
-            )
-          );
+          updateConversationById(targetConvId, (c) => ({
+            ...c,
+            messages: c.messages.map((m) => (m.id === assistantMsgId ? { ...m, sources } : m)),
+          }));
         } else if (eventType === 'products') {
           products = Array.isArray(data.products) ? data.products : [];
-          setConversations((prev) =>
-            prev.map((c) =>
-              c.id === targetConvId
-                ? {
-                    ...c,
-                    messages: c.messages.map((m) =>
-                      m.id === assistantMsgId ? { ...m, products } : m
-                    ),
-                  }
-                : c
-            )
-          );
+          updateConversationById(targetConvId, (c) => ({
+            ...c,
+            messages: c.messages.map((m) => (m.id === assistantMsgId ? { ...m, products } : m)),
+          }));
         } else if (eventType === 'visual_images') {
           visualImages = Array.isArray(data.images) ? data.images : [];
-          setConversations((prev) =>
-            prev.map((c) =>
-              c.id === targetConvId
-                ? {
-                    ...c,
-                    messages: c.messages.map((m) =>
-                      m.id === assistantMsgId ? { ...m, visualImages } : m
-                    ),
-                  }
-                : c
-            )
-          );
+          updateConversationById(targetConvId, (c) => ({
+            ...c,
+            messages: c.messages.map((m) =>
+              m.id === assistantMsgId ? { ...m, visualImages } : m
+            ),
+          }));
         } else if (eventType === 'image_progress') {
           const progress = typeof data.progress === 'number' ? data.progress : 0;
           const stage = typeof data.stage === 'string' ? data.stage : 'Generating image...';
           const engine = typeof data.engine === 'string' ? data.engine : undefined;
-          setConversations((prev) =>
-            prev.map((c) =>
-              c.id === targetConvId
+          updateConversationById(targetConvId, (c) => ({
+            ...c,
+            messages: c.messages.map((m) =>
+              m.id === assistantMsgId
                 ? {
-                    ...c,
-                    messages: c.messages.map((m) =>
-                      m.id === assistantMsgId
-                        ? {
-                            ...m,
-                            isImageGenerating: true,
-                            imageProgress: progress,
-                            imageProgressStage: stage,
-                            imageProgressEngine: engine || m.imageProgressEngine,
-                            streamingPhase: stage,
-                            streamingPhaseKind: 'generating',
-                          }
-                        : m
-                    ),
+                    ...m,
+                    isImageGenerating: true,
+                    imageProgress: progress,
+                    imageProgressStage: stage,
+                    imageProgressEngine: engine || m.imageProgressEngine,
+                    streamingPhase: stage,
+                    streamingPhaseKind: 'generating',
                   }
-                : c
-            )
-          );
+                : m
+            ),
+          }));
         } else if (eventType === 'image') {
           generatedImages = Array.isArray(data.images) ? data.images : [];
-          setConversations((prev) =>
-            prev.map((c) =>
-              c.id === targetConvId
+          updateConversationById(targetConvId, (c) => ({
+            ...c,
+            messages: c.messages.map((m) =>
+              m.id === assistantMsgId
                 ? {
-                    ...c,
-                    messages: c.messages.map((m) =>
-                      m.id === assistantMsgId
-                        ? {
-                            ...m,
-                            generatedImages,
-                            isStreaming: true,
-                            isImageGenerating: false,
-                            imageProgress: 100,
-                            imageProgressStage: undefined,
-                          }
-                        : m
-                    ),
+                    ...m,
+                    generatedImages,
+                    isStreaming: true,
+                    isImageGenerating: false,
+                    imageProgress: 100,
+                    imageProgressStage: undefined,
                   }
-                : c
-            )
-          );
+                : m
+            ),
+          }));
         } else if (eventType === 'done') {
           doneReceived = true;
           const parsedClean = extractFollowUpsPayload(data.content || assistantContent);
@@ -2005,47 +2184,45 @@ export default function App() {
               : null;
 
           const updatedAt = Date.now();
-          setConversations((prev) =>
-            prev.map((c) => {
-              if (c.id !== targetConvId) return c;
-              const shouldApplyTopicTitle =
-                Boolean(serverTopicTitle) &&
-                !c.customTitle &&
-                (isGenericConversationTitle(c.title) || c.messages.length <= 4);
+          updateConversationById(targetConvId, (c) => {
+            const shouldApplyTopicTitle =
+              !isTempSession &&
+              Boolean(serverTopicTitle) &&
+              !c.customTitle &&
+              (isGenericConversationTitle(c.title) || c.messages.length <= 4);
 
-              return {
-                ...c,
-                title: shouldApplyTopicTitle && serverTopicTitle ? serverTopicTitle : c.title,
-                updatedAt,
-                messages: c.messages.map((m) =>
-                  m.id === assistantMsgId
-                    ? {
-                        ...m,
-                        content: cleanFinalContent,
-                        isStreaming: false,
-                        isImageGenerating: false,
-                        imageProgress: undefined,
-                        imageProgressStage: undefined,
-                        imageProgressEngine: undefined,
-                        streamingPhase: undefined,
-                        streamingPhaseKind: undefined,
-                        councilStatus: resolvedCouncilStatus,
-                        councilCategory: resolvedCouncilStatus ? councilInfo?.category : undefined,
-                        councilNote: resolvedCouncilStatus ? councilInfo?.partialNote : undefined,
-                        modelUsed: data.model,
-                        providerUsed: data.providerLabel || data.provider || m.providerUsed,
-                        sources: sources.length > 0 ? sources : m.sources,
-                        products: finalProducts ?? m.products,
-                        visualImages: finalVisualImages ?? m.visualImages,
-                        followUps: finalFollowUps ?? m.followUps,
-                        generatedImages:
-                          generatedImages.length > 0 ? generatedImages : m.generatedImages,
-                      }
-                    : m
-                ),
-              };
-            })
-          );
+            return {
+              ...c,
+              title: shouldApplyTopicTitle && serverTopicTitle ? serverTopicTitle : c.title,
+              updatedAt,
+              messages: c.messages.map((m) =>
+                m.id === assistantMsgId
+                  ? {
+                      ...m,
+                      content: cleanFinalContent,
+                      isStreaming: false,
+                      isImageGenerating: false,
+                      imageProgress: undefined,
+                      imageProgressStage: undefined,
+                      imageProgressEngine: undefined,
+                      streamingPhase: undefined,
+                      streamingPhaseKind: undefined,
+                      councilStatus: resolvedCouncilStatus,
+                      councilCategory: resolvedCouncilStatus ? councilInfo?.category : undefined,
+                      councilNote: resolvedCouncilStatus ? councilInfo?.partialNote : undefined,
+                      modelUsed: data.model,
+                      providerUsed: data.providerLabel || data.provider || m.providerUsed,
+                      sources: sources.length > 0 ? sources : m.sources,
+                      products: finalProducts ?? m.products,
+                      visualImages: finalVisualImages ?? m.visualImages,
+                      followUps: finalFollowUps ?? m.followUps,
+                      generatedImages:
+                        generatedImages.length > 0 ? generatedImages : m.generatedImages,
+                    }
+                  : m
+              ),
+            };
+          });
 
           const shouldVocalize =
             settingsRef.current.autoSpeak ||
@@ -2103,47 +2280,35 @@ export default function App() {
     } catch (err: any) {
       stop();
       if (err.name === 'AbortError') {
-        setConversations((prev) =>
-          prev.map((c) =>
-            c.id === targetConvId
+        updateConversationById(targetConvId, (c) => ({
+          ...c,
+          updatedAt: Date.now(),
+          messages: c.messages.map((m) =>
+            m.id === assistantMsgId
               ? {
-                  ...c,
-                  updatedAt: Date.now(),
-                  messages: c.messages.map((m) =>
-                    m.id === assistantMsgId
-                      ? {
-                          ...m,
-                          content: assistantContent
-                            ? `${assistantContent}\n\n*[Generation stopped]*`
-                            : '*[Generation stopped]*',
-                          isStreaming: false,
-                        }
-                      : m
-                  ),
+                  ...m,
+                  content: assistantContent
+                    ? `${assistantContent}\n\n*[Generation stopped]*`
+                    : '*[Generation stopped]*',
+                  isStreaming: false,
                 }
-              : c
-          )
-        );
+              : m
+          ),
+        }));
       } else {
-        setConversations((prev) =>
-          prev.map((c) =>
-            c.id === targetConvId
+        updateConversationById(targetConvId, (c) => ({
+          ...c,
+          updatedAt: Date.now(),
+          messages: c.messages.map((m) =>
+            m.id === assistantMsgId
               ? {
-                  ...c,
-                  updatedAt: Date.now(),
-                  messages: c.messages.map((m) =>
-                    m.id === assistantMsgId
-                      ? {
-                          ...m,
-                          error: err.message || 'Failed to communicate with Xenosh AI engine.',
-                          isStreaming: false,
-                        }
-                      : m
-                  ),
+                  ...m,
+                  error: err.message || 'Failed to communicate with Xenosh AI engine.',
+                  isStreaming: false,
                 }
-              : c
-          )
-        );
+              : m
+          ),
+        }));
       }
     } finally {
       setIsStreaming(false);
@@ -2156,10 +2321,23 @@ export default function App() {
     const textToSend = (customText ?? '').trim();
     if (!textToSend && attachedFiles.length === 0) return;
 
-    let convId = activeId;
+    let convId = effectiveActiveConvId;
     let existingMessages: Message[] = [];
 
-    if (!convId || !activeConversation || isActiveLockedAndBlocked) {
+    if (isTemporaryChat) {
+      if (!tempConversation) {
+        const newTemp: Conversation = {
+          ...createNewConversation(settings.model),
+          id: `temp_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+          title: 'Temporary Chat',
+        };
+        setTempConversation(newTemp);
+        convId = newTemp.id;
+      } else {
+        convId = tempConversation.id;
+        existingMessages = tempConversation.messages;
+      }
+    } else if (!convId || !activeConversation || isActiveLockedAndBlocked) {
       const newConv = createNewConversation(settings.model);
       setConversations((prev) => [newConv, ...prev]);
       setActiveId(newConv.id);
@@ -2281,20 +2459,16 @@ export default function App() {
   }, []);
   const handleOpenSidebar = useCallback(() => setSidebarOpen(true), []);
   const handleCloseSidebar = useCallback(() => setSidebarOpen(false), []);
-  const handleChangeReasoningMode = useCallback(
-    (mode: UserSettings['reasoningMode']) => {
-      const updated: UserSettings = {
-        ...settingsRef.current,
-        reasoningMode: mode,
-        emotionalMode: mode === 'emotional',
-      };
-      settingsRef.current = updated;
-      setSettings(updated);
-      saveSettings(updated, activeAccountUidRef.current);
-      void syncSettingsToCloud(updated);
-    },
-    [syncSettingsToCloud]
-  );
+  const handleChangeReasoningMode = useCallback((mode: UserSettings['reasoningMode']) => {
+    // Session-scoped mode switch (always resets back to Balanced on next app open)
+    const updated: UserSettings = {
+      ...settingsRef.current,
+      reasoningMode: mode,
+      emotionalMode: mode === 'emotional',
+    };
+    settingsRef.current = updated;
+    setSettings(updated);
+  }, []);
 
   return (
     <div
@@ -2325,15 +2499,17 @@ export default function App() {
 
       {/* Main Chat Workspace */}
       <div className="flex flex-1 flex-col h-full min-w-0 bg-[#FAFAF9] dark:bg-[#030912] relative transition-colors">
-        {/* Surface-bonded velvety moving atmospheric fog anchored behind the bottom chat bar */}
+        {/* Seamless rising volumetric atmospheric fog anchored flush to the bottom edge (zero cutoff line) */}
         <div
           aria-hidden="true"
           className={`nova-chat-bottom-fog ${
             isStreaming ? 'nova-chat-bottom-fog-working' : ''
-          } pointer-events-none absolute inset-x-0 bottom-0 z-0 h-36 sm:h-44`}
-        />
+          } pointer-events-none absolute inset-x-0 bottom-0 z-0 h-48 sm:h-56`}
+        >
+          <span className="nova-chat-bottom-fog-plume" />
+        </div>
 
-        {/* Top Floating Header: Menu · NOVA 2.1 Pro (5-Mode Dropdown) · New Chat */}
+        {/* Top Floating Header: Menu · Xenosh 2.1 Pro (5-Mode Dropdown) · Temporary Chat · New Chat */}
         <Header
           onNewChat={handleNewChat}
           onOpenSidebar={handleOpenSidebar}
@@ -2341,18 +2517,35 @@ export default function App() {
           onChangeReasoningMode={handleChangeReasoningMode}
           activeCharacter={activeCharacter}
           chatTitle={activeConversation?.title}
+          isTemporaryChat={isTemporaryChat}
+          onToggleTemporaryChat={handleToggleTemporaryChat}
         />
 
-        {/* Messages Scroll Container — runs full-height BEHIND and BENEATH the floating frosted-glass ChatInput */}
+        {/* Messages Scroll Container — runs full edge-to-edge height BEHIND and BENEATH the floating bar right through the bottom fog area */}
         <div
           ref={chatContainerRef}
           onScroll={handleScroll}
-          className={`nova-scroll-smooth relative z-10 flex-1 min-h-0 overflow-x-hidden overflow-y-auto flex flex-col pt-[calc(max(env(safe-area-inset-top,0px),var(--nova-status-bar-top,0px))+62px)] ${
+          className={`nova-scroll-smooth absolute inset-0 z-10 overflow-x-hidden overflow-y-auto flex flex-col pt-[calc(max(env(safe-area-inset-top,0px),var(--nova-status-bar-top,0px))+62px)] ${
             isKeyboardOpen
-              ? 'pb-[76px]'
-              : 'pb-[calc(max(env(safe-area-inset-bottom,0px),var(--nova-nav-bar-bottom,0px))+88px)]'
+              ? 'pb-[96px]'
+              : 'pb-[calc(max(env(safe-area-inset-bottom,0px),var(--nova-nav-bar-bottom,0px))+132px)]'
           }`}
         >
+          {/* Active Temporary Chat Indicator */}
+          {isTemporaryChat && (
+            <div className="nova-glass-popover nova-pop-in mx-auto mb-2 flex items-center gap-2 rounded-full border-dashed px-3.5 py-1 text-[11px] text-[#52525B] dark:text-[#D4D4D8]">
+              <MessageCircleDashed className="h-3.5 w-3.5 shrink-0 nova-accent-text" />
+              <span>Temporary Chat · Not saved to history or memory</span>
+              <button
+                type="button"
+                onClick={handleToggleTemporaryChat}
+                className="font-semibold nova-accent-text hover:underline cursor-pointer"
+              >
+                Exit
+              </button>
+            </div>
+          )}
+
           {/* Subtle Offline Network Notice */}
           {!isOnline && (
             <div className="mx-auto mb-2 flex items-center justify-center gap-2 text-[11px] font-medium text-amber-700 dark:text-amber-300/90 px-3">
@@ -2480,15 +2673,30 @@ export default function App() {
               </div>
             </div>
           ) : !activeConversation || activeConversation.messages.length === 0 ? (
-            <EmptyState
-              userFirstName={cloudUser?.displayName?.trim().split(/\s+/)[0] || null}
-            />
+            isTemporaryChat ? (
+              <div className="nova-empty-enter flex flex-1 flex-col items-center justify-center px-6 text-center select-none">
+                <div className="nova-header-glass nova-temp-chat-btn-active flex h-14 w-14 items-center justify-center rounded-full mb-4">
+                  <MessageCircleDashed className="h-7 w-7 nova-accent-text" strokeWidth={1.8} />
+                </div>
+                <h2 className="text-[22px] sm:text-[26px] font-semibold tracking-tight text-[#18181B] dark:text-[#F4F4F5]">
+                  Temporary Chat
+                </h2>
+                <p className="mt-2 max-w-sm text-[13px] leading-relaxed text-[#71717A] dark:text-[#9CA3AF]">
+                  This chat won&apos;t appear in your history, sync to the cloud, or update Xenosh&apos;s memory.
+                </p>
+              </div>
+            ) : (
+              <EmptyState
+                userFirstName={cloudUser?.displayName?.trim().split(/\s+/)[0] || null}
+              />
+            )
           ) : (
             <div className="flex flex-col py-2">
               {activeConversation.messages.map((message, idx) => (
                 <ChatMessage
                   key={message.id || `msg-${idx}`}
                   message={message}
+                  messageIndex={idx}
                   previousUserPrompt={
                     idx > 0 && activeConversation.messages[idx - 1]?.role === 'user'
                       ? activeConversation.messages[idx - 1].content
@@ -2569,7 +2777,11 @@ export default function App() {
           isKeyboardOpen={isKeyboardOpen}
           onToggleThinkingMode={handleToggleThinkingMode}
           suppressAutoFocus={settingsOpen || sidebarOpen || sphereModeOpen || pinModalState.open}
-          focusTrigger={activeId ?? 'new-chat'}
+          focusTrigger={
+            isTemporaryChat
+              ? (tempConversation?.id ?? 'temp-chat')
+              : (activeId ?? 'new-chat')
+          }
         />
       </div>
 

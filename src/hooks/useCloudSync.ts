@@ -14,6 +14,7 @@ import {
   setDoc,
   updateDoc,
   deleteDoc,
+  deleteField,
   onSnapshot,
   serverTimestamp,
   Timestamp,
@@ -185,7 +186,7 @@ export function useCloudSync({
       ...(data.language ? { language: data.language } : {}),
       ...(data.model ? { model: data.model } : {}),
       ...(data.routingMode ? { routingMode: data.routingMode } : {}),
-      ...(data.reasoningMode ? { reasoningMode: data.reasoningMode } : {}),
+      // reasoningMode intentionally excluded from cloud hydration so every app open starts in Balanced mode
       ...(data.preferredProvider ? { preferredProvider: data.preferredProvider } : {}),
       ...(data.responseLength ? { responseLength: data.responseLength } : {}),
       ...(data.responseStyle ? { responseStyle: data.responseStyle } : {}),
@@ -200,14 +201,16 @@ export function useCloudSync({
         : {}),
       ...(typeof data.maleVoiceURI === 'string' && data.maleVoiceURI
         ? {
-            maleVoiceURI: /^elevenlabs:(KWuQEGxZQtpWhRutt6g6)$/i.test(data.maleVoiceURI)
+            maleVoiceURI: /^(elevenlabs:(KWuQEGxZQtpWhRutt6g6)|gemini:(Charon|Fenrir|Puck|Orus))$/i.test(
+              data.maleVoiceURI
+            )
               ? data.maleVoiceURI
               : 'elevenlabs:KWuQEGxZQtpWhRutt6g6',
           }
         : {}),
       ...(typeof data.femaleVoiceURI === 'string' && data.femaleVoiceURI
         ? {
-            femaleVoiceURI: /^elevenlabs:(RDWdsTU6N02BFftbIEAp|tA6LGZpsqStKtSaGiXND|NYlwgKQbTM74xpk4naVh)$/i.test(
+            femaleVoiceURI: /^(elevenlabs:(RDWdsTU6N02BFftbIEAp|tA6LGZpsqStKtSaGiXND|NYlwgKQbTM74xpk4naVh|cgSgspJ2msm6clMCkdW9)|gemini:(Kore|Aoede|Leda|Zephyr))$/i.test(
               data.femaleVoiceURI
             )
               ? data.femaleVoiceURI
@@ -743,6 +746,23 @@ export function useCloudSync({
             continue;
           }
 
+          const extractValidTimestamp = (val: unknown): Timestamp | null => {
+            if (val instanceof Timestamp) return val;
+            if (
+              val &&
+              typeof val === 'object' &&
+              typeof (val as { toDate?: unknown }).toDate === 'function' &&
+              typeof (val as { seconds?: unknown }).seconds === 'number' &&
+              typeof (val as { nanoseconds?: unknown }).nanoseconds === 'number'
+            ) {
+              return new Timestamp(
+                (val as { seconds: number }).seconds,
+                (val as { nanoseconds: number }).nanoseconds
+              );
+            }
+            return null;
+          };
+
           const writeProfileFromSnap = async (snap: Awaited<ReturnType<typeof getDoc>>) => {
             if (!snap.exists()) {
               await setDoc(userRef, {
@@ -754,26 +774,81 @@ export function useCloudSync({
             }
             const existingData = (snap.data() || {}) as Record<string, unknown>;
             const existingKeys = Object.keys(existingData);
-            const hasUnknownLegacyKey = existingKeys.some((k) => !USER_PROFILE_ALLOWED_KEYS.has(k));
-            const hasValidCreatedAt = existingData.createdAt instanceof Timestamp;
+            const unknownLegacyKeys = existingKeys.filter((k) => !USER_PROFILE_ALLOWED_KEYS.has(k));
+            const validCreatedAt = extractValidTimestamp(existingData.createdAt);
             const hasInvalidAppMode =
               'appMode' in existingData &&
               existingData.appMode !== 'chat' &&
               existingData.appMode !== 'conversation';
             const hasInvalidUid = existingData.uid !== firebaseUser.uid;
 
-            if (hasUnknownLegacyKey || !hasValidCreatedAt || hasInvalidAppMode || hasInvalidUid) {
+            // If local cache has unresolved serverTimestamp pending write, read authoritative server state first
+            if (!validCreatedAt && snap.metadata?.hasPendingWrites) {
+              const serverSnap = await getDocFromServer(userRef);
+              if (!serverSnap.exists()) {
+                await setDoc(userRef, {
+                  ...fields,
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                });
+                return;
+              }
+              const serverData = (serverSnap.data() || {}) as Record<string, unknown>;
+              const serverCreatedAt = extractValidTimestamp(serverData.createdAt);
+              const serverLegacyDeletes: Record<string, ReturnType<typeof deleteField>> = {};
+              for (const k of Object.keys(serverData)) {
+                if (!USER_PROFILE_ALLOWED_KEYS.has(k)) {
+                  serverLegacyDeletes[k] = deleteField();
+                }
+              }
+              if (
+                'appMode' in serverData &&
+                serverData.appMode !== 'chat' &&
+                serverData.appMode !== 'conversation'
+              ) {
+                serverLegacyDeletes.appMode = deleteField();
+              }
+              if (serverCreatedAt) {
+                const { uid: _uid, ...updatable } = fields;
+                await updateDoc(userRef, {
+                  ...(serverData.uid !== firebaseUser.uid ? { uid: fields.uid } : {}),
+                  ...updatable,
+                  ...serverLegacyDeletes,
+                  updatedAt: serverTimestamp(),
+                });
+                return;
+              }
               await setDoc(userRef, {
                 ...fields,
-                createdAt: hasValidCreatedAt ? existingData.createdAt : serverTimestamp(),
+                createdAt: serverTimestamp(),
                 updatedAt: serverTimestamp(),
               });
               return;
             }
 
-            const { uid: _uid, ...updatable } = fields;
-            await updateDoc(userRef, {
-              ...updatable,
+            // Whenever createdAt is a real Firestore Timestamp, use updateDoc (with deleteField for legacy keys)
+            // so Firestore preserves the exact server-side createdAt without any client Timestamp round-trip.
+            if (validCreatedAt) {
+              const legacyDeletes: Record<string, ReturnType<typeof deleteField>> = {};
+              for (const k of unknownLegacyKeys) {
+                legacyDeletes[k] = deleteField();
+              }
+              if (hasInvalidAppMode) {
+                legacyDeletes.appMode = deleteField();
+              }
+              const { uid: _uid, ...updatable } = fields;
+              await updateDoc(userRef, {
+                ...(hasInvalidUid ? { uid: fields.uid } : {}),
+                ...updatable,
+                ...legacyDeletes,
+                updatedAt: serverTimestamp(),
+              });
+              return;
+            }
+
+            await setDoc(userRef, {
+              ...fields,
+              createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
             });
           };
@@ -795,7 +870,10 @@ export function useCloudSync({
             const errCode = String((error as { code?: string })?.code || '').toLowerCase();
             const errMsg = String((error as { message?: string })?.message || '');
             if (errCode === 'permission-denied' || /insufficient permissions/i.test(errMsg)) {
+              let diagInfo: Record<string, unknown> | null = null;
               try {
+                // Force fresh ID token, then fetch authoritative server doc and perform clean full-schema self-heal
+                await firebaseUser.getIdToken(true).catch(() => {});
                 const freshSnap = await getDocFromServer(userRef);
                 if (!freshSnap.exists()) {
                   await setDoc(userRef, {
@@ -805,12 +883,69 @@ export function useCloudSync({
                   });
                 } else {
                   const serverData = (freshSnap.data() || {}) as Record<string, unknown>;
-                  const hasValidServerCreatedAt = serverData.createdAt instanceof Timestamp;
-                  await setDoc(userRef, {
-                    ...fields,
-                    createdAt: hasValidServerCreatedAt ? serverData.createdAt : serverTimestamp(),
-                    updatedAt: serverTimestamp(),
-                  });
+                  const serverCreatedAt = extractValidTimestamp(serverData.createdAt);
+                  const serverLegacyKeys = Object.keys(serverData).filter(
+                    (k) => !USER_PROFILE_ALLOWED_KEYS.has(k)
+                  );
+                  const serverLegacyDeletes: Record<string, ReturnType<typeof deleteField>> = {};
+                  for (const k of serverLegacyKeys) {
+                    serverLegacyDeletes[k] = deleteField();
+                  }
+                  if (
+                    'appMode' in serverData &&
+                    serverData.appMode !== 'chat' &&
+                    serverData.appMode !== 'conversation'
+                  ) {
+                    serverLegacyDeletes.appMode = deleteField();
+                  }
+                  diagInfo = {
+                    serverKeyCount: Object.keys(serverData).length,
+                    serverLegacyKeys,
+                    serverCreatedAtType: serverCreatedAt ? 'Timestamp' : typeof serverData.createdAt,
+                    serverUidMatches: serverData.uid === firebaseUser.uid,
+                    theme: fields.theme,
+                    accentColor: fields.accentColor,
+                    preferredProvider: fields.preferredProvider,
+                    reasoningMode: fields.reasoningMode,
+                    voiceRate: fields.voiceRate,
+                    voiceVolume: fields.voiceVolume,
+                    memoriesCount: Array.isArray(fields.memories) ? fields.memories.length : -1,
+                  };
+
+                  if (serverCreatedAt) {
+                    try {
+                      // First attempt: server-accurate updateDoc preserves exact server-side createdAt with zero Timestamp round-trip
+                      const { uid: _uid, ...updatable } = fields;
+                      await updateDoc(userRef, {
+                        ...(serverData.uid !== firebaseUser.uid ? { uid: fields.uid } : {}),
+                        ...updatable,
+                        ...serverLegacyDeletes,
+                        updatedAt: serverTimestamp(),
+                      });
+                    } catch {
+                      try {
+                        // Second attempt: clean full-document replacement preserving exact createdAt
+                        await setDoc(userRef, {
+                          ...fields,
+                          createdAt: serverCreatedAt,
+                          updatedAt: serverTimestamp(),
+                        });
+                      } catch {
+                        // Third attempt: self-heal if server createdAt was stored in an incompatible representation
+                        await setDoc(userRef, {
+                          ...fields,
+                          createdAt: serverTimestamp(),
+                          updatedAt: serverTimestamp(),
+                        });
+                      }
+                    }
+                  } else {
+                    await setDoc(userRef, {
+                      ...fields,
+                      createdAt: serverTimestamp(),
+                      updatedAt: serverTimestamp(),
+                    });
+                  }
                 }
                 localSettingsMutationTsRef.current = Date.now();
                 lastUploadedSettingsHashRef.current = hash;
@@ -819,6 +954,9 @@ export function useCloudSync({
                 setSyncError(null);
                 continue;
               } catch (retryError) {
+                if (diagInfo) {
+                  console.warn('[NOVA CloudSync] User profile update rejected after retry:', diagInfo);
+                }
                 error = retryError;
               }
             }

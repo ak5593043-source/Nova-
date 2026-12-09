@@ -116,15 +116,9 @@ export function loadSettings(accountId?: string | null): UserSettings {
     if (merged.routingMode !== 'auto' && merged.routingMode !== 'manual') {
       merged.routingMode = 'auto';
     }
-    if (
-      merged.reasoningMode !== 'fast' &&
-      merged.reasoningMode !== 'balanced' &&
-      merged.reasoningMode !== 'thinking' &&
-      merged.reasoningMode !== 'emotional' &&
-      merged.reasoningMode !== 'pro'
-    ) {
-      merged.reasoningMode = 'balanced';
-    }
+    // Always start every fresh app open in Balanced mode (never stay stuck on previous Fast/Deep/etc. mode)
+    merged.reasoningMode = 'balanced';
+    merged.emotionalMode = false;
     if (typeof merged.autoVoicePrecision !== 'boolean') {
       merged.autoVoicePrecision = true;
     }

@@ -898,8 +898,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="nova-settings-card relative overflow-hidden rounded-[26px] px-4 pt-9 pb-4 mt-1">
                   <div
                     aria-hidden="true"
-                    className="nova-chat-bottom-fog pointer-events-none absolute inset-x-0 bottom-0 h-28 z-0"
-                  />
+                    className="nova-chat-bottom-fog pointer-events-none absolute inset-x-0 bottom-0 h-32 z-0"
+                  >
+                    <span className="nova-chat-bottom-fog-plume" />
+                  </div>
                   <div className="nova-composer-raised relative z-10 flex items-center justify-between rounded-[24px] px-4 py-2.5 text-xs text-[#18181B] dark:text-white/95">
                     <div
                       aria-hidden="true"

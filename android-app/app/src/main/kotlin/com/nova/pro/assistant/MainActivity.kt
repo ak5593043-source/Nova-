@@ -960,6 +960,16 @@ class MainActivity : AppCompatActivity() {
             nativeTts = TextToSpeech(applicationContext) { status ->
                 isNativeTtsReady = status == TextToSpeech.SUCCESS
                 if (isNativeTtsReady) {
+                    try {
+                        nativeTts?.setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build()
+                        )
+                    } catch (_: Exception) {
+                        // ignore on older OEM TTS implementations
+                    }
                     nativeTts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) {
                             runOnUiThread {
@@ -1013,6 +1023,43 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun isAndroidMaleVoiceName(name: String): Boolean {
+        val n = name.lowercase(Locale.ROOT)
+        if (n.contains("female") || n.contains("-f-")) return false
+        return n.contains("male") ||
+            n.contains("-m-") ||
+            n.contains("hid") ||
+            n.contains("hie") ||
+            n.contains("hif") ||
+            n.contains("him") ||
+            n.contains("end") ||
+            n.contains("ene") ||
+            n.contains("enf") ||
+            n.contains("inm") ||
+            n.contains("ahp") ||
+            n.contains("madhur") ||
+            n.contains("prabhat") ||
+            n.contains("ravi") ||
+            n.contains("hemant")
+    }
+
+    private fun isAndroidFemaleVoiceName(name: String): Boolean {
+        val n = name.lowercase(Locale.ROOT)
+        return n.contains("female") ||
+            n.contains("-f-") ||
+            n.contains("hia") ||
+            n.contains("hic") ||
+            n.contains("hig") ||
+            n.contains("ena") ||
+            n.contains("enc") ||
+            n.contains("inf") ||
+            n.contains("swara") ||
+            n.contains("neerja") ||
+            n.contains("heera") ||
+            n.contains("kalpana") ||
+            n.contains("veena")
+    }
+
     private fun speakNativeOffline(
         text: String,
         langTag: String,
@@ -1032,35 +1079,58 @@ class MainActivity : AppCompatActivity() {
             if (langRes == TextToSpeech.LANG_MISSING_DATA || langRes == TextToSpeech.LANG_NOT_SUPPORTED) {
                 tts.setLanguage(Locale.US)
             }
-            // Prefer matching gender voice offline when installed on Android device
+            // Strictly pick matching gender voice on Android (prefer offline, then online Google TTS voices)
+            var matchedExplicitGender = false
             val voices = tts.voices
             if (voices != null && voices.isNotEmpty()) {
-                val langPrefix = locale.language.lowercase()
-                val preferred = voices.firstOrNull { v ->
-                    !v.isNetworkConnectionRequired &&
-                        v.locale.language.lowercase() == langPrefix &&
-                        if (isFemale) {
-                            v.name.contains("female", ignoreCase = true) ||
-                                v.name.contains("-f-", ignoreCase = true) ||
-                                v.name.contains("hie", ignoreCase = true) ||
-                                v.name.contains("hid", ignoreCase = true)
-                        } else {
-                            v.name.contains("male", ignoreCase = true) ||
-                                v.name.contains("-m-", ignoreCase = true) ||
-                                v.name.contains("hif", ignoreCase = true) ||
-                                v.name.contains("hid", ignoreCase = true) ||
-                                v.name.contains("him", ignoreCase = true) ||
-                                v.name.contains("inm", ignoreCase = true) ||
-                                v.name.contains("madhur", ignoreCase = true) ||
-                                v.name.contains("prabhat", ignoreCase = true)
-                        }
+                val langPrefix = locale.language.lowercase(Locale.ROOT)
+                val matchesGender: (android.speech.tts.Voice) -> Boolean = { v ->
+                    if (isFemale) isAndroidFemaleVoiceName(v.name) else isAndroidMaleVoiceName(v.name)
                 }
+                val preferred =
+                    voices.firstOrNull { v ->
+                        !v.isNetworkConnectionRequired &&
+                            v.locale.language.lowercase(Locale.ROOT) == langPrefix &&
+                            matchesGender(v)
+                    }
+                        ?: voices.firstOrNull { v ->
+                            v.locale.language.lowercase(Locale.ROOT) == langPrefix &&
+                                matchesGender(v)
+                        }
+                        ?: if (!isFemale) {
+                            voices.firstOrNull { v ->
+                                (v.locale.language.lowercase(Locale.ROOT) == "hi" ||
+                                    (v.locale.language.lowercase(Locale.ROOT) == "en" &&
+                                        v.locale.country.equals("IN", ignoreCase = true))) &&
+                                    isAndroidMaleVoiceName(v.name)
+                            }
+                        } else {
+                            null
+                        }
+
                 if (preferred != null) {
                     tts.voice = preferred
+                    matchedExplicitGender = true
+                } else if (!isFemale) {
+                    // Fallback: pick any non-female voice for the target language
+                    val nonFemale = voices.firstOrNull { v ->
+                        v.locale.language.lowercase(Locale.ROOT) == langPrefix &&
+                            !isAndroidFemaleVoiceName(v.name)
+                    }
+                    if (nonFemale != null) {
+                        tts.voice = nonFemale
+                    }
                 }
             }
             tts.setSpeechRate(rate.coerceIn(0.6f, 1.6f))
-            val tunedPitch = if (isFemale) (pitch * 1.08f).coerceIn(0.85f, 1.35f) else (pitch * 0.85f).coerceIn(0.65f, 1.1f)
+            val tunedPitch = if (isFemale) {
+                (pitch * 1.08f).coerceIn(0.88f, 1.32f)
+            } else if (matchedExplicitGender) {
+                (pitch * 0.88f).coerceIn(0.72f, 1.02f)
+            } else {
+                // Deepen fallback voice clearly when device lacks an explicit male Hindi voice pack
+                (pitch * 0.72f).coerceIn(0.58f, 0.78f)
+            }
             tts.setPitch(tunedPitch)
             val utteranceId = "nova_offline_${System.currentTimeMillis()}"
             tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId) == TextToSpeech.SUCCESS

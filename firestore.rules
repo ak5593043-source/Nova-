@@ -13,7 +13,9 @@ service cloud.firestore {
     }
 
     function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn()
+        && 'email_verified' in request.auth.token
+        && request.auth.token.email_verified == true;
     }
 
     function isOwner(userId) {
@@ -32,76 +34,22 @@ service cloud.firestore {
       return resource.data;
     }
 
-    function isValidTheme(val) {
-      return val is string && val.size() <= 10 && val in ['light', 'dark', 'system'];
+    function isStr(val, maxLen) {
+      return val is string && val.size() <= maxLen;
     }
 
-    function isValidAccentColor(val) {
-      return val is string && val.size() <= 20 && val in [
-        'teal', 'rose', 'violet', 'ocean', 'emerald', 'amber',
-        'coral', 'indigo', 'fuchsia', 'crimson', 'cyan', 'gold',
-        'electric-blue', 'magenta', 'lime', 'sky',
-        'aurora-mix', 'sunset-mix', 'neon-mix', 'ocean-prism', 'crimson-gold', 'cosmic-mix',
-        'gemini-aura', 'northern-lights', 'berry-blaze', 'solar-flare'
-      ];
-    }
-
-    function isValidLanguage(val) {
-      return val is string && val.size() <= 16 && val in ['auto', 'en', 'hi', 'hinglish'];
-    }
-
-    function isValidRoutingMode(val) {
-      return val is string && val.size() <= 16 && val in ['auto', 'manual'];
-    }
-
-    function isValidReasoningMode(val) {
-      return val is string && val.size() <= 16 && val in ['fast', 'balanced', 'thinking', 'emotional', 'pro'];
-    }
-
-    function isValidProvider(val) {
-      return val is string && val.size() <= 20 && val in ['auto', 'groq', 'pollinations', 'nvidia', 'mistral', 'huggingface', 'gemini', 'sambanova', 'cerebras', 'openrouter', 'custom'];
-    }
-
-    function isValidResponseLength(val) {
-      return val is string && val.size() <= 16 && val in ['concise', 'balanced', 'detailed'];
-    }
-
-    function isValidResponseStyle(val) {
-      return val is string && val.size() <= 16 && val in ['casual', 'balanced', 'formal'];
-    }
-
-    function isValidLearningPref(val) {
-      return val is string && val.size() <= 24 && val in ['step-by-step', 'examples', 'deep-theory', 'quick-summary'];
+    function isValidNumRange(val, minVal, maxVal) {
+      return val is number && val >= minVal && val <= maxVal;
     }
 
     function isValidMemoryCategory(val) {
       return val is string && val.size() <= 20 && val in ['preference', 'style', 'instruction', 'project', 'fact'];
     }
 
-    function isValidCharacter(val) {
-      return val is string && val.size() <= 24 && val in ['jarvis-male', 'jarvis-female'];
-    }
-
-    function isValidVoiceTone(val) {
-      return val is string && val.size() <= 32 && val in ['nova-studio', 'nova-expressive', 'nova-calm'];
-    }
-
-    function isValidEmotionalTone(val) {
-      return val is string && val.size() <= 20 && val in ['empathetic', 'happy', 'calm', 'curious', 'focused', 'excited', 'cheerful', 'poetic'];
-    }
-
-    function isValidAddressUserAs(val) {
-      return val is string && val.size() <= 8 && val in ['name', 'sir'];
-    }
-
-    function isValidAppMode(val) {
-      return val is string && val.size() <= 16 && val in ['chat', 'conversation'];
-    }
-
     function isValidMemoriesList(listVal) {
       return listVal is list
         && listVal.size() <= 200
-        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= 20000));
+        && (listVal.size() == 0 || isStr(listVal[0], 20000));
     }
 
     function isValidMessagesList(listVal) {
@@ -110,86 +58,126 @@ service cloud.firestore {
         && (listVal.size() == 0 || listVal[0] is map);
     }
 
-    // 3. Validation Blueprint: UserProfile
-    function isValidUserProfile(data, userId) {
-      return data.keys().hasAll([
+    function allowedUserProfileKeys() {
+      return [
+        'uid', 'displayName', 'email', 'photoURL',
+        'theme', 'accentColor', 'language', 'model',
+        'routingMode', 'reasoningMode', 'preferredProvider',
+        'responseLength', 'responseStyle', 'learningPreference',
+        'memoryEnabled', 'reducedMotion', 'showProviderSwitchNotice',
+        'activeCharacter', 'maleVoiceURI', 'femaleVoiceURI',
+        'voiceTone', 'voiceRate', 'voiceVolume',
+        'autoSpeak', 'webSearchDefault', 'customInstructions',
+        'memories', 'emotionalMode', 'emotionalTone',
+        'addressUserAs', 'appMode', 'offlineMode',
+        'chatLockPinHash', 'chatLockSecurityQuestion', 'chatLockSecurityAnswerHash',
+        'createdAt', 'updatedAt'
+      ];
+    }
+
+    // 3. Validation Blueprint: UserProfile (expression-optimized to stay well below Firestore's 1,000-expression cap)
+    function isValidUserProfile(data, userId, allowed) {
+      let keys = data.keys();
+      return keys.hasAll([
           'uid', 'email', 'displayName', 'theme', 'accentColor',
           'emotionalMode', 'createdAt', 'updatedAt'
         ])
-        && data.keys().hasOnly([
-          'uid', 'displayName', 'email', 'photoURL',
-          'theme', 'accentColor', 'language', 'model',
-          'routingMode', 'reasoningMode', 'preferredProvider',
-          'responseLength', 'responseStyle', 'learningPreference',
-          'memoryEnabled', 'reducedMotion', 'showProviderSwitchNotice',
-          'activeCharacter', 'maleVoiceURI', 'femaleVoiceURI',
-          'voiceTone', 'voiceRate', 'voiceVolume',
-          'autoSpeak', 'webSearchDefault', 'customInstructions',
-          'memories', 'emotionalMode', 'emotionalTone',
-          'addressUserAs', 'appMode', 'offlineMode',
-          'chatLockPinHash', 'chatLockSecurityQuestion', 'chatLockSecurityAnswerHash',
-          'createdAt', 'updatedAt'
-        ])
-        && isValidId(data.uid)
+        && keys.hasOnly(allowed)
         && data.uid == request.auth.uid
         && data.uid == userId
-        && data.displayName is string && data.displayName.size() <= 120
-        && data.email is string && data.email.size() <= 254
-        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 1000))
-        && isValidTheme(data.theme)
-        && isValidAccentColor(data.accentColor)
-        && (!('language' in data) || isValidLanguage(data.language))
-        && (!('model' in data) || (data.model is string && data.model.size() <= 100))
-        && (!('routingMode' in data) || isValidRoutingMode(data.routingMode))
-        && (!('reasoningMode' in data) || isValidReasoningMode(data.reasoningMode))
-        && (!('preferredProvider' in data) || isValidProvider(data.preferredProvider))
-        && (!('responseLength' in data) || isValidResponseLength(data.responseLength))
-        && (!('responseStyle' in data) || isValidResponseStyle(data.responseStyle))
-        && (!('learningPreference' in data) || isValidLearningPref(data.learningPreference))
-        && (!('memoryEnabled' in data) || data.memoryEnabled is bool)
-        && (!('reducedMotion' in data) || data.reducedMotion is bool)
-        && (!('showProviderSwitchNotice' in data) || data.showProviderSwitchNotice is bool)
-        && (!('activeCharacter' in data) || isValidCharacter(data.activeCharacter))
-        && (!('maleVoiceURI' in data) || (data.maleVoiceURI is string && data.maleVoiceURI.size() <= 120))
-        && (!('femaleVoiceURI' in data) || (data.femaleVoiceURI is string && data.femaleVoiceURI.size() <= 120))
-        && (!('voiceTone' in data) || isValidVoiceTone(data.voiceTone))
-        && (!('voiceRate' in data) || (data.voiceRate is number && data.voiceRate >= 0.5 && data.voiceRate <= 2.0))
-        && (!('voiceVolume' in data) || (data.voiceVolume is number && data.voiceVolume >= 0.0 && data.voiceVolume <= 1.0))
-        && (!('autoSpeak' in data) || data.autoSpeak is bool)
-        && (!('webSearchDefault' in data) || data.webSearchDefault is bool)
-        && (!('customInstructions' in data) || (data.customInstructions is string && data.customInstructions.size() <= 50000))
-        && (!('memories' in data) || isValidMemoriesList(data.memories))
+        && isStr(data.displayName, 120)
+        && isStr(data.email, 254)
+        && isStr(data.get('photoURL', ''), 1000)
+        && data.theme in ['light', 'dark', 'system']
+        && data.accentColor in [
+          'teal', 'rose', 'violet', 'ocean', 'emerald', 'amber',
+          'coral', 'indigo', 'fuchsia', 'crimson', 'cyan', 'gold',
+          'electric-blue', 'magenta', 'lime', 'sky',
+          'aurora-mix', 'sunset-mix', 'neon-mix', 'ocean-prism', 'crimson-gold', 'cosmic-mix',
+          'gemini-aura', 'northern-lights', 'berry-blaze', 'solar-flare'
+        ]
+        && data.get('language', 'auto') in ['auto', 'en', 'hi', 'hinglish']
+        && isStr(data.get('model', ''), 100)
+        && data.get('routingMode', 'auto') in ['auto', 'manual']
+        && data.get('reasoningMode', 'balanced') in ['fast', 'balanced', 'thinking', 'emotional', 'pro']
+        && data.get('preferredProvider', 'auto') in [
+          'auto', 'groq', 'pollinations', 'nvidia', 'mistral',
+          'huggingface', 'gemini', 'sambanova', 'cerebras', 'openrouter', 'custom'
+        ]
+        && data.get('responseLength', 'balanced') in ['concise', 'balanced', 'detailed']
+        && data.get('responseStyle', 'balanced') in ['casual', 'balanced', 'formal']
+        && data.get('learningPreference', 'step-by-step') in ['step-by-step', 'examples', 'deep-theory', 'quick-summary']
+        && data.get('memoryEnabled', true) is bool
+        && data.get('reducedMotion', false) is bool
+        && data.get('showProviderSwitchNotice', true) is bool
+        && data.get('activeCharacter', 'jarvis-female') in ['jarvis-male', 'jarvis-female']
+        && isStr(data.get('maleVoiceURI', ''), 120)
+        && isStr(data.get('femaleVoiceURI', ''), 120)
+        && data.get('voiceTone', 'nova-studio') in ['nova-studio', 'nova-expressive', 'nova-calm']
+        && isValidNumRange(data.get('voiceRate', 1.0), 0.5, 2.0)
+        && isValidNumRange(data.get('voiceVolume', 1.0), 0.0, 1.0)
+        && data.get('autoSpeak', false) is bool
+        && data.get('webSearchDefault', false) is bool
+        && isStr(data.get('customInstructions', ''), 50000)
+        && isValidMemoriesList(data.get('memories', []))
         && data.emotionalMode is bool
-        && (!('emotionalTone' in data) || isValidEmotionalTone(data.emotionalTone))
-        && (!('addressUserAs' in data) || isValidAddressUserAs(data.addressUserAs))
-        && (!('appMode' in data) || isValidAppMode(data.appMode))
-        && (!('offlineMode' in data) || data.offlineMode is bool)
-        && (!('chatLockPinHash' in data) || (data.chatLockPinHash is string && data.chatLockPinHash.size() <= 64))
-        && (!('chatLockSecurityQuestion' in data) || (data.chatLockSecurityQuestion is string && data.chatLockSecurityQuestion.size() <= 200))
-        && (!('chatLockSecurityAnswerHash' in data) || (data.chatLockSecurityAnswerHash is string && data.chatLockSecurityAnswerHash.size() <= 64))
+        && data.get('emotionalTone', 'empathetic') in [
+          'empathetic', 'happy', 'calm', 'curious', 'focused', 'excited', 'cheerful', 'poetic'
+        ]
+        && data.get('addressUserAs', 'name') in ['name', 'sir']
+        && data.get('appMode', 'chat') in ['chat', 'conversation']
+        && data.get('offlineMode', false) is bool
+        && isStr(data.get('chatLockPinHash', ''), 64)
+        && isStr(data.get('chatLockSecurityQuestion', ''), 200)
+        && isStr(data.get('chatLockSecurityAnswerHash', ''), 64)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
+    function isValidUserProfileUpdate(userId) {
+      let data = request.resource.data;
+      let prev = resource.data;
+      let diff = data.diff(prev);
+      let allowed = allowedUserProfileKeys();
+      return isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(data, userId, allowed)
+        && (
+          ('createdAt' in prev && prev.createdAt is timestamp && data.createdAt == prev.createdAt)
+          || ((!('createdAt' in prev) || !(prev.createdAt is timestamp)) && data.createdAt == request.time)
+        )
+        && data.updatedAt == request.time
+        && (
+          // Action 1: Update Profile, AI Routing, Personalization & Preferences (uid & createdAt immutability enforced above)
+          diff.affectedKeys().hasOnly(allowed)
+          ||
+          // Action 2: Clean Schema Self-Healing (removes deprecated legacy fields while strictly validating full target schema)
+          (
+            diff.addedKeys().hasOnly(allowed)
+            && diff.changedKeys().hasOnly(allowed)
+          )
+        );
+    }
+
     // 4. Validation Blueprint: CloudConversation
     function isValidConversation(data, userId, conversationId) {
-      return data.keys().hasAll([
+      let keys = data.keys();
+      return keys.hasAll([
           'id', 'userId', 'title', 'locked', 'archived',
           'messages', 'clientCreatedAt', 'clientUpdatedAt',
           'createdAt', 'updatedAt'
         ])
-        && data.keys().hasOnly([
+        && keys.hasOnly([
           'id', 'userId', 'title', 'model', 'locked', 'archived',
           'messages', 'clientCreatedAt', 'clientUpdatedAt',
           'createdAt', 'updatedAt'
         ])
-        && isValidId(data.id)
         && data.id == conversationId
-        && isValidId(data.userId)
         && data.userId == request.auth.uid
         && data.userId == userId
-        && data.title is string && data.title.size() <= 160
-        && (!('model' in data) || (data.model is string && data.model.size() <= 100))
+        && isStr(data.title, 160)
+        && isStr(data.get('model', ''), 100)
         && data.locked is bool
         && data.archived is bool
         && isValidMessagesList(data.messages)
@@ -201,23 +189,22 @@ service cloud.firestore {
 
     // 5. Validation Blueprint: SmartMemory
     function isValidSmartMemory(data, userId, memoryId) {
-      return data.keys().hasAll([
+      let keys = data.keys();
+      return keys.hasAll([
           'id', 'userId', 'content', 'category', 'pinned',
           'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
         ])
-        && data.keys().hasOnly([
+        && keys.hasOnly([
           'id', 'userId', 'content', 'category', 'pinned', 'autoExtracted',
           'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
         ])
-        && isValidId(data.id)
         && data.id == memoryId
-        && isValidId(data.userId)
         && data.userId == request.auth.uid
         && data.userId == userId
         && data.content is string && data.content.size() >= 1 && data.content.size() <= 20000
         && isValidMemoryCategory(data.category)
         && data.pinned is bool
-        && (!('autoExtracted' in data) || data.autoExtracted is bool)
+        && data.get('autoExtracted', false) is bool
         && data.clientCreatedAt is number && data.clientCreatedAt >= 0
         && data.clientUpdatedAt is number && data.clientUpdatedAt >= 0
         && data.createdAt is timestamp
@@ -233,69 +220,11 @@ service cloud.firestore {
       allow create: if isVerifiedUser()
         && isValidId(userId)
         && isOwner(userId)
-        && isValidUserProfile(incoming(), userId)
+        && isValidUserProfile(incoming(), userId, allowedUserProfileKeys())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if isVerifiedUser()
-        && isValidId(userId)
-        && isOwner(userId)
-        && isValidUserProfile(incoming(), userId)
-        && (!('uid' in existing()) || !(existing().uid is string) || existing().uid == '' || incoming().uid == existing().uid)
-        && (
-          ('createdAt' in existing() && existing().createdAt is timestamp && incoming().createdAt == existing().createdAt)
-          || ((!('createdAt' in existing()) || !(existing().createdAt is timestamp)) && incoming().createdAt == request.time)
-        )
-        && incoming().updatedAt == request.time
-        && (
-          // Action 1: Update Profile, AI Routing, Personalization & Preferences
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'displayName', 'email', 'photoURL',
-            'theme', 'accentColor', 'language', 'model',
-            'routingMode', 'reasoningMode', 'preferredProvider',
-            'responseLength', 'responseStyle', 'learningPreference',
-            'memoryEnabled', 'reducedMotion', 'showProviderSwitchNotice',
-            'activeCharacter', 'maleVoiceURI', 'femaleVoiceURI',
-            'voiceTone', 'voiceRate', 'voiceVolume',
-            'autoSpeak', 'webSearchDefault', 'customInstructions',
-            'memories', 'emotionalMode', 'emotionalTone',
-            'addressUserAs', 'appMode', 'offlineMode',
-            'chatLockPinHash', 'chatLockSecurityQuestion', 'chatLockSecurityAnswerHash',
-            'updatedAt'
-          ])
-          ||
-          // Action 2: Clean Schema Self-Healing (removes deprecated legacy fields while strictly validating full target schema)
-          (
-            incoming().diff(existing()).addedKeys().hasOnly([
-              'uid', 'displayName', 'email', 'photoURL',
-              'theme', 'accentColor', 'language', 'model',
-              'routingMode', 'reasoningMode', 'preferredProvider',
-              'responseLength', 'responseStyle', 'learningPreference',
-              'memoryEnabled', 'reducedMotion', 'showProviderSwitchNotice',
-              'activeCharacter', 'maleVoiceURI', 'femaleVoiceURI',
-              'voiceTone', 'voiceRate', 'voiceVolume',
-              'autoSpeak', 'webSearchDefault', 'customInstructions',
-              'memories', 'emotionalMode', 'emotionalTone',
-              'addressUserAs', 'appMode', 'offlineMode',
-              'chatLockPinHash', 'chatLockSecurityQuestion', 'chatLockSecurityAnswerHash',
-              'createdAt', 'updatedAt'
-            ])
-            && incoming().diff(existing()).changedKeys().hasOnly([
-              'uid', 'displayName', 'email', 'photoURL',
-              'theme', 'accentColor', 'language', 'model',
-              'routingMode', 'reasoningMode', 'preferredProvider',
-              'responseLength', 'responseStyle', 'learningPreference',
-              'memoryEnabled', 'reducedMotion', 'showProviderSwitchNotice',
-              'activeCharacter', 'maleVoiceURI', 'femaleVoiceURI',
-              'voiceTone', 'voiceRate', 'voiceVolume',
-              'autoSpeak', 'webSearchDefault', 'customInstructions',
-              'memories', 'emotionalMode', 'emotionalTone',
-              'addressUserAs', 'appMode', 'offlineMode',
-              'chatLockPinHash', 'chatLockSecurityQuestion', 'chatLockSecurityAnswerHash',
-              'createdAt', 'updatedAt'
-            ])
-          )
-        );
+      allow update: if isValidUserProfileUpdate(userId);
 
       allow delete: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
 

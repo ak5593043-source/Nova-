@@ -18,10 +18,16 @@ const VALID_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 const ALLOWED_USER_KEYS = new Set([
   'uid', 'displayName', 'email', 'photoURL',
   'theme', 'accentColor', 'language', 'model',
+  'routingMode', 'reasoningMode', 'preferredProvider',
+  'responseLength', 'responseStyle', 'learningPreference',
+  'memoryEnabled', 'reducedMotion', 'showProviderSwitchNotice',
+  'activeCharacter', 'maleVoiceURI', 'femaleVoiceURI',
   'voiceTone', 'voiceRate', 'voiceVolume',
   'autoSpeak', 'webSearchDefault', 'customInstructions',
   'memories', 'emotionalMode', 'emotionalTone',
-  'chatLockPinHash', 'createdAt', 'updatedAt',
+  'addressUserAs', 'appMode', 'offlineMode',
+  'chatLockPinHash', 'chatLockSecurityQuestion', 'chatLockSecurityAnswerHash',
+  'createdAt', 'updatedAt',
 ]);
 const REQUIRED_USER_KEYS = [
   'uid', 'email', 'displayName', 'theme', 'accentColor',

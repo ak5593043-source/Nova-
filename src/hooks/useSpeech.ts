@@ -92,6 +92,26 @@ function resolveRequestedVoiceURI(characterId: CharacterId, requestedURI?: strin
   return 'elevenlabs:RDWdsTU6N02BFftbIEAp';
 }
 
+function isServerTtsGenderMismatch(characterId: CharacterId, data: any): boolean {
+  const isMaleRequested = characterId === 'jarvis-male';
+  const serverGender = typeof data?.gender === 'string' ? data.gender.toLowerCase() : '';
+  if (isMaleRequested) {
+    if (serverGender === 'male') return false;
+    if (serverGender === 'female') return true;
+    const voiceLabel = String(data?.voice || '').trim();
+    if (!voiceLabel) return true;
+    if (/\b(nova|sweet|tara|ananya|swara|neerja|girl|female|kore|zephyr)\b/i.test(voiceLabel)) {
+      return true;
+    }
+    const confirmedMale = /\b(samar|arjun|kabir|aarav|boy|male|madhur|prabhat|charon|fenrir|puck|jarvis)\b/i.test(
+      voiceLabel
+    );
+    return !confirmedMale;
+  }
+  if (serverGender === 'male') return true;
+  return false;
+}
+
 export function useSpeech(options?: {
   language?: string;
   characterId?: CharacterId;
@@ -620,7 +640,7 @@ export function useSpeech(options?: {
               setActiveMessageId(null);
               if (onEnd) onEnd();
             };
-            setActiveVoiceName(isMale ? 'Jarvis · Device Voice' : 'Xenosh · Device Voice');
+            setActiveVoiceName(getVoiceDisplayLabel(activeChar, overrideVoiceURI || voiceURIRef.current));
             const started = bridge.speakOffline(text, langTag, rate, pitch, !isMale);
             if (started) {
               setPlaybackState('playing');
@@ -844,7 +864,7 @@ export function useSpeech(options?: {
           if (gen !== speechGenRef.current) {
             return { kind: 'skip' };
           }
-          if (data.success && data.audioBase64) {
+          if (data.success && data.audioBase64 && !isServerTtsGenderMismatch(activeChar, data)) {
             const format = data.format || 'audio/mpeg';
             return {
               kind: 'audio',
@@ -1077,7 +1097,7 @@ export function useSpeech(options?: {
           if (res.ok) {
             const data = await res.json();
             if (gen !== speechGenRef.current) return;
-            if (data.success && data.audioBase64) {
+            if (data.success && data.audioBase64 && !isServerTtsGenderMismatch(effectiveChar, data)) {
               const format = data.format || 'audio/mpeg';
               const audioSrc = `data:${format};base64,${data.audioBase64}`;
               if (audioRef.current) {
@@ -1098,7 +1118,7 @@ export function useSpeech(options?: {
                 setPlaybackState('playing');
                 return;
               }
-            } else if (data.fallbackToBrowser) {
+            } else if (data.fallbackToBrowser || isServerTtsGenderMismatch(effectiveChar, data)) {
               currentEndCallbackRef.current = null;
               speakWithBrowserNative(cleanText, detectedLang, onEnd, effectiveChar, resolvedVoiceURI);
               return;

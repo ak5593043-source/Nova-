@@ -59,7 +59,7 @@ export interface ProductCardItem {
 
 export interface UtilityFileOutput {
   id: string;
-  kind: 'photo' | 'pdf';
+  kind: 'photo' | 'pdf' | 'html' | 'document';
   filename: string;
   mimeType: string;
   dataUrl: string;

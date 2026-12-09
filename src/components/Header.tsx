@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import {
   Menu,
   SquarePen,
+  MessageCircleDashed,
   Zap,
   Sparkles,
   Brain,
@@ -22,6 +23,8 @@ interface HeaderProps {
   activeCharacter?: CharacterId;
   onSwitchCharacter?: (next: CharacterId) => void;
   chatTitle?: string;
+  isTemporaryChat?: boolean;
+  onToggleTemporaryChat?: () => void;
 }
 
 export const NOVA_MODE_OPTIONS: Array<{
@@ -83,15 +86,16 @@ export const NOVA_MODE_OPTIONS: Array<{
 /**
  * Clean Floating Three-Zone Header:
  * - Left: Menu drawer trigger (history, smart memory, account, settings).
- * - Center: "NOVA 2.1 Pro" selector dropdown containing all 5 real working modes:
- *   Fast, Balanced, Thinking, Emotional, and Pro.
- * - Right: New Chat trigger.
+ * - Center: "Xenosh 2.1 Pro" selector dropdown containing all 5 real working modes.
+ * - Right: Temporary Chat toggle + New Chat trigger.
  */
 const HeaderInner: React.FC<HeaderProps> = ({
   onNewChat,
   onOpenSidebar,
   reasoningMode = 'balanced',
   onChangeReasoningMode,
+  isTemporaryChat = false,
+  onToggleTemporaryChat,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -136,7 +140,7 @@ const HeaderInner: React.FC<HeaderProps> = ({
           className="relative flex h-[44px] w-full items-center justify-between gap-2"
         >
           {/* Left: Menu Drawer Trigger */}
-          <div className="flex items-center w-[42px] shrink-0">
+          <div className="flex items-center min-w-[42px] sm:w-[86px] shrink-0">
             <button
               type="button"
               data-testid="header-menu-btn"
@@ -149,7 +153,7 @@ const HeaderInner: React.FC<HeaderProps> = ({
             </button>
           </div>
 
-          {/* Center: NOVA 2.1 Pro Model & 5-Mode Selector Dropdown */}
+          {/* Center: Xenosh 2.1 Pro Model & 5-Mode Selector Dropdown */}
           <div ref={dropdownRef} className="relative pointer-events-auto flex justify-center min-w-0">
             <button
               type="button"
@@ -160,15 +164,15 @@ const HeaderInner: React.FC<HeaderProps> = ({
                 triggerHaptic(HAPTIC_PATTERNS.sendOrb);
                 setMenuOpen((prev) => !prev);
               }}
-              className="nova-header-glass nova-press inline-flex h-[40px] max-w-[calc(100vw-116px)] items-center gap-2 rounded-full pl-3.5 pr-3 text-[#18181B] dark:text-white hover:scale-[1.01] cursor-pointer"
+              className="nova-header-glass nova-press inline-flex h-[40px] max-w-[calc(100vw-152px)] items-center gap-1.5 sm:gap-2 rounded-full pl-3 pr-2.5 sm:pl-3.5 sm:pr-3 text-[#18181B] dark:text-white hover:scale-[1.01] cursor-pointer"
             >
-              <span className="text-[13.5px] sm:text-[14px] font-bold tracking-tight whitespace-nowrap">
+              <span className="text-[13px] sm:text-[14px] font-bold tracking-tight whitespace-nowrap truncate">
                 Xenosh 2.1 Pro
               </span>
 
               <span
                 data-testid="header-active-mode-badge"
-                className="inline-flex items-center gap-1 rounded-full bg-black/[0.06] dark:bg-white/[0.1] px-2 py-0.5 text-[11px] font-semibold text-[#3F3F46] dark:text-slate-200 whitespace-nowrap"
+                className="inline-flex items-center gap-1 rounded-full bg-black/[0.06] dark:bg-white/[0.1] px-2 py-0.5 text-[10.5px] sm:text-[11px] font-semibold text-[#3F3F46] dark:text-slate-200 whitespace-nowrap shrink-0"
               >
                 <ActiveIcon
                   className="h-3 w-3 shrink-0"
@@ -251,13 +255,33 @@ const HeaderInner: React.FC<HeaderProps> = ({
             )}
           </div>
 
-          {/* Right: New Chat Button */}
-          <div className="flex items-center justify-end w-[42px] shrink-0">
+          {/* Right: Temporary Chat Toggle + New Chat Button */}
+          <div className="flex items-center justify-end gap-1.5 shrink-0">
+            {onToggleTemporaryChat && (
+              <button
+                type="button"
+                data-testid="header-temp-chat-btn"
+                onClick={() => {
+                  triggerHaptic(HAPTIC_PATTERNS.sendOrb);
+                  onToggleTemporaryChat();
+                }}
+                aria-label={isTemporaryChat ? 'Exit temporary chat' : 'Start temporary chat'}
+                aria-pressed={isTemporaryChat}
+                title={isTemporaryChat ? 'Temporary Chat Active (Tap to exit)' : 'Temporary Chat'}
+                className={`nova-header-glass nova-press pointer-events-auto flex h-[40px] w-[40px] items-center justify-center rounded-full hover:scale-[1.03] cursor-pointer ${
+                  isTemporaryChat
+                    ? 'nova-temp-chat-btn-active nova-accent-text'
+                    : 'text-[#18181B] dark:text-white/95'
+                }`}
+              >
+                <MessageCircleDashed className="h-[18px] w-[18px]" strokeWidth={2} />
+              </button>
+            )}
             <button
               type="button"
               onClick={onNewChat}
-              aria-label="New conversation"
-              title="New Chat"
+              aria-label={isTemporaryChat ? 'Reset temporary chat' : 'New conversation'}
+              title={isTemporaryChat ? 'Clear Temporary Chat' : 'New Chat'}
               className="nova-header-glass nova-press pointer-events-auto flex h-[40px] w-[40px] items-center justify-center rounded-full text-[#18181B] dark:text-white/95 hover:scale-[1.03] cursor-pointer"
             >
               <SquarePen className="h-[17px] w-[17px]" strokeWidth={1.9} />
