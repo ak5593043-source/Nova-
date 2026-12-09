@@ -242,8 +242,8 @@ export function useTypewriterStream({
 
       const keepRunning = stillTyping || stillStreaming || stillCoolingDown;
 
-      // Commit React updates at 60fps (~16ms) while typing for snappy response feel
-      const commitInterval = stillTyping || advanced ? 16 : 36;
+      // Commit React updates at ~18fps (55ms) while typing so ReactMarkdown + KaTeX never freeze mobile CPUs
+      const commitInterval = stillTyping || advanced ? 55 : 95;
       if (frameNow - lastCommitTimeRef.current >= commitInterval || !keepRunning) {
         lastCommitTimeRef.current = frameNow;
         setRenderTick({

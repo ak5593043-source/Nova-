@@ -89,8 +89,8 @@ export function startMixedAccentCycle(
   const baseTertiary = hexToRgb(meta.tertiaryHex);
   const stops: RGB[] = [basePrimary, baseSecondary, baseTertiary];
 
-  const cycleDurationMs = 28000; // Serene 28-second slow liquid color shift
-  const minFrameIntervalMs = 180; // ~5.5fps (~1 RGB unit/tick) — zero visual stepping, 82% less style recalc
+  const cycleDurationMs = 36000; // Ultra-slow 36-second serene liquid color shift
+  const minFrameIntervalMs = 420; // ~2.4fps (~1 RGB step/tick) — silky slow morph with >92% less :root style recalc
   const startTime = performance.now();
   let lastAppliedAt = -minFrameIntervalMs;
   let userBusyUntil = 0;

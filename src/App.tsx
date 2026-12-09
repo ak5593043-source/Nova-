@@ -192,14 +192,13 @@ export default function App() {
     );
   }, [effectiveAccent, resolvedTheme, settings.reducedMotion]);
 
-  // Instagram DM-style scroll-reactive & per-message chromatic color engine (zero React re-renders)
+  // Lightweight scroll-reactive slow color shift strictly for visible user bubbles
   const instaScrollRef = useRef<InstaScrollController | null>(null);
   useEffect(() => {
     const container = chatContainerRef.current;
     if (!container) return;
     const ctrl = attachInstaMessageScrollEngine(
       container,
-      resolvedTheme === 'dark',
       Boolean(settings.reducedMotion)
     );
     instaScrollRef.current = ctrl;
@@ -209,7 +208,7 @@ export default function App() {
         instaScrollRef.current = null;
       }
     };
-  }, [resolvedTheme, settings.reducedMotion]);
+  }, [settings.reducedMotion]);
 
   // Multi-Device Cloud Sync + Strict Per-Account Workspace Isolation
   const activeAccountUidRef = useRef<string | null>(null);
@@ -579,7 +578,7 @@ export default function App() {
   latestUidRef.current = cloudUser?.uid ?? null;
 
   useEffect(() => {
-    const delayMs = isStreaming ? 900 : 120;
+    const delayMs = isStreaming ? 1600 : 350;
     const timer = window.setTimeout(() => {
       saveConversations(latestConversationsRef.current, latestUidRef.current);
     }, delayMs);
@@ -2505,9 +2504,7 @@ export default function App() {
           className={`nova-chat-bottom-fog ${
             isStreaming ? 'nova-chat-bottom-fog-working' : ''
           } pointer-events-none absolute inset-x-0 bottom-0 z-0 h-48 sm:h-56`}
-        >
-          <span className="nova-chat-bottom-fog-plume" />
-        </div>
+        />
 
         {/* Top Floating Header: Menu · Xenosh 2.1 Pro (5-Mode Dropdown) · Temporary Chat · New Chat */}
         <Header
