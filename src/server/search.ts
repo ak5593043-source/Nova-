@@ -68,7 +68,7 @@ const DEEP_RESEARCH_RE =
   /\b(deep\s*research|in[- ]depth\s*(?:research|analysis|report|study)|comprehensive\s*(?:research|report|analysis|comparison)|detailed\s*(?:research|report|market\s*analysis|comparison)|full\s*research\s+(?:on|about)|research\s+report\s+on|voter\s*(?:list|roll|id|portal)|electoral\s*(?:roll|list)|matdata\s*(?:suchi|soochi)|gram\s*panchayat\s*(?:voter|list)|government\s*(?:scheme|portal|record|notification|guideline|policy)|sarkari\s*(?:yojana|portal|result|vacancy)|pm\s*(?:kisan|awas|ujjwala|ayushman|vishwakarma)|scientific\s*(?:research|study|breakthrough)|clinical\s*trial|latest\s*(?:ai\s*model|llm|breakthrough|tech\s*trends)|compare\s+.+\s+(?:vs\.?|versus)\s+.+\s+(?:in\s+detail|comparison|pros\s+and\s+cons))\b|गहराई\s*से\s*रिसर्च|विस्तार\s*से\s*रिसर्च|मतदाता\s*सूची|वोटर\s*लिस्ट|सरकारी\s*योजना/i;
 
 const REALTIME_OR_TECH_FACT_RE =
-  /\b(weather|mausam|temperature\s+(?:in|of|at)|weather\s+forecast|live\s*score|match\s*score|cricket\s*score|who\s+won|winner\s+of|won\s+(?:the\s+)?(?:ipl|wpl|world\s*cup|t20|odi|champion|final|match|oscar|nobel|election|fifa|olympics)|(?:ipl|wpl|world\s*cup|icc|fifa|olympics|champions?\s*league)\s*(?:score|match|points?\s*table|schedule|winner|auction|final|202\d)|gold\s*(?:rate|price)|silver\s*(?:rate|price)|petrol\s*(?:rate|price)|diesel\s*(?:rate|price)|bitcoin\s*price|btc\s*price|eth\s*price|crypto\s*price|share\s*price|stock\s*price|nifty\s*50|sensex|exchange\s*rate|usd\s*to\s*inr|dollar\s*(?:rate|price)|aaj\s*ka\s*(?:mausam|rate|bhav|score)|who\s+is\s+(?:the\s+)?(?:current|present|new)?\s*[a-z]{2,}|kaun\s*(?:hai|hain)|kon\s*(?:hai|hain)|(?:pm|cm|ceo|president|captain|minister|governor|chairman|founder|owner|rich(?:est)?)\s+(?:kaun|kon|of)|latest\s+(?:iphone|samsung|android|ios|gpu|cpu|ai\s*model|release|update|version|movie|box\s*office|match|price|tech|technology|vacancy|notification|result|cutoff|syllabus|scheme|yojana)|(?:chatgpt|gpt-?\d|claude|gemini|deepseek|grok|llama|openai|anthropic|iphone\s*\d+|samsung\s*s\d+|oneplus\s*\d+|pixel\s*\d+|android\s*\d+|ios\s*\d+|rtx\s*\d+|tesla|spacex|isro|nasa|starlink)\b.{0,40}\b(?:release|launch|price|specs?|features?|update|available|model|version|aaya|aayi|hua|hui|kab|kya|news|latest)?|release\s*(?:date|hua|hui|hoga|kab)|launch\s*(?:date|hua|hui|hoga|kab)|price\s+of\s+|ka\s+price\s+kya\s+hai|kitne\s+ka\s+hai|how\s+much\s+does\s+.+\s+cost|exam\s*(?:date|dates|kab|result|admit\s*card|cutoff|cut\s*off|notification|form|time\s*table|timetable|schedule)|board\s*exam|date\s*sheet|datesheet|time\s*table|timetable|(?:10th|12th|inter|matric)\s*(?:ka\s*|ki\s*)?(?:exam|board|date|result|time\s*table)|admit\s*card|cut\s*off|result\s*(?:kab|date|out|declared|check)|kab\s*(?:aayega|aayegi|launch|release|hoga|hogi|hua|hui|hai|se\s*hai|shuru)|kisne\s*(?:jeeta|jita|banaya|launch|likha)|official\s*(?:website|site|portal|link)|download\s*link|specs?\s+of|specifications?\s+of|voice\s*id|eleven\s*labs?\s*(?:voice|id)|ifsc\s*code|pin\s*code|pincode|helpline\s*(?:number)?|customer\s*care\s*(?:number)?|toll\s*free|train\s*(?:number|time|timing|schedule|route|between)|flight\s*(?:time|status|fare)|recharge\s*plan|jio\s*plan|airtel\s*plan|vi\s*plan|bank\s*holiday|nearest\s+\w+|near\s+me|net\s*worth|headquarters?\s+of|population\s+of|capital\s+of|202[4-9]|203[0-5]|currently|right\s+now|as\s+of\s+today|abhi\s+(?:ka|ki|ke|kya|kitna)|is\s+saal|this\s+year|recently)\b|मौसम|आज\s*का\s*(?:भाव|मौसम|स्कोर)|सोने\s*का\s*भाव|लाइव\s*स्कोर|कीमत\s*क्या\s*है|कब\s*(?:आएगा|आएगी|होगा|होगी|हुआ|हुई|है|से\s*है)|किसने\s*जीता|कौन\s*(?:है|हैं)|रिजल्ट|एग्जाम\s*डेट|परीक्षा\s*कब|बोर्ड\s*एग्जाम|टाइम\s*टेबल|डेटशीट|ऑफिशियल\s*वेबसाइट|वॉइस\s*आईडी|पिन\s*कोड|हेल्पलाइन|रिलीज|लॉन्च/i;
+  /\b(weather|mausam|barish|baarish|rain|tapman|temperature\s+(?:in|of|at)?|weather\s+forecast|aqi|live\s*score|match\s*score|cricket\s*score|who\s+won|winner\s+of|won\s+(?:the\s+)?(?:ipl|wpl|world\s*cup|t20|odi|champion|final|match|oscar|nobel|election|fifa|olympics)|(?:ipl|wpl|world\s*cup|icc|fifa|olympics|champions?\s*league)\s*(?:score|match|points?\s*table|schedule|winner|auction|final|202\d)|gold\s*(?:rate|price)|silver\s*(?:rate|price)|sone\s*ka\s*(?:bhav|rate|daam|price)|sona\s*(?:bhav|rate|price)|chandi\s*ka\s*(?:bhav|rate|daam|price)|petrol\s*(?:rate|price|ka\s*bhav)|diesel\s*(?:rate|price|ka\s*bhav)|bitcoin\s*price|btc\s*price|eth\s*price|crypto\s*price|share\s*price|stock\s*price|nifty\s*50|sensex|exchange\s*rate|usd\s*to\s*inr|dollar\s*(?:rate|price)|aaj\s*ka\s*(?:mausam|rate|bhav|score|sone|sona|chandi|petrol)|who\s+is\s+(?:the\s+)?(?:current|present|new)?\s*[a-z]{2,}|kaun\s*(?:hai|hain)|kon\s*(?:hai|hain)|(?:pm|cm|ceo|cfo|cto|president|vice\s*president|prime\s*minister|chief\s*minister|mukhyamantri|pradhanmantri|rashtrapati|rajyapal|captain|coach|minister|governor|chairman|founder|co-?founder|owner|director|author|rich(?:est)?)\s+(?:kaun|kon|of|in)?|(?:sabse\s+(?:jyada|zyada|bada|badi|lamba|lambi|uncha|ameer|amir|chota|chhota|tez|mahanga|sasta|pehle|pahle))|most\s+(?:subscribed|followed|watched|populated|expensive|valuable)|richest\s+(?:person|man|woman)|world'?s?\s+(?:largest|longest|tallest|biggest|richest|fastest|most)|world\s*record|top\s+\d+\s+(?:richest|youtube|channels?|movies?|countries?|cities|players?|companies|stocks?)|total\s+(?:centuries|runs|wickets|goals|medals|trophies|subscribers|followers|states|districts|population)|kitne\s+(?:rajya|states?|jile|districts?|centuries|runs|wickets|goals|subscribers|followers|saal|years?|km|kilometer)|kitni\s+(?:age|umar|population|jansankhya|height|lambai|duri|distance|kimat|keemat)|age\s+of\s+|net\s*worth|headquarters?\s+of|population\s+of|jansankhya|capital\s+of|rajdhani|distance\s+between|latest\s+(?:iphone|samsung|android|ios|gpu|cpu|ai\s*model|release|update|version|movie|box\s*office|match|price|tech|technology|vacancy|notification|result|cutoff|syllabus|scheme|yojana)|(?:chatgpt|gpt-?\d|claude|gemini|deepseek|grok|llama|openai|anthropic|iphone\s*\d+|samsung\s*s\d+|oneplus\s*\d+|pixel\s*\d+|android\s*\d+|ios\s*\d+|rtx\s*\d+|tesla|spacex|isro|nasa|starlink)\b.{0,40}\b(?:release|launch|price|specs?|features?|update|available|model|version|aaya|aayi|hua|hui|kab|kya|news|latest)?|release\s*(?:date|hua|hui|hoga|kab)|launch\s*(?:date|hua|hui|hoga|kab)|price\s+(?:of|in)\s+|ka\s+price\s+(?:kya|kitna)|price\s+kitna\s+hai|kitne\s+ka\s+hai|kimat\s+kitni|how\s+much\s+does\s+.+\s+cost|exam\s*(?:date|dates|kab|result|admit\s*card|cutoff|cut\s*off|notification|form|time\s*table|timetable|schedule)|board\s*exam|date\s*sheet|datesheet|time\s*table|timetable|(?:10th|12th|inter|matric)\s*(?:ka\s*|ki\s*)?(?:exam|board|date|result|time\s*table)|admit\s*card|cut\s*off|result\s*(?:kab|date|out|declared|check)|kab\s*(?:aayega|aayegi|launch|release|hoga|hogi|hua|hui|hai|se\s*hai|shuru|bana|paida)|kisne\s*(?:jeeta|jita|banaya|banwaya|launch|likha|khoja|discover|invent)|official\s*(?:website|site|portal|link)|download\s*link|specs?\s+of|specifications?\s+of|voice\s*id|eleven\s*labs?\s*(?:voice|id)|ifsc\s*code|pin\s*code|pincode|helpline\s*(?:number)?|customer\s*care\s*(?:number)?|toll\s*free|train\s*(?:number|time|timing|schedule|route|between)?|(?:se|to)\s+[a-z]{3,}\s+train|flight\s*(?:time|status|fare)|recharge\s*plan|jio\s*plan|airtel\s*plan|vi\s*plan|bank\s*holiday|nearest\s+\w+|near\s+me|202[4-9]|203[0-5]|currently|right\s+now|as\s+of\s+today|abhi\s+(?:ka|ki|ke|kya|kitna)|is\s+saal|this\s+year|recently)\b|मौसम|बारिश|तापमान|आज\s*का\s*(?:भाव|मौसम|स्कोर)|सोने\s*का\s*भाव|चांदी\s*का\s*भाव|लाइव\s*स्कोर|कीमत\s*(?:क्या|कितनी)\s*है|कब\s*(?:आएगा|आएगी|होगा|होगी|हुआ|हुई|है|से\s*है)|किसने\s*(?:जीता|बनाया|खोजा|लिखा)|कौन\s*(?:है|हैं)|सबसे\s*(?:ज्यादा|बड़ा|बड़ी|अमीर|लंबा|ऊंचा)|कितने\s*(?:राज्य|जिले|शतक)|मुख्यमंत्री|प्रधानमंत्री|राष्ट्रपति|राज्यपाल|राजधानी|जनसंख्या|रिजल्ट|एग्जाम\s*डेट|परीक्षा\s*कब|बोर्ड\s*एग्जाम|टाइम\s*टेबल|डेटशीट|ऑफिशियल\s*वेबसाइट|वॉइस\s*आईडी|पिन\s*कोड|हेल्पलाइन|रिलीज|लॉन्च/i;
 
 const CASUAL_OR_PERSONAL_RE =
   /^(?:(?:hi+|hello+|hey+|hii+|namaste|namaskar|pranam|yo|bro|bhai|yaar|dost|nova|dear|good\s*(?:morning|afternoon|evening|night)|thanks?|thank\s*you|shukriya|dhanyavaad|ok|okay|thik\s*hai|theek\s*hai|accha|achha|bye+|good\s*bye|see\s*you|kaise\s*ho|kaisi\s*ho|kya\s*haal(?:\s*hai)?|kya\s*kar\s*rahi\s*ho|kya\s*kar\s*rahe\s*ho|how\s*are\s*you|what'?s\s*up|sup|who\s*are\s*you|tum\s*kaun\s*ho|aap\s*kaun\s*(?:ho|hain)|who\s*(?:created|made|built|developed)\s*you|tumhe\s*kisne\s*banaya|aapko\s*kisne\s*banaya|sab\s*thik|aur\s*batao|batao\s*na|hanji|haan|ji|hmm+|nice|cool|awesome|great)[\s?!.,]*)+$/i;
@@ -188,69 +188,243 @@ const QUERY_STOPWORDS = new Set([
   'the', 'is', 'are', 'was', 'were', 'in', 'of', 'to', 'for', 'on', 'at', 'by', 'from', 'with',
   'a', 'an', 'and', 'or', 'who', 'what', 'when', 'where', 'how', 'why', 'ka', 'ki', 'ke', 'ko',
   'me', 'mein', 'se', 'par', 'pe', 'hai', 'hain', 'kaun', 'kon', 'kya', 'kab', 'hua', 'hui',
-  'batao', 'please', 'tell', 'about',
+  'hoga', 'hogi', 'honge', 'batao', 'bata', 'bataiye', 'please', 'tell', 'about', 'kiske',
+  'kiska', 'kiski', 'kitna', 'kitne', 'kitni', 'aaj', 'abhi', 'wala', 'wali', 'wale', 'sabse',
+  'does', 'did', 'has', 'have', 'had', 'this', 'that', 'these', 'those', 'their', 'its', 'his',
+  'her', 'your', 'my', 'our', 'can', 'will', 'would', 'should', 'much', 'many', 'most', 'more',
 ]);
 
+const GENERIC_QUALIFIER_TERMS = new Set([
+  'today', 'latest', 'current', 'now', 'news', 'update', 'updates', 'live', 'online', 'official',
+  'facts', 'details', 'info', 'information', 'india', 'world', '2024', '2025', '2026', '2027',
+  'price', 'rate', 'date', 'dates', 'list', 'full', 'new', 'check', 'report', 'overview',
+]);
+
+const FOLLOWUP_PRONOUN_RE =
+  /\b(uska|uski|uske|unka|unki|unke|iska|iski|iske|inme|isme|usme|unhone|usne|wo|woh|ye|yeh|its|their|his|her|that|this|it)\b/i;
+
+const FOLLOWUP_FACT_ASK_RE =
+  /\b(price|rate|cost|kimat|keemat|daam|kitne\s*ka|kitna|kitni|kab|when|launch|release|date|age|umar|net\s*worth|founder|owner|ceo|winner|capital|population|specs?|specifications?|battery|camera|processor|mileage|review|height|weight|rank|ranking|records?|centuries|runs|wickets|goals|subscribers|followers|wife|husband|born|birth|death|headquarters?|official\s*website|train|distance|weather|mausam)\b/i;
+
+const CLICKBAIT_HEADLINE_RE =
+  /\b(check\s+(?:here|details|full\s+list|now)|know\s+(?:here|more|all\s+about)|read\s+more|click\s+here|all\s+you\s+need\s+to\s+know|everything\s+you\s+need\s+to\s+know|how\s+to\s+check|step[- ]by[- ]step\s+guide\s+to\s+check)\b|जानें\s+अपने\s+शहर|देखें\s+अपने\s+शहर|यहां\s+देखें|यहाँ\s+देखें|ऐसे\s+करें\s+चेक/i;
+
+const DYNAMIC_YEAR_QUERY_RE =
+  /\b(richest|most\s+subscribed|most\s+followed|chief\s+minister|prime\s+minister|governor|president|ceo|captain|coach|gold\s+rate|silver\s+rate|petrol|diesel|price\s+in\s+india|total\s+centuries|total\s+runs|total\s+wickets|total\s+goals|ranking|net\s+worth|current|latest|today|abhi|aaj|sone\s+ka\s+bhav|chandi\s+ka\s+bhav|sabse\s+ameer|sabse\s+jyada|sabse\s+zyada)\b/i;
+
 function extractQueryTerms(query: string): string[] {
-  return String(query || '')
+  const seen = new Set<string>();
+  const terms: string[] = [];
+  for (const w of String(query || '')
     .toLowerCase()
     .replace(/[^a-z0-9\u0900-\u097F\s-]/g, ' ')
-    .split(/\s+/)
-    .filter((w) => w.length >= 2 && !QUERY_STOPWORDS.has(w))
-    .slice(0, 10);
+    .split(/\s+/)) {
+    if (w.length < 2 || QUERY_STOPWORDS.has(w) || seen.has(w)) continue;
+    seen.add(w);
+    terms.push(w);
+    if (terms.length >= 12) break;
+  }
+  return terms;
+}
+
+/**
+ * Strips the `"Source: X · Published: Y · "` metadata wrapper added by RSS parsers
+ * so snippet richness and factual checks measure actual body text, not header boilerplate.
+ */
+function stripRssSnippetHeader(snippet: string): string {
+  return String(snippet || '')
+    .replace(/^Source:\s*[^·]+(?:·\s*Published:\s*[^·]+)?(?:·\s*)?/i, '')
+    .trim();
+}
+
+/**
+ * Resolves pronoun/anaphora follow-up queries (e.g. "uska price kitna hai?" after
+ * "iPhone 17 Pro Max ke features batao") into a self-contained search query using
+ * recent conversation turns so live engines never search bare pronouns.
+ */
+export function resolveFollowUpSearchQuery(
+  rawQuery: string,
+  recentMessages?: Array<{ role?: string; content?: string }>
+): { resolvedQuery: string; wasResolved: boolean; subject: string | null } {
+  const query = String(rawQuery || '').trim();
+  if (!query || !Array.isArray(recentMessages) || recentMessages.length === 0) {
+    return { resolvedQuery: query, wasResolved: false, subject: null };
+  }
+
+  const wordCount = query.split(/\s+/).filter(Boolean).length;
+  const hasPronoun = FOLLOWUP_PRONOUN_RE.test(query);
+  const looksLikeShortEllipsis = wordCount <= 6 && FOLLOWUP_FACT_ASK_RE.test(query);
+  if (!hasPronoun && !looksLikeShortEllipsis) {
+    return { resolvedQuery: query, wasResolved: false, subject: null };
+  }
+
+  // Already contains a clear multi-char proper entity (e.g. "iPhone 17 price kitna hai")?
+  const ownCoreTerms = extractQueryTerms(query).filter(
+    (t) => !GENERIC_QUALIFIER_TERMS.has(t) && !FOLLOWUP_FACT_ASK_RE.test(t) && !FOLLOWUP_PRONOUN_RE.test(t)
+  );
+  if (!hasPronoun && ownCoreTerms.length >= 2) {
+    return { resolvedQuery: query, wasResolved: false, subject: null };
+  }
+
+  // Find the most recent substantive user message prior to the current one
+  const candidates = recentMessages.slice(-8).reverse();
+  let subject: string | null = null;
+  for (const msg of candidates) {
+    const content = String(msg?.content || '').trim();
+    if (!content || content === query) continue;
+    if (msg.role === 'user') {
+      if (CASUAL_OR_PERSONAL_RE.test(content) || content.length < 4) continue;
+      // Strip trailing follow-up/conversational noise to isolate the topic phrase
+      const candidateClean = cleanSearchQuery(content)
+        .replace(/\b(features?|specs?|specifications?|details?|explain|karo|samjhao|about|ke\s*bare\s*me(?:in)?|kaun|kya|kab|kaise|kitna|kitne|kitni)\b/gi, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const words = candidateClean.split(/\s+/).filter((w) => w.length >= 2 && !FOLLOWUP_PRONOUN_RE.test(w));
+      if (words.length >= 1) {
+        subject = words.slice(0, 6).join(' ');
+        break;
+      }
+    }
+  }
+
+  if (!subject) {
+    return { resolvedQuery: query, wasResolved: false, subject: null };
+  }
+
+  // Avoid duplicating if the subject is already inside the query
+  if (query.toLowerCase().includes(subject.toLowerCase())) {
+    return { resolvedQuery: query, wasResolved: false, subject };
+  }
+
+  const strippedPronounQuery = query
+    .replace(/\b(uska|uski|uske|unka|unki|unke|iska|iski|iske|its|their|his|her)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  return {
+    resolvedQuery: `${subject} ${strippedPronounQuery || query}`.trim(),
+    wasResolved: true,
+    subject,
+  };
+}
+
+function parsePublishedTimestampMs(publishedAt?: string): number | null {
+  if (!publishedAt) return null;
+  const cleaned = publishedAt.replace(/\s+IST$/i, ' GMT+0530').trim();
+  const parsed = Date.parse(cleaned);
+  return Number.isFinite(parsed) ? parsed : null;
 }
 
 function scoreSourceAuthority(
   item: SearchResult,
   prioritizeOfficialGov = false,
-  queryTerms: string[] = []
+  queryTerms: string[] = [],
+  options: { wantsFresh?: boolean; explicitYear?: number | null } = {}
 ): number {
   const host = getHostname(item.url).toLowerCase();
   const sourceLower = String(item.source || '').toLowerCase();
   const titleLower = String(item.title || '').toLowerCase().trim();
-  const bodyLower = `${String(item.snippet || '')} ${String(item.extractedContent || '')}`.toLowerCase();
+  const rawBody = `${stripRssSnippetHeader(String(item.snippet || ''))} ${String(item.extractedContent || '')}`;
+  const bodyLower = rawBody.toLowerCase();
+  const urlLower = String(item.url || '').toLowerCase();
   let score = 0;
 
-  // 1. Relevance to the actual user query (highest priority so off-topic pages never outrank direct answers)
+  const coreTerms = queryTerms.filter((t) => !GENERIC_QUALIFIER_TERMS.has(t));
+  const effectiveTerms = coreTerms.length > 0 ? coreTerms : queryTerms;
+
+  // 1. Relevance to the actual user query (highest priority — off-topic pages MUST NOT outrank direct answers)
+  let titleMatches = 0;
+  let bodyMatches = 0;
+  let coreMatches = 0;
   if (queryTerms.length > 0) {
-    let titleMatches = 0;
-    let bodyMatches = 0;
     for (const term of queryTerms) {
-      if (titleLower.includes(term)) titleMatches += 1;
-      else if (bodyLower.includes(term)) bodyMatches += 1;
+      const inTitle = titleLower.includes(term);
+      const inBody = bodyLower.includes(term) || urlLower.includes(term);
+      if (inTitle) titleMatches += 1;
+      else if (inBody) bodyMatches += 1;
+      if ((inTitle || inBody) && coreTerms.includes(term)) {
+        coreMatches += 1;
+      }
     }
-    score += Math.min(48, titleMatches * 14);
-    score += Math.min(18, bodyMatches * 5);
+    score += Math.min(54, titleMatches * 15);
+    score += Math.min(20, bodyMatches * 6);
+
+    if (coreTerms.length > 0 && coreMatches === 0) {
+      // Hard penalty for completely off-topic results (prevents unrelated gov/wiki/news pages from ranking high)
+      score -= 55;
+    } else if (effectiveTerms.length >= 2 && titleMatches + bodyMatches === 0) {
+      score -= 50;
+    } else if (coreTerms.length >= 2) {
+      const coreRatio = coreMatches / coreTerms.length;
+      if (coreRatio >= 0.75) score += 18;
+      else if (coreRatio >= 0.5) score += 8;
+    }
 
     // Strong boost for exact entity page title match (e.g. "Elon Musk" over "Elon Musk controversy")
-    const joinedQuery = queryTerms.join(' ');
+    const joinedQuery = effectiveTerms.join(' ');
     if (titleLower === joinedQuery || titleLower === `${joinedQuery} — wikidata`) {
       score += 24;
     }
   }
 
-  // 2. Domain authority & editorial reliability
-  if (/\.(?:gov\.in|nic\.in|gov)$/i.test(host)) score += prioritizeOfficialGov ? 56 : 42;
-  else if (/\.(?:edu|edu\.in|ac\.in)$/i.test(host)) score += 24;
-  else if (/(?:eci\.gov\.in|ncert\.nic\.in|cbse\.gov\.in|isro\.gov\.in|nasa\.gov|who\.int|pib\.gov\.in)/i.test(host)) score += 48;
-  else if (
-    /(?:wikipedia\.org|wikidata\.org|reuters\.com|apnews\.com|bbc\.com|bbc\.co\.uk|thehindu\.com|indianexpress\.com|livemint\.com|hindustantimes\.com|timesofindia\.indiatimes\.com|ndtv\.com|espncricinfo\.com|cricbuzz\.com|arxiv\.org|nature\.com|science\.org|openai\.com|anthropic\.com|developers\.openai\.com|developer\.mozilla\.org|github\.com|stackoverflow\.com|arstechnica\.com|theverge\.com|techcrunch\.com)/i.test(
-      host
-    )
-  ) {
-    score += 18;
+  // 2. Domain authority & editorial reliability (only granted fully when on-topic!)
+  const isOnTopic = coreTerms.length === 0 || coreMatches > 0;
+  if (isOnTopic) {
+    if (/\.(?:gov\.in|nic\.in|gov)$/i.test(host)) score += prioritizeOfficialGov ? 52 : 36;
+    else if (/\.(?:edu|edu\.in|ac\.in)$/i.test(host)) score += 20;
+    else if (/(?:eci\.gov\.in|ncert\.nic\.in|cbse\.gov\.in|isro\.gov\.in|nasa\.gov|who\.int|pib\.gov\.in)/i.test(host)) score += 42;
+    else if (
+      /(?:reuters\.com|apnews\.com|bbc\.com|bbc\.co\.uk|thehindu\.com|indianexpress\.com|livemint\.com|hindustantimes\.com|timesofindia\.indiatimes\.com|ndtv\.com|espncricinfo\.com|cricbuzz\.com|arxiv\.org|nature\.com|science\.org|openai\.com|anthropic\.com|developers\.openai\.com|developer\.mozilla\.org|github\.com|stackoverflow\.com|arstechnica\.com|theverge\.com|techcrunch\.com|forbes\.com|bloomberg\.com|goodreturns\.in|moneycontrol\.com|economictimes\.indiatimes\.com|gsmarena\.com|91mobiles\.com)/i.test(
+        host
+      )
+    ) {
+      score += 18;
+    } else if (/(?:wikipedia\.org|wikidata\.org)/i.test(host)) {
+      // Wikipedia is great for encyclopedic / list queries, slightly lower than live news/price feeds for volatile live queries
+      const isListOrYearWiki = /\b(list of|202[4-9]|final|election)\b/i.test(titleLower);
+      score += options.wantsFresh && !isListOrYearWiki ? 6 : 16;
+    }
+
+    // Prefer direct readable URLs over opaque Google News redirect wrappers that can't be page-read
+    if (!/news\.google\.com\/rss\/articles|vertexaisearch\.cloud\.google\.com/i.test(urlLower)) {
+      score += 8;
+    }
   }
 
-  // 3. Recency, concrete date evidence & factual richness
-  const currentYear = new Date().getFullYear();
+  // 3. Recency, concrete date/number evidence & stale-article penalty
+  const now = new Date();
+  const currentYear = now.getFullYear();
   const nextYearStr = String(currentYear + 1);
   const currentYearStr = String(currentYear);
   const prevYearStr = String(currentYear - 1);
-  if (titleLower.includes(nextYearStr) || bodyLower.includes(nextYearStr)) score += 12;
-  else if (titleLower.includes(currentYearStr) || bodyLower.includes(currentYearStr)) score += 10;
-  else if (titleLower.includes(prevYearStr) || bodyLower.includes(prevYearStr)) score += 4;
+  const explicitYearStr = options.explicitYear ? String(options.explicitYear) : null;
 
-  // Strongly prefer snippets/titles that actually contain concrete dates/schedules over vague "check here" headlines
+  if (explicitYearStr) {
+    if (titleLower.includes(explicitYearStr)) score += 20;
+    else if (bodyLower.includes(explicitYearStr)) score += 10;
+  } else {
+    if (titleLower.includes(currentYearStr) || bodyLower.includes(currentYearStr)) score += 12;
+    else if (titleLower.includes(nextYearStr) || bodyLower.includes(nextYearStr)) score += 10;
+    else if (titleLower.includes(prevYearStr) || bodyLower.includes(prevYearStr)) score += 3;
+
+    // Penalize clearly stale pre-(currentYear - 1) articles on live/current queries
+    const staleYearMatch = `${titleLower} ${item.publishedAt || ''}`.match(/\b(201\d|202[0-4])\b/);
+    if (staleYearMatch && Number(staleYearMatch[1]) <= currentYear - 2 && options.wantsFresh !== false) {
+      score -= 22;
+    }
+  }
+
+  // Boost truly recent published timestamps (especially for live prices, scores, officeholders, rankings)
+  const pubMs = parsePublishedTimestampMs(item.publishedAt);
+  if (pubMs) {
+    const ageDays = (Date.now() - pubMs) / (1000 * 60 * 60 * 24);
+    if (ageDays >= -2 && ageDays <= 14) score += 16;
+    else if (ageDays > 14 && ageDays <= 90) score += 10;
+    else if (ageDays > 90 && ageDays <= 365) score += 4;
+    else if (ageDays > 450 && !explicitYearStr) score -= 14;
+  }
+
+  // Strongly prefer snippets/titles that actually contain concrete dates/schedules or numeric facts
   const hasConcreteDate =
     /\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}\b|\b\d{1,2}\s+(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/i.test(
       `${titleLower} ${bodyLower}`
@@ -259,31 +433,160 @@ function scoreSourceAuthority(
     /^(exam|date|dates|datesheet|timetable|schedule|result|board|12th|10th|release|launch|when|kab)$/i.test(t)
   );
   if (wantsDateOrSchedule && hasConcreteDate) {
-    score += 26;
+    score += 24;
   }
 
-  if (item.publishedAt) score += 6;
-  if (item.snippet && item.snippet.length >= 160) score += 8;
-  else if (item.snippet && item.snippet.length >= 70) score += 4;
-  if (item.extractedContent && item.extractedContent.length >= 200) score += 10;
+  // Concrete numerical / currency / count evidence boost (actual gold price, subscriber count, centuries, price)
+  const hasConcreteNumericAnswer =
+    /(?:₹|rs\.?|\$|usd|inr)\s*\d[\d,]*(?:\.\d+)?|\b\d[\d,.]*\s*(?:million|billion|crore|lakh|k\b|centuries|runs|wickets|goals|subscribers|followers|states|districts|gram|grams|10\s*g|tola|%|°c|km)\b/i.test(
+      rawBody
+    );
+  if (hasConcreteNumericAnswer && isOnTopic) {
+    score += 14;
+  }
+
+  // Penalize clickbait headlines that hide the actual number behind "Check details / जानें अपने शहर का रेट"
+  if (CLICKBAIT_HEADLINE_RE.test(`${titleLower} ${bodyLower}`) && !hasConcreteNumericAnswer && !item.extractedContent) {
+    score -= 14;
+  }
+
+  const substantiveLen = stripRssSnippetHeader(item.snippet || '').length;
+  if (substantiveLen >= 160) score += 8;
+  else if (substantiveLen >= 70) score += 4;
+  if (item.extractedContent && item.extractedContent.length >= 240) score += 14;
 
   // Penalize low-signal social/aggregator noise (including Google News RSS wrappers pointing to social posts)
+  const queryMentionsYoutube = queryTerms.some((t) => /^youtube$/i.test(t));
   if (
     /pinterest\.|quora\.com|facebook\.com|instagram\.com|tiktok\.com/i.test(host) ||
-    /^(facebook|instagram|tiktok|pinterest|quora|reddit)$/i.test(sourceLower)
+    /^(facebook|instagram|tiktok|pinterest|quora|reddit)$/i.test(sourceLower) ||
+    (!queryMentionsYoutube && (/youtube\.com|youtu\.be/i.test(host) || /^youtube$/i.test(sourceLower))) ||
+    (queryMentionsYoutube && /youtube\.com\/watch|youtu\.be/i.test(urlLower))
   ) {
-    score -= 26;
+    score -= 34;
   }
   return score;
+}
+
+/**
+ * Filters out clearly off-topic / spam search hits before ranking & injecting into the LLM prompt
+ * so unrelated articles (e.g. random YouTube vlogs or 1989 movie dialogues) never pollute factual answers.
+ */
+export function filterRelevantSearchResults(
+  items: SearchResult[],
+  queryTerms: string[],
+  options: { strict?: boolean } = {}
+): SearchResult[] {
+  if (items.length === 0) return [];
+  const coreTerms = queryTerms.filter((t) => !GENERIC_QUALIFIER_TERMS.has(t));
+  if (coreTerms.length === 0) return items;
+
+  const scored = items.map((item) => {
+    const host = getHostname(item.url).toLowerCase();
+    const sourceLower = String(item.source || '').toLowerCase();
+    const haystack = `${item.title || ''} ${stripRssSnippetHeader(item.snippet || '')} ${item.extractedContent || ''}`.toLowerCase();
+    let coreMatches = 0;
+    for (const term of coreTerms) {
+      if (haystack.includes(term)) coreMatches += 1;
+    }
+    const isSocialSpam =
+      /facebook\.com|instagram\.com|tiktok\.com|pinterest\./i.test(host) ||
+      /youtube\.com\/watch|youtu\.be/i.test(item.url) ||
+      /^(facebook|instagram|tiktok|pinterest|youtube)$/i.test(sourceLower);
+    return { item, coreMatches, isSocialSpam };
+  });
+
+  const minRequired = coreTerms.length >= 3 ? 2 : 1;
+  const strong = scored.filter((s) => s.coreMatches >= minRequired && !s.isSocialSpam);
+  if (strong.length >= 2) {
+    return strong.map((s) => s.item);
+  }
+
+  const relaxed = scored.filter((s) => s.coreMatches >= 1 && !s.isSocialSpam);
+  if (relaxed.length > 0) {
+    return relaxed.map((s) => s.item);
+  }
+
+  if (options.strict) {
+    return [];
+  }
+  return scored.filter((s) => !s.isSocialSpam).map((s) => s.item);
 }
 
 const CONCRETE_BOARD_RE =
   /\b(cbse|bseb|bihar\s*board|up\s*board|upmsp|icse|isc|cisce|rbse|rajasthan\s*board|mp\s*board|mpbse|maharashtra\s*board|msbshse|gseb|gujarat\s*board|jac|jharkhand\s*board|wbchse|west\s*bengal\s*board|chse|odisha\s*board|hbse|haryana\s*board|pseb|punjab\s*board|hbse|nios|tn\s*board|tamil\s*nadu\s*board|kseab|karnataka\s*board|kerala\s*board|ap\s*inter|ts\s*inter)\b/i;
 
 /**
+ * Translates common Hindi & Hinglish factual query phrases into crisp English search
+ * terms so live web search engines (DuckDuckGo, Wikipedia, Bing News, Tavily, Brave)
+ * return authoritative direct answers instead of off-topic Hinglish clickbait.
+ */
+export function translateHinglishSearchQuery(input: string): string {
+  let q = String(input || '').trim();
+  if (!q) return '';
+
+  const replacements: Array<[RegExp, string]> = [
+    // Commodity & daily rates
+    [/\b(?:aaj\s*ka\s*)?sone\s*ka\s*(?:bhav|rate|daam|price)\b|सोने\s*का\s*(?:आज\s*का\s*)?भाव/gi, 'gold rate today India 24k 22k per 10 grams'],
+    [/\b(?:aaj\s*ka\s*)?sona\s*(?:bhav|rate|price)\b/gi, 'gold rate today India 24k 22k per 10 grams'],
+    [/\b(?:aaj\s*ka\s*)?chandi\s*ka\s*(?:bhav|rate|daam|price)\b|चांदी\s*का\s*(?:आज\s*का\s*)?भाव/gi, 'silver rate today India per kg'],
+    [/\bpetrol\s*ka\s*(?:bhav|rate|price)\b/gi, 'petrol price today India'],
+    [/\bdiesel\s*ka\s*(?:bhav|rate|price)\b/gi, 'diesel price today India'],
+
+    // Superlatives & rankings
+    [/\b(?:duniya|vishwa)\s*(?:ka|ke|ki)?\s*sabse\s*(?:ameer|amir)\s*(?:aadmi|insaan|vyakti|person)?\b|दुनिया\s*का\s*सबसे\s*अमीर\s*(?:आदमी|व्यक्ति)?/gi, 'richest person in the world net worth'],
+    [/\b(?:bharat|india)\s*(?:ka|ke|ki)?\s*sabse\s*(?:ameer|amir)\s*(?:aadmi|insaan|vyakti|person)?\b|भारत\s*का\s*सबसे\s*अमीर/gi, 'richest person in India net worth'],
+    [/\bsabse\s*(?:ameer|amir)\s*(?:aadmi|insaan|vyakti)?\b|सबसे\s*अमीर/gi, 'richest person net worth'],
+    [/\byoutube\s*(?:par|pe|mein|me)?\s*sabse\s*(?:jyada|zyada)\s*subscribers?\b|यूट्यूब\s*पर\s*सबसे\s*ज्यादा\s*सब्सक्राइबर/gi, 'most subscribed YouTube channel worldwide'],
+    [/\bsabse\s*(?:jyada|zyada)\s*subscribers?\b/gi, 'most subscribed YouTube channel'],
+    [/\bsabse\s*(?:jyada|zyada)\s*followers?\b/gi, 'most followed account'],
+    [/\bsabse\s*(?:jyada|zyada)\b|सबसे\s*ज्यादा/gi, 'most highest'],
+    [/\bsabse\s*(?:bada|badi|bade)\b|सबसे\s*(?:बड़ा|बड़ी)/gi, 'largest biggest'],
+    [/\bsabse\s*(?:lamba|lambi)\b|सबसे\s*(?:लंबा|लंबी)/gi, 'longest'],
+    [/\bsabse\s*(?:uncha|unchi|ooncha)\b|सबसे\s*(?:ऊंचा|ऊंची)/gi, 'tallest highest'],
+    [/\bsabse\s*(?:chota|chhota|choti|chhoti)\b|सबसे\s*(?:छोटा|छोटी)/gi, 'smallest'],
+    [/\bsabse\s*tez\b|सबसे\s*तेज/gi, 'fastest'],
+
+    // Winners, creators, actions
+    [/\bkisne\s*(?:jeeta|jita)\b|किसने\s*जीता/gi, 'winner champion'],
+    [/\bkisne\s*(?:banaya|banwaya)\b|किसने\s*(?:बनाया|बनवाया)/gi, 'who built creator'],
+    [/\bkisne\s*(?:khoja|discover\s*kiya)\b|किसने\s*खोजा/gi, 'who discovered'],
+    [/\bkisne\s*likha\b|किसने\s*लिखा/gi, 'author who wrote'],
+    [/\bkab\s*(?:launch|release)\s*(?:hua|hui|hoga|hogi)\b/gi, 'release launch date'],
+    [/\bkab\s*(?:paida|janam)\s*(?:hue|hua|hui)\b/gi, 'date of birth age'],
+
+    // Officeholders, geography & stats
+    [/\bmukhyamantri\b|मुख्यमंत्री/gi, 'Chief Minister'],
+    [/\bpradhanmantri\b|प्रधानमंत्री/gi, 'Prime Minister'],
+    [/\brashtrapati\b|राष्ट्रपति/gi, 'President'],
+    [/\brajyapal\b|राज्यपाल/gi, 'Governor'],
+    [/\brajdhani\b|राजधानी/gi, 'capital'],
+    [/\bjansankhya\b|जनसंख्या/gi, 'population'],
+    [/\bkitne\s*rajya\b|कितने\s*राज्य/gi, 'how many states'],
+    [/\bkitne\s*(?:jile|zile|district)\b|कितने\s*जिले/gi, 'how many districts'],
+    [/\b(?:umar|age)\s*kitni\b/gi, 'age date of birth'],
+    [/\b(?:kimat|keemat|daam|kitne\s*ka)\b|कीमत/gi, 'price in India'],
+    [/\b(?:barish|baarish)\s*(?:hogi|hai|ka)?\b|बारिश/gi, 'rain weather forecast'],
+    [/\bmausam\b|मौसम/gi, 'weather forecast'],
+    [/\btapman\b|तापमान/gi, 'temperature weather'],
+    [/\bbharat\b|भारत/gi, 'India'],
+    [/\bduniya\b|दुनिया/gi, 'world'],
+    [/\b(?:ka\s*)?cm\b/gi, 'Chief Minister'],
+    [/\b(?:ka\s*)?pm\b/gi, 'Prime Minister'],
+    [/\bse\s+([a-z]{3,})\s+train\b/gi, 'to $1 trains schedule'],
+  ];
+
+  for (const [pattern, replacement] of replacements) {
+    q = q.replace(pattern, ` ${replacement} `);
+  }
+
+  return q.replace(/\s+/g, ' ').trim();
+}
+
+/**
  * Reformulates natural Hindi/Hinglish/English factual & exam-schedule queries into
  * precision English search queries with the correct upcoming academic/calendar year
- * so live web engines return exact verified dates instead of vague headlines.
+ * so live web engines return exact verified dates & facts instead of vague headlines.
  */
 export function buildAccurateSearchQueries(
   rawQuery: string,
@@ -306,17 +609,33 @@ export function buildAccurateSearchQueries(
       raw
     );
 
-  // Strip Hinglish question particles for clean English search engine indexing
-  const englishNormalized = base
-    .replace(/\b(ka|ki|ke|ko|me|mein|se|kab|kya|hai|hain|hoga|hogi|honge|hua|hui|aayega|aayegi|shuru|bataye|batao|bata)\b/gi, ' ')
+  // Translate Hinglish/Hindi factual phrases into crisp English first, then strip filler particles
+  const translated = translateHinglishSearchQuery(base);
+  const englishNormalized = translated
+    .replace(
+      /\b(ka|ki|ke|ko|me|mein|par|pe|se|kab|kya|hai|hain|hoga|hogi|honge|hua|hui|aayega|aayegi|shuru|bataye|batao|bata|kiske|kiska|kiski|kitna|kitne|kitni|kaun|kon|aadmi|insaan|wala|wali|wale)\b/gi,
+      ' '
+    )
     .replace(/\s+/g, ' ')
     .trim();
 
   if (!isExamDateQuery) {
-    const primaryQuery = englishNormalized.length >= 3 ? englishNormalized : base;
+    let primaryQuery = englishNormalized.length >= 3 ? englishNormalized : base;
+    // Append current calendar year for volatile/live factual queries that didn't already name a year
+    const hasYear = /\b(19\d{2}|20\d{2})\b/.test(primaryQuery);
+    if (!hasYear && DYNAMIC_YEAR_QUERY_RE.test(`${raw} ${primaryQuery}`)) {
+      primaryQuery = `${primaryQuery} ${currentYear}`;
+    }
+
+    const subQueries: string[] = [];
+    // For sports/tournament winner queries, add an explicit "final winner result" angle
+    if (/\b(world\s*cup|ipl|wpl|champions?\s*league|olympics|final|tournament)\b/i.test(primaryQuery) && /\b(winner|champion|won|jeeta)\b/i.test(`${raw} ${primaryQuery}`)) {
+      subQueries.push(`${primaryQuery.replace(/\bchampion\b/gi, '').trim()} final match result`);
+    }
+
     return {
       primaryQuery,
-      subQueries: [],
+      subQueries,
       isExamDateQuery: false,
       targetExamYear,
     };
@@ -422,13 +741,7 @@ export function decideWebSearchNeed(
     };
   }
 
-  const explicitSearch = EXPLICIT_SEARCH_RE.test(query);
-  const isNews = NEWS_INTENT_RE.test(query);
-  const isDeepResearch = Boolean(options.forceDeepResearch) || DEEP_RESEARCH_RE.test(query);
-  const isRealtimeFact = REALTIME_OR_TECH_FACT_RE.test(query);
-  const urlMatch = query.match(URL_IN_TEXT_RE);
-
-  // Check if recent conversation is already in Product Research context
+  // Check recent conversation context (both for Shopping follow-ups AND factual pronoun resolution)
   const rawRecent = options.recentMessages || [];
   const lastRecent = rawRecent[rawRecent.length - 1];
   const priorMessages =
@@ -441,6 +754,20 @@ export function decideWebSearchNeed(
   const recentIsShopping = hasProductShoppingIntent(recentHistoryText);
   const isProductIntent =
     hasProductShoppingIntent(query) || (recentIsShopping && PRODUCT_FOLLOWUP_RE.test(query));
+
+  // Resolve conversational follow-up pronouns ("uska price kitna hai?", "kab launch hua?")
+  const followUpResolution = resolveFollowUpSearchQuery(query, priorMessages);
+  const effectiveQueryForDetection = followUpResolution.wasResolved
+    ? followUpResolution.resolvedQuery
+    : query;
+
+  const explicitSearch = EXPLICIT_SEARCH_RE.test(query);
+  const isNews = NEWS_INTENT_RE.test(query);
+  const isDeepResearch = Boolean(options.forceDeepResearch) || DEEP_RESEARCH_RE.test(query);
+  const isRealtimeFact =
+    REALTIME_OR_TECH_FACT_RE.test(query) ||
+    (followUpResolution.wasResolved && REALTIME_OR_TECH_FACT_RE.test(effectiveQueryForDetection));
+  const urlMatch = query.match(URL_IN_TEXT_RE);
 
   // 1. Direct Website URL reading (when user pastes a public URL)
   if (urlMatch && isSafePublicHttpUrl(urlMatch[0]) && !options.isCoding) {
@@ -527,19 +854,23 @@ export function decideWebSearchNeed(
 
   // 8. Auto-trigger Real-Time Web Search (prices, weather, scores, winners, current leaders/entities/tech/events)
   if (isRealtimeFact) {
-    const cleaned = cleanSearchQuery(query) || query;
+    const baseForCleaning = followUpResolution.wasResolved ? effectiveQueryForDetection : query;
+    const cleaned = cleanSearchQuery(baseForCleaning) || baseForCleaning;
     return {
       shouldSearch: true,
       mode: 'web',
       cleanedQuery: cleaned,
       isHindiScript,
-      reason: 'Real-time fact/price/weather/tech/entity intent auto-detected',
+      reason: followUpResolution.wasResolved
+        ? `Contextual follow-up fact search resolved (${followUpResolution.subject})`
+        : 'Real-time fact/price/weather/tech/entity intent auto-detected',
     };
   }
 
   // 9. Explicit online search request
   if (explicitSearch) {
-    const cleaned = cleanSearchQuery(query) || query;
+    const baseForCleaning = followUpResolution.wasResolved ? effectiveQueryForDetection : query;
+    const cleaned = cleanSearchQuery(baseForCleaning) || baseForCleaning;
     return {
       shouldSearch: true,
       mode: 'web',
@@ -551,7 +882,8 @@ export function decideWebSearchNeed(
 
   // 10. Manual Web Search toggle for general informational/research questions
   if (options.enableWebSearch) {
-    const cleaned = cleanSearchQuery(query);
+    const baseForCleaning = followUpResolution.wasResolved ? effectiveQueryForDetection : query;
+    const cleaned = cleanSearchQuery(baseForCleaning);
     const meaningfulWords = cleaned.split(/\s+/).filter((w) => w.length >= 2);
     if (meaningfulWords.length >= 2 || (meaningfulWords.length === 1 && meaningfulWords[0].length >= 5)) {
       return {
@@ -1010,7 +1342,8 @@ export async function queryOpenRouterWebSearch(
         results.push(...extractInlineUrlResults(summary, limit));
       }
 
-      if (results.length > 0 || summary.length >= 25) {
+      // Require at least one real URL citation so we never accept an ungrounded model guess
+      if (results.length > 0) {
         return { results, summary };
       }
     } catch {
@@ -1175,9 +1508,10 @@ CRITICAL:
 - Read the NEWEST authoritative search results and verify whether anything changed in ${currentYear}/${nextYear}. NEVER rely on outdated pre-2026 training memory.
 - Provide concise, exact verified facts with dates, numbers, names, and official markdown links [Title](URL). Never fabricate facts or URLs.`;
 
-  const allAttempts: Array<{ model: string }> = [
-    { model: 'openai/gpt-oss-20b' },
-    { model: 'openai/gpt-oss-120b' },
+  // Prefer 120B over 20B for higher factual verification precision; fallback to 20B if 120B is cooling down
+  const allAttempts: Array<{ model: string; timeoutMs: number }> = [
+    { model: 'openai/gpt-oss-120b', timeoutMs: 8_500 },
+    { model: 'openai/gpt-oss-20b', timeoutMs: 6_500 },
   ];
   const healthyAttempts = allAttempts.filter((a) => !isGroqModelInCooldown(a.model));
   const attempts = healthyAttempts.length > 0 ? healthyAttempts : allAttempts.slice(-1);
@@ -1194,21 +1528,23 @@ CRITICAL:
           },
         ],
         tools: [{ type: 'browser_search' }],
-        temperature: 0.15,
+        temperature: 0.1,
         max_completion_tokens: 1200,
       };
 
       const completion: any = await Promise.race([
         groq.chat.completions.create(payload),
         new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error(`Groq ${attempt.model} search timeout`)), 6_200)
+          setTimeout(() => reject(new Error(`Groq ${attempt.model} search timeout`)), attempt.timeoutMs)
         ),
       ]);
 
       const msg = completion?.choices?.[0]?.message;
       const summary = String(msg?.content || '').trim();
       const toolResults = extractResultsFromGroqExecutedTools(msg?.executed_tools, limit);
-      const inlineResults = toolResults.length < limit ? extractInlineUrlResults(summary, limit) : [];
+      const inlineResults = toolResults.length > 0 && toolResults.length < limit
+        ? extractInlineUrlResults(summary, limit)
+        : [];
 
       const merged: SearchResult[] = [];
       const seen = new Set<string>();
@@ -1220,7 +1556,9 @@ CRITICAL:
         if (merged.length >= limit) break;
       }
 
-      if (merged.length > 0 || summary.length >= 25) {
+      // STRICT ANTI-HALLUCINATION GATE: Only trust Groq's browser_search result when
+      // executed_tools actually ran and returned at least one verified public URL!
+      if (toolResults.length > 0 && merged.length > 0) {
         return { results: merged, summary };
       }
     } catch (err: any) {
@@ -1293,30 +1631,61 @@ CRITICAL ACCURACY RULES:
         },
       }),
       new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error('Gemini Google Search timeout')), 8_500)
+        setTimeout(() => reject(new Error('Gemini Google Search timeout')), 10_500)
       ),
     ]);
 
     const summary = String(response.text || '').trim();
-    const chunks: any[] = response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+    const groundingMeta: any = response.candidates?.[0]?.groundingMetadata;
+    const chunks: any[] = Array.isArray(groundingMeta?.groundingChunks)
+      ? groundingMeta.groundingChunks
+      : [];
+    const webSearchQueries: string[] = Array.isArray(groundingMeta?.webSearchQueries)
+      ? groundingMeta.webSearchQueries
+      : [];
+    const supports: any[] = Array.isArray(groundingMeta?.groundingSupports)
+      ? groundingMeta.groundingSupports
+      : [];
+
+    // Build per-chunk supported text map so each source gets its own grounded excerpt instead of duplicate summary text
+    const chunkSnippetMap = new Map<number, string[]>();
+    for (const sup of supports) {
+      const segText = String(sup?.segment?.text || '').trim();
+      const indices: number[] = Array.isArray(sup?.groundingChunkIndices) ? sup.groundingChunkIndices : [];
+      if (!segText || indices.length === 0) continue;
+      for (const idx of indices) {
+        const arr = chunkSnippetMap.get(idx) || [];
+        arr.push(segText);
+        chunkSnippetMap.set(idx, arr);
+      }
+    }
+
     const results: SearchResult[] = [];
     const seen = new Set<string>();
 
-    for (const chunk of chunks) {
+    for (let i = 0; i < chunks.length; i++) {
+      const chunk = chunks[i];
       const uri = String(chunk?.web?.uri || '').trim();
       const title = String(chunk?.web?.title || '').trim();
       if (!uri || !isSafePublicHttpUrl(uri) || seen.has(uri)) continue;
       seen.add(uri);
+      const groundedExcerpt = (chunkSnippetMap.get(i) || []).join(' ').trim();
       results.push({
         title: title || getHostname(uri) || 'Verified Web Source',
         url: uri,
-        snippet: summary ? summary.slice(0, 360) : title,
+        snippet: groundedExcerpt
+          ? groundedExcerpt.slice(0, 420)
+          : title || getHostname(uri),
         source: getHostname(uri),
         isOfficialSource: isOfficialAuthorityHost(uri),
       });
       if (results.length >= limit) break;
     }
 
+    // STRICT ANTI-HALLUCINATION GATE: Only trust Gemini's response as verified web search
+    // if Google Search grounding actually ran (real groundingChunks or webSearchQueries present)!
+    const actuallyGrounded = results.length > 0 || webSearchQueries.length > 0;
+    if (!actuallyGrounded) return null;
     if (results.length === 0 && !summary) return null;
     return { results, summary };
   } catch (err) {
@@ -1463,24 +1832,62 @@ export function parseDuckDuckGoHtml(html: string, limit = 6): SearchResult[] {
   return results;
 }
 
-async function queryDuckDuckGo(query: string, limit: number): Promise<SearchResult[]> {
-  const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
-  const res = await fetch(url, {
-    headers: {
-      'User-Agent':
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-      Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-      'Accept-Language': 'en-IN,en-US;q=0.8,en;q=0.7',
-    },
-    signal: AbortSignal.timeout(2800),
-  });
+function parseDuckDuckGoLiteHtml(html: string, limit = 6): SearchResult[] {
+  const results: SearchResult[] = [];
+  const seen = new Set<string>();
+  const linkMatches = [...String(html || '').matchAll(/<a[^>]*class=["']result-link["'][^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)];
+  const snippetMatches = [...String(html || '').matchAll(/<td[^>]*class=["']result-snippet["'][^>]*>([\s\S]*?)<\/td>/gi)];
 
-  if (!res.ok) {
-    throw new Error(`DuckDuckGo HTTP ${res.status}`);
+  for (let i = 0; i < linkMatches.length && results.length < limit; i++) {
+    let rawUrl = decodeHtmlEntities(linkMatches[i][1]);
+    if (rawUrl.startsWith('//')) rawUrl = `https:${rawUrl}`;
+    if (rawUrl.includes('uddg=')) {
+      const m = rawUrl.match(/uddg=([^&]+)/);
+      if (m) {
+        try {
+          rawUrl = decodeURIComponent(m[1]);
+        } catch {
+          // keep original
+        }
+      }
+    }
+    if (!isSafePublicHttpUrl(rawUrl)) continue;
+    const normKey = rawUrl.split('#')[0].replace(/\/+$/, '').toLowerCase();
+    if (seen.has(normKey)) continue;
+    const title = decodeHtmlEntities(linkMatches[i][2]);
+    const snippet = snippetMatches[i] ? decodeHtmlEntities(snippetMatches[i][1]) : '';
+    if (!title) continue;
+    seen.add(normKey);
+    results.push({ title, url: rawUrl, snippet, source: getHostname(rawUrl) });
+  }
+  return results;
+}
+
+async function queryDuckDuckGo(query: string, limit: number): Promise<SearchResult[]> {
+  const headers = {
+    'User-Agent':
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+    Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    'Accept-Language': 'en-IN,en-US;q=0.8,en;q=0.7',
+  };
+
+  try {
+    const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
+    const res = await fetch(url, { headers, signal: AbortSignal.timeout(4500) });
+    if (res.ok) {
+      const parsed = parseDuckDuckGoHtml(await res.text(), limit);
+      if (parsed.length > 0) return parsed;
+    }
+  } catch {
+    // Fall through to DuckDuckGo Lite
   }
 
-  const html = await res.text();
-  return parseDuckDuckGoHtml(html, limit);
+  const liteUrl = `https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(query)}`;
+  const liteRes = await fetch(liteUrl, { headers, signal: AbortSignal.timeout(4000) });
+  if (!liteRes.ok) {
+    throw new Error(`DuckDuckGo HTTP ${liteRes.status}`);
+  }
+  return parseDuckDuckGoLiteHtml(await liteRes.text(), limit);
 }
 
 const WIKI_USER_AGENT = 'Xenosh-Assistant/2.1 (Educational/Personal Search)';
@@ -1718,13 +2125,38 @@ export function extractCleanWebpageText(html: string, maxChars = 6000): string {
     /<main\b[^>]*>([\s\S]*?)<\/main>/i.exec(withoutChrome);
   const focusedHtml = articleMatch && articleMatch[1].length > 260 ? articleMatch[1] : withoutChrome;
 
-  // Prefer real paragraph text when available (avoids breadcrumb/sidebar link soup)
+  // Extract paragraphs, structured table rows (gold rates, rankings, exam date sheets, stats), and key list items
   const paragraphs = [...focusedHtml.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)]
     .map((m) => decodeHtmlEntities(m[1]))
-    .filter((p) => p.length >= 35 && !/^(cookie|accept all|sign in|log in|subscribe|advertisement)/i.test(p));
+    .filter((p) => p.length >= 28 && !/^(cookie|accept all|sign in|log in|subscribe|advertisement)/i.test(p));
+
+  const tableRows = [...focusedHtml.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)]
+    .map((m) =>
+      [...m[1].matchAll(/<t[hd]\b[^>]*>([\s\S]*?)<\/t[hd]>/gi)]
+        .map((cell) => decodeHtmlEntities(cell[1]))
+        .filter(Boolean)
+        .join(' | ')
+    )
+    .filter((row) => row.length >= 8 && row.includes('|'))
+    .slice(0, 18);
+
+  const listItems = [...focusedHtml.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)]
+    .map((m) => decodeHtmlEntities(m[1]))
+    .filter(
+      (li) =>
+        li.length >= 24 &&
+        li.length <= 280 &&
+        !/^(home|about|contact|privacy|terms|login|sign in|subscribe|share|follow us)/i.test(li)
+    )
+    .slice(0, 14);
+
+  const structuredParts: string[] = [];
+  if (paragraphs.length > 0) structuredParts.push(paragraphs.join(' '));
+  if (tableRows.length > 0) structuredParts.push(`Table Data: ${tableRows.join(' ; ')}`);
+  if (paragraphs.length < 4 && listItems.length > 0) structuredParts.push(listItems.join(' · '));
 
   const bodyText =
-    paragraphs.length >= 2 ? paragraphs.join(' ') : decodeHtmlEntities(focusedHtml);
+    structuredParts.length > 0 ? structuredParts.join(' ') : decodeHtmlEntities(focusedHtml);
 
   const combined =
     metaDesc && !bodyText.toLowerCase().includes(metaDesc.toLowerCase().slice(0, 50))
@@ -2026,12 +2458,23 @@ export async function runDeepResearchSearch(
     });
   }
 
-  deduped.sort(
+  const explicitYearMatch = naturalQuery.match(/\b(19\d{2}|20[0-3]\d)\b/);
+  const explicitYear = explicitYearMatch ? Number(explicitYearMatch[1]) : null;
+  const wantsFresh = !explicitYear || explicitYear >= new Date().getFullYear();
+
+  const relevantDeduped = filterRelevantSearchResults(deduped, queryTerms);
+  relevantDeduped.sort(
     (a, b) =>
-      scoreSourceAuthority(b, Boolean(options.prioritizeOfficialGov || options.isVoterList), queryTerms) -
-      scoreSourceAuthority(a, Boolean(options.prioritizeOfficialGov || options.isVoterList), queryTerms)
+      scoreSourceAuthority(b, Boolean(options.prioritizeOfficialGov || options.isVoterList), queryTerms, {
+        wantsFresh,
+        explicitYear,
+      }) -
+      scoreSourceAuthority(a, Boolean(options.prioritizeOfficialGov || options.isVoterList), queryTerms, {
+        wantsFresh,
+        explicitYear,
+      })
   );
-  const topSources = deduped.slice(0, 10);
+  const topSources = relevantDeduped.slice(0, 10);
 
   // Actively read & extract content from top 3 verified webpages in parallel
   let enrichedSources = topSources;
@@ -2172,13 +2615,25 @@ export async function searchWebWithMeta(
   const effectiveQuery = cleaned || rawQuery;
   const reformulated = buildAccurateSearchQueries(rawQuery, effectiveQuery);
   const precisionQuery = reformulated.primaryQuery || effectiveQuery;
-  const queryTerms = extractQueryTerms(`${precisionQuery} ${effectiveQuery} ${rawQuery}`);
-  const isTechQuery = TECH_OR_DEV_QUERY_RE.test(`${effectiveQuery} ${rawQuery}`);
+  const wikiSearchQuery = precisionQuery
+    .replace(/\b(202[5-9]|203[0-5]|today|latest|current|price\s+in\s+india|per\s+10\s+grams|per\s+kg)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim() || effectiveQuery;
+  const queryTerms = extractQueryTerms(`${precisionQuery} ${effectiveQuery}`);
+  const explicitYearMatch = rawQuery.match(/\b(19\d{2}|20[0-3]\d)\b/);
+  const explicitYear = explicitYearMatch ? Number(explicitYearMatch[1]) : null;
+  const wantsFresh = !explicitYear || explicitYear >= new Date().getFullYear();
+  const isTechQuery = TECH_OR_DEV_QUERY_RE.test(`${precisionQuery} ${effectiveQuery} ${rawQuery}`);
   const isDevApiQuery = /\b(api|sdk|voice\s*id|elevenlabs|firebase|android|react|error|bug|code|install|npm|gradle)\b/i.test(
-    `${effectiveQuery} ${rawQuery}`
+    `${precisionQuery} ${effectiveQuery} ${rawQuery}`
   );
 
   const subBingNewsPromises = reformulated.subQueries.map((sq) => queryBingNewsRss(sq, 6));
+  const subDdgPromises = reformulated.subQueries.slice(0, 1).map((sq) => queryDuckDuckGo(sq, 4));
+  const groundedQueryText =
+    precisionQuery.toLowerCase() !== rawQuery.toLowerCase()
+      ? `${rawQuery} (Search focus: ${precisionQuery})`
+      : rawQuery;
 
   const [
     geminiRes,
@@ -2193,45 +2648,43 @@ export async function searchWebWithMeta(
     wikidataRes,
     hnRes,
     soRes,
-    ...subBingNewsSettled
+    ...subSettled
   ] = await Promise.allSettled([
-    queryGeminiGoogleSearch(
-      reformulated.isExamDateQuery ? `${rawQuery} (${precisionQuery})` : rawQuery,
-      limit,
-      options.accountId
-    ),
-    queryGroqBrowserSearch(
-      reformulated.isExamDateQuery ? `${rawQuery} (${precisionQuery})` : rawQuery,
-      limit,
-      options.accountId
-    ),
+    queryGeminiGoogleSearch(groundedQueryText, limit, options.accountId),
+    queryGroqBrowserSearch(groundedQueryText, limit, options.accountId),
     queryTavilySearch(precisionQuery, limit),
     queryBraveWebSearch(precisionQuery, limit),
-    queryDuckDuckGo(precisionQuery, limit),
-    queryDuckDuckGoInstant(effectiveQuery, 3),
+    queryDuckDuckGo(precisionQuery, Math.max(limit, 6)),
+    queryDuckDuckGoInstant(wikiSearchQuery, 3),
     queryGoogleNewsRss(precisionQuery, Math.min(5, limit), isHindiScript),
     queryBingNewsRss(precisionQuery, 8),
-    queryWikipedia(effectiveQuery, Math.min(4, limit), isHindiScript),
-    queryWikidataFacts(effectiveQuery, 3),
-    isTechQuery ? queryHackerNewsTech(effectiveQuery, 4) : Promise.resolve([]),
-    isDevApiQuery ? queryStackOverflowApi(effectiveQuery, 3) : Promise.resolve([]),
+    queryWikipedia(wikiSearchQuery, Math.min(4, limit), isHindiScript),
+    queryWikidataFacts(wikiSearchQuery, 3),
+    isTechQuery ? queryHackerNewsTech(precisionQuery, 4) : Promise.resolve([]),
+    isDevApiQuery ? queryStackOverflowApi(precisionQuery, 3) : Promise.resolve([]),
     ...subBingNewsPromises,
+    ...subDdgPromises,
   ]);
 
   const geminiVal = geminiRes.status === 'fulfilled' ? geminiRes.value : null;
   const groqVal = groqRes.status === 'fulfilled' ? groqRes.value : null;
   const tavilyVal = tavilyRes.status === 'fulfilled' ? tavilyRes.value : null;
   const braveItems = braveRes.status === 'fulfilled' ? braveRes.value : [];
-  const ddgItems = [
-    ...(ddgRes.status === 'fulfilled' ? ddgRes.value : []),
-    ...(ddgInstantRes.status === 'fulfilled' ? ddgInstantRes.value : []),
-  ];
+  const subBingCount = subBingNewsPromises.length;
   const subNewsItems: SearchResult[] = [];
-  for (const s of subBingNewsSettled) {
+  const subDdgItems: SearchResult[] = [];
+  for (let i = 0; i < subSettled.length; i++) {
+    const s = subSettled[i];
     if (s.status === 'fulfilled' && Array.isArray(s.value)) {
-      subNewsItems.push(...s.value);
+      if (i < subBingCount) subNewsItems.push(...s.value);
+      else subDdgItems.push(...s.value);
     }
   }
+  const ddgItems = [
+    ...(ddgRes.status === 'fulfilled' ? ddgRes.value : []),
+    ...subDdgItems,
+    ...(ddgInstantRes.status === 'fulfilled' ? ddgInstantRes.value : []),
+  ];
   const newsItems = [
     ...(bnewsRes.status === 'fulfilled' ? bnewsRes.value : []),
     ...subNewsItems,
@@ -2269,27 +2722,33 @@ export async function searchWebWithMeta(
     });
   }
 
-  deduped.sort(
-    (a, b) => scoreSourceAuthority(b, false, queryTerms) - scoreSourceAuthority(a, false, queryTerms)
+  // Filter out off-topic / social-spam results BEFORE ranking so garbage never enters the prompt
+  const relevantResults = filterRelevantSearchResults(deduped, queryTerms);
+  relevantResults.sort(
+    (a, b) =>
+      scoreSourceAuthority(b, false, queryTerms, { wantsFresh, explicitYear }) -
+      scoreSourceAuthority(a, false, queryTerms, { wantsFresh, explicitYear })
   );
-  const topSources = deduped.slice(0, Math.max(limit, reformulated.isExamDateQuery ? 9 : 7));
+  const topSources = relevantResults.slice(0, Math.max(limit, reformulated.isExamDateQuery ? 9 : 7));
 
   const groundedSummary =
     [geminiVal?.summary, tavilyVal?.summary, groqVal?.summary]
       .filter(Boolean)
       .join('\n\n') || undefined;
 
-  // Smart fast-path: skip extra webpage fetching when grounded summaries OR rich date-bearing snippets already arrived
-  const richSnippetCount = topSources
+  // Read actual full webpage text (including tables & paragraphs) whenever we don't have a verified
+  // grounded summary AND fewer than 2 top sources already contain real extracted body text.
+  // (Never treat RSS "Source: ... · Published: ..." clickbait headlines as rich extracted content!)
+  const alreadyExtractedCount = topSources
     .slice(0, 4)
-    .filter((s) => (s.snippet && s.snippet.length >= 165) || Boolean(s.extractedContent)).length;
-  const needsPageReads = topSources.length > 0 && !groundedSummary && richSnippetCount < 2;
+    .filter((s) => Boolean(s.extractedContent && s.extractedContent.length >= 240)).length;
+  const needsPageReads = topSources.length > 0 && !groundedSummary && alreadyExtractedCount < 2;
 
   let finalSources = topSources;
   let pagesReadCount = 0;
   if (needsPageReads) {
     options.onProgress?.('Reading & verifying top sources...');
-    const readRes = await enrichTopSourcesWithPageReads(topSources, 2, 2200);
+    const readRes = await enrichTopSourcesWithPageReads(topSources, 3, 3200);
     finalSources = readRes.enriched;
     pagesReadCount = readRes.pagesReadCount;
   }

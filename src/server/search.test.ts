@@ -10,6 +10,9 @@ import {
   extractResultsFromGroqExecutedTools,
   cleanSearchQuery,
   buildAccurateSearchQueries,
+  translateHinglishSearchQuery,
+  resolveFollowUpSearchQuery,
+  filterRelevantSearchResults,
   isSafePublicHttpUrl,
   extractCleanWebpageText,
 } from './search.ts';
@@ -444,4 +447,86 @@ test('searchWeb, searchWebWithMeta & researchProducts handle live queries safely
     assert.equal(prodRes.products[0].badge, 'BEST PICK');
   }
 });
+
+test('Hinglish-to-English query translation, follow-up disambiguation, relevance filtering & table extraction prevent wrong search answers', () => {
+  // 1. Hinglish factual queries auto-trigger web search & translate into clean English queries
+  const goldDec = decideWebSearchNeed('aaj ka sone ka bhav kya hai', { enableWebSearch: false });
+  assert.equal(goldDec.shouldSearch, true);
+  assert.equal(goldDec.mode, 'web');
+  const goldAcc = buildAccurateSearchQueries(
+    'aaj ka sone ka bhav kya hai',
+    goldDec.cleanedQuery,
+    new Date('2026-12-12T12:00:00Z')
+  );
+  assert.ok(/gold rate today India/i.test(goldAcc.primaryQuery));
+  assert.ok(goldAcc.primaryQuery.includes('2026'));
+
+  const ytDec = decideWebSearchNeed('youtube par sabse jyada subscribers kiske hain', {
+    enableWebSearch: false,
+  });
+  assert.equal(ytDec.shouldSearch, true);
+  assert.ok(/most subscribed YouTube channel/i.test(translateHinglishSearchQuery('youtube par sabse jyada subscribers kiske hain')));
+
+  const kohliDec = decideWebSearchNeed('virat kohli total centuries', { enableWebSearch: false });
+  assert.equal(kohliDec.shouldSearch, true);
+
+  const rainDec = decideWebSearchNeed('patna me aaj barish hogi kya', { enableWebSearch: false });
+  assert.equal(rainDec.shouldSearch, true);
+
+  // 2. Pronoun follow-up resolves subject from prior conversation turn
+  const resolved = resolveFollowUpSearchQuery('uska price kitna hai', [
+    { role: 'user', content: 'iPhone 17 Pro Max ke features batao' },
+    { role: 'assistant', content: 'iPhone 17 Pro Max features...' },
+  ]);
+  assert.equal(resolved.wasResolved, true);
+  assert.ok(resolved.resolvedQuery.toLowerCase().includes('iphone 17 pro max'));
+
+  const followUpDec = decideWebSearchNeed('uska price kitna hai', {
+    enableWebSearch: false,
+    recentMessages: [
+      { role: 'user', content: 'iPhone 17 Pro Max ke features batao' },
+      { role: 'assistant', content: 'iPhone 17 Pro Max features...' },
+    ],
+  });
+  assert.equal(followUpDec.shouldSearch, true);
+  assert.ok(followUpDec.cleanedQuery.toLowerCase().includes('iphone 17 pro max'));
+
+  // 3. Relevance gate drops unrelated social/clickbait results
+  const filtered = filterRelevantSearchResults(
+    [
+      {
+        title: 'List of most-subscribed YouTube channels - Wikipedia',
+        url: 'https://en.wikipedia.org/wiki/List_of_most-subscribed_YouTube_channels',
+        snippet: 'MrBeast is the most-subscribed YouTube channel in the world.',
+        source: 'en.wikipedia.org',
+      },
+      {
+        title: 'Omegle Par Aaj Cute Girls Mil Gayi',
+        url: 'https://www.youtube.com/watch?v=fake123',
+        snippet: 'Unexpected reactions funny video',
+        source: 'YouTube',
+      },
+      {
+        title: 'Random Facebook Post',
+        url: 'https://www.facebook.com/randompost',
+        snippet: 'YouTube subscribers tips',
+        source: 'Facebook',
+      },
+    ],
+    ['most', 'subscribed', 'youtube', 'channel', 'worldwide']
+  );
+  assert.equal(filtered.length, 1);
+  assert.ok(filtered[0].title.includes('most-subscribed'));
+
+  // 4. Table-aware webpage extraction keeps structured rate/schedule tables alongside paragraphs
+  const tableHtml = `<html><body><article>
+    <p>Retail gold prices in India were updated today across major cities.</p>
+    <p>Check the official 24K and 22K gold rates per 10 grams below.</p>
+    <table><tr><th>Purity</th><th>Price per 10g</th></tr><tr><td>24K Gold</td><td>₹78,500</td></tr></table>
+  </article></body></html>`;
+  const extracted = extractCleanWebpageText(tableHtml, 1000);
+  assert.ok(extracted.includes('24K Gold'));
+  assert.ok(extracted.includes('₹78,500'));
+});
+
 

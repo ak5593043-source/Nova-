@@ -2286,7 +2286,12 @@ Attempted live product discovery across shopping platforms, but upstream sources
           systemPrompt += `\n\n=== VERIFIED MULTI-SOURCE DEEP RESEARCH DATA (${deepRes.results.length} live sources${deepRes.pagesReadCount ? `, ${deepRes.pagesReadCount} full webpages read` : ''}) ===
 - You HAVE real live internet search results and extracted webpage text below. NEVER say you cannot search or browse the live web.
 - GROUND-TRUTH OVERRIDE: Today is ${formattedIstNow}. If your older training memory conflicts with the verified live web sources below (officeholders, winners, latest versions, dates, prices, or 2025/2026 events), ALWAYS follow the verified live web data below and NEVER repeat outdated facts!
-- Compare facts across multiple sources, prefer official/primary sources marked [OFFICIAL SOURCE], include relevant dates, and clearly separate verified facts from anything not confirmed.
+- STRICT ENTITY, DATE & EVIDENCE VERIFICATION:
+  * Before stating any name, number, price, winner, rank, or date, double-check that the source matches the EXACT entity, category, and timeframe the user asked about (e.g., Men's vs Women's, 2026 vs 2025, 24K vs 22K).
+  * Completely IGNORE any clickbait or loosely related source that does not contain concrete facts answering the question.
+  * Prefer official/primary sources marked [OFFICIAL SOURCE] and full "Extracted Page Text" over short headlines.
+  * If multiple sources conflict, prefer the most recent dated primary source and note the date clearly.
+  * If a specific detail is NOT explicitly confirmed in the evidence below, NEVER guess or fill it in from stale memory — honestly state what IS confirmed and what could not be verified yet.
 - Include clickable markdown source links [Title](URL) and inline citations [1], [2]. Never invent URLs, statistics, voter names, or part numbers.
 ${deepRes.groundedSummary ? `\nLIVE GROUNDED RESEARCH SYNTHESIS:\n${deepRes.groundedSummary}\n` : ''}
 ${formattedResearchEvidence}
@@ -2323,6 +2328,10 @@ Tried reading ${searchDecision.targetUrl} live, but the site could not be fetche
         }
       } else {
         const isNewsSearch = searchDecision.mode === 'news';
+        const effectiveRawQuery =
+          searchDecision.reason.startsWith('Contextual follow-up') && searchDecision.cleanedQuery
+            ? searchDecision.cleanedQuery
+            : lastUserMessage;
         const searchRes = await searchWebWithMeta(
           searchDecision.cleanedQuery || lastUserMessage,
           isNewsSearch ? 7 : 6,
@@ -2330,7 +2339,7 @@ Tried reading ${searchDecision.targetUrl} live, but the site could not be fetche
             mode: isNewsSearch ? 'news' : 'web',
             isHindiScript: searchDecision.isHindiScript,
             accountId: requestAccount.accountId,
-            rawQuery: lastUserMessage,
+            rawQuery: effectiveRawQuery,
             onProgress: (stage) => {
               sendEvent('status', {
                 message: stage,
@@ -2352,19 +2361,22 @@ CRITICAL INSTRUCTIONS FOR LIVE NEWS:
 - You HAVE real-time live news results right below. NEVER say "I cannot browse the internet", "mai direct browser se live nahi dekh sakta", or "I don't have live access".
 - Present the top 5-7 stories cleanly in the user's language (English, Hindi, or Hinglish).
 - Format each story with a numbered **bold headline**, a clear 1-line summary, source/date if shown, and inline citation [1], [2], etc.
+- Only report facts explicitly stated in the headlines/snippets below; never invent extra details.
 
 ${searchRes.results
               .map((r, i) => `[${i + 1}] ${r.title}\n${r.snippet}\nURL: ${r.url}`)
               .join('\n\n')}
 === END LIVE NEWS ===`;
           } else {
-            systemPrompt += `\n\n=== VERIFIED LIVE WEB SEARCH RESULTS (FETCHED LIVE via ${searchRes.providerUsed}) ===
+            systemPrompt += `\n\n=== VERIFIED LIVE WEB SEARCH RESULTS (FETCHED LIVE via ${searchRes.providerUsed}${searchRes.pagesReadCount ? `, ${searchRes.pagesReadCount} full pages read` : ''}) ===
 - You HAVE real-time web results right below. NEVER claim you cannot browse or lack live access when results are provided here.
-- ANSWER VERIFICATION & GROUND-TRUTH OVERRIDE: Today is ${formattedIstNow}. Treat the verified live sources below as ground truth OVER your older training memory.
-  * Cross-check exact dates, years, exam schedules, current leaders, winners, release versions, and prices directly from the sources below — NEVER guess vague months (e.g. "March/April") when live sources specify exact dates (e.g. February 2027)!
+- STRICT FACT VERIFICATION & GROUND-TRUTH OVERRIDE: Today is ${formattedIstNow}. Treat the verified live sources below as ground truth OVER your older training memory.
+  * Verify that the source actually matches the EXACT entity, category, and timeframe asked (for example: Men's vs Women's tournament, 24K vs 22K gold, 2026 vs 2025, current officeholder vs former officeholder).
+  * IGNORE any source below that is off-topic, outdated, or a clickbait headline without the actual number/answer. Prioritize sources with "Extracted Page" body text, exact numbers, or recent dates.
+  * Cross-check exact dates, years, exam schedules, current leaders, winners, rankings, release versions, and prices directly from the sources below — NEVER guess vague months (e.g. "March/April") when live sources specify exact dates (e.g. February 2027)!
   * For board exam date questions where the user didn't specify a board (e.g. "12th ka exam kab hai"), present a clean Markdown table listing exact verified dates for each major board found in the sources below (e.g. CBSE, Bihar Board BSEB, UP Board) and briefly ask which board they want the subject-wise timetable for.
-- Synthesize an accurate, verified, up-to-date answer directly from these sources, cite inline as [1], [2], and include clickable source links.
-- If a specific detail is NOT confirmed in these sources, honestly say it isn't confirmed yet rather than guessing.
+  * ZERO HALLUCINATION RULE: If the exact number, rate, winner, or date is NOT explicitly present in the verified sources below, NEVER invent one or fall back to stale memory — clearly share what IS confirmed (with date) and honestly state that the exact live figure could not be confirmed from the fetched pages.
+- Synthesize a clear, direct, accurate answer from these sources, cite inline as [1], [2], and include clickable source links.
 ${searchRes.groundedSummary ? `\nLIVE GROUNDED SUMMARY:\n${searchRes.groundedSummary}\n` : ''}
 ${searchRes.results
               .map((r, i) => {
@@ -2541,13 +2553,19 @@ ${
         ? 6144
         : 4096;
 
+      // Keep sampling low & factual whenever live web / deep research / product data is injected
+      const effectiveTemperature =
+        searchDecision.shouldSearch && !effectiveEmotionalMode
+          ? Math.min(route.recommendedTemperature, 0.25)
+          : route.recommendedTemperature;
+
       const outcome = await providerManager.executeStream({
         candidates: route.candidates,
         systemPrompt,
         messages: normalizedChatMessages,
         images: allImages,
         reasoningMode: route.effectiveReasoningMode,
-        temperature: route.recommendedTemperature,
+        temperature: effectiveTemperature,
         maxTokens: resolvedMaxTokens,
         accountId: requestAccount.accountId,
         signal: requestAbort.signal,
