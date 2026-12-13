@@ -1739,6 +1739,7 @@ export default function App() {
 
     let assistantContent = '';
     let sources: SearchSource[] = [];
+    let searchNotice: string | undefined;
     let products: ProductCardItem[] = [];
     let visualImages: VisualReferenceImage[] = [];
     let generatedImages: GeneratedImage[] = [];
@@ -2036,6 +2037,9 @@ export default function App() {
               : phase === 'thinking'
               ? 'thinking'
               : 'generating';
+          if (phase === 'search_unavailable' && typeof data.message === 'string' && data.message.trim()) {
+            searchNotice = data.message.trim();
+          }
           updateConversationById(targetConvId, (c) => ({
             ...c,
             messages: c.messages.map((m) =>
@@ -2092,6 +2096,9 @@ export default function App() {
           }));
         } else if (eventType === 'sources') {
           sources = Array.isArray(data.sources) ? data.sources : [];
+          if (sources.length > 0) {
+            searchNotice = undefined;
+          }
           updateConversationById(targetConvId, (c) => ({
             ...c,
             messages: c.messages.map((m) => (m.id === assistantMsgId ? { ...m, sources } : m)),
@@ -2212,6 +2219,12 @@ export default function App() {
                       modelUsed: data.model,
                       providerUsed: data.providerLabel || data.provider || m.providerUsed,
                       sources: sources.length > 0 ? sources : m.sources,
+                      searchNotice:
+                        sources.length > 0 || (m.sources && m.sources.length > 0)
+                          ? undefined
+                          : typeof data.searchNotice === 'string' && data.searchNotice.trim()
+                          ? data.searchNotice.trim()
+                          : searchNotice,
                       products: finalProducts ?? m.products,
                       visualImages: finalVisualImages ?? m.visualImages,
                       followUps: finalFollowUps ?? m.followUps,

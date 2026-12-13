@@ -80,7 +80,7 @@ export const SourcesDrawer: React.FC<SourcesDrawerProps> = ({ sources, onClose }
         <div className="nova-settings-header flex items-center justify-between px-5 py-4">
           <div className="flex items-center gap-2">
             <Globe className="h-4 w-4 nova-accent-text" />
-            <h2 className="text-sm font-semibold">Citations</h2>
+            <h2 className="text-sm font-semibold">Sources · स्रोत</h2>
             <span className="text-xs text-[#71717A] dark:text-[#9CA3AF]">
               · {sources.length} {sources.length === 1 ? 'source' : 'sources'}
             </span>
@@ -88,7 +88,7 @@ export const SourcesDrawer: React.FC<SourcesDrawerProps> = ({ sources, onClose }
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close citations"
+            aria-label="Close sources"
             data-testid="sources-drawer-close"
             className="nova-settings-icon-btn flex h-8 w-8 items-center justify-center rounded-full text-[#71717A] hover:text-[#18181B] dark:hover:text-white transition-colors cursor-pointer"
           >
@@ -109,11 +109,21 @@ export const SourcesDrawer: React.FC<SourcesDrawerProps> = ({ sources, onClose }
                 className="nova-settings-card group block rounded-2xl hover:border-[var(--nova-accent-border)] p-3.5 transition-all"
               >
                 <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <div className="flex items-center gap-2 min-w-0">
+                  <div className="flex items-center gap-2 min-w-0 flex-wrap">
                     <SourceFavicon url={src.url} size="md" />
                     <span className="text-xs font-medium text-[#52525B] dark:text-[#A1A1AA] truncate">
-                      {domain}
+                      {src.source || domain}
                     </span>
+                    {src.isOfficialSource && (
+                      <span className="rounded px-1.5 py-0.5 text-[10px] font-semibold bg-emerald-500/12 text-emerald-700 dark:text-emerald-300">
+                        Official
+                      </span>
+                    )}
+                    {src.publishedAt && (
+                      <span className="text-[11px] text-[#71717A] dark:text-[#9CA3AF]">
+                        · {src.publishedAt}
+                      </span>
+                    )}
                   </div>
                   <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[#A1A1AA] group-hover:text-[var(--nova-accent-text)] transition-colors" />
                 </div>
@@ -121,6 +131,10 @@ export const SourcesDrawer: React.FC<SourcesDrawerProps> = ({ sources, onClose }
                 <h3 className="text-sm font-semibold text-[#18181B] dark:text-[#F4F4F5] group-hover:text-[var(--nova-accent-text)] leading-snug line-clamp-2 transition-colors">
                   {src.title || domain}
                 </h3>
+
+                <p className="mt-1 text-[11px] text-[#71717A] dark:text-[#9CA3AF] truncate">
+                  {src.url}
+                </p>
 
                 {src.snippet && (
                   <p className="mt-1.5 text-xs text-[#71717A] dark:text-[#9CA3AF] leading-relaxed line-clamp-3">

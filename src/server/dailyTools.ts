@@ -21,6 +21,51 @@ const EMI_RE =
 const UNIT_CONVERT_RE =
   /\b(\d+(?:\.\d+)?)\s*(km|kilometers?|kilometres?|miles?|mi|kg|kilograms?|lbs?|pounds?|cm|centimeters?|meters?|metres?|m|feet|ft|inch(?:es)?|in|celsius|°c|c|fahrenheit|°f|f|gb|mb|tb|kb|liters?|litres?|l|ml|gallons?)\s+(?:to|in|into|me|mein)\s+(km|kilometers?|kilometres?|miles?|mi|kg|kilograms?|lbs?|pounds?|cm|centimeters?|meters?|metres?|m|feet|ft|inch(?:es)?|in|celsius|°c|c|fahrenheit|°f|f|gb|mb|tb|kb|liters?|litres?|l|ml|gallons?)\b/i;
 
+const DATE_DAY_QUERY_RE =
+  /\b(aaj\s*(?:kaun\s*sa\s*din|kya\s*din|kitni\s*tarikh|tarikh|tareekh|date|din|tithi|panchang)|(?:what|which)\s+(?:day|date|time)\s+is\s+(?:it|today)|today'?s\s+date|current\s+(?:date|time)|abhi\s*(?:kitna\s*baja|kya\s*time))\b|आज\s*(?:कौन\s*सा\s*दिन|क्या\s*दिन|कितनी\s*तारीख|तारीख|तिथि|पंचांग)|अभी\s*कितना\s*बजा/i;
+
+const HINDI_WEEKDAYS: Record<string, string> = {
+  Sunday: 'रविवार (Sunday)',
+  Monday: 'सोमवार (Monday)',
+  Tuesday: 'मंगलवार (Tuesday)',
+  Wednesday: 'बुधवार (Wednesday)',
+  Thursday: 'गुरुवार (Thursday)',
+  Friday: 'शुक्रवार (Friday)',
+  Saturday: 'शनिवार (Saturday)',
+};
+
+export function runLiveDateTimeContext(query: string, now = new Date()): DailyToolExecutionResult | null {
+  if (!DATE_DAY_QUERY_RE.test(query)) return null;
+  try {
+    const weekdayEn = now.toLocaleDateString('en-US', { weekday: 'long', timeZone: 'Asia/Kolkata' });
+    const fullDateEn = now.toLocaleDateString('en-IN', {
+      day: '2-digit',
+      month: 'long',
+      year: 'numeric',
+      timeZone: 'Asia/Kolkata',
+    });
+    const timeIst = now.toLocaleTimeString('en-IN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+      timeZone: 'Asia/Kolkata',
+    });
+    const weekdayDisplay = HINDI_WEEKDAYS[weekdayEn] || weekdayEn;
+    return {
+      toolName: 'live_datetime',
+      statusLabel: 'Checked live IST date & day...',
+      contextBlock: `=== EXACT VERIFIED TODAY'S IST DATE & DAY ===
+- **Today's Day (आज का दिन):** ${weekdayDisplay}
+- **Today's Date (आज की तारीख):** ${fullDateEn}
+- **Current IST Time:** ${timeIst} IST
+- State today's exact day & date directly right at the top. For Hindu Tithi / Panchang / Nakshatra, check the live Panchang web sources below (never guess tithi from memory).
+=== END TODAY'S IST DATE & DAY ===`,
+    };
+  } catch {
+    return null;
+  }
+}
+
 function normalizeCurrencyCode(raw?: string): string | null {
   if (!raw) return null;
   const s = raw.trim().toLowerCase().replace(/\.$/, '');
@@ -119,43 +164,123 @@ function describeWeatherCode(code: number): string {
   return 'Mixed conditions';
 }
 
-function extractCityForWeather(query: string): string | null {
+export function extractCityForWeather(query: string): { city: string; regionHint: string | null } | null {
   const cleaned = query
-    .replace(/\b(aaj|kal|today|tomorrow|abhi|now|current|live|ka|ki|ke|mein|me|in|of|at|for|weather|mausam|temperature|temp|forecast|barish|baarish|rain|hogi|kya|kaisa|kaisi|hai|batao|bata|check|karo|please|plz|report|update|humidity|wind|city)\b/gi, ' ')
-    .replace(/[?!.,:;'"]/g, ' ')
-    .replace(/मौसम|आज|कल|का|की|के|में|तापमान|बारिश|बताओ|कैसा|है/g, ' ')
+    .replace(
+      /\b(what|whats|what's|how|which|is|the|a|an|tell|me|give|show|check|find|please|plz|aaj|kal|today|tomorrow|abhi|now|current|live|right|ka|ki|ke|mein|me|in|of|at|for|weather|mausam|temperature|temp|forecast|barish|baarish|rain|hogi|kya|kaisa|kaisi|hai|hain|batao|bata|bataiye|karo|report|update|humidity|wind|city|condition|conditions)\b/gi,
+      ' '
+    )
+    .replace(/[?!.:;'"]/g, ' ')
+    .replace(/मौसम|आज|कल|का|की|के|में|तापमान|बारिश|बताओ|बताइए|कैसा|है/g, ' ')
+    .replace(/\s*,\s*/g, ', ')
     .replace(/\s+/g, ' ')
+    .replace(/^,\s*|,\s*$/g, '')
     .trim();
-  if (cleaned.length >= 2 && cleaned.length <= 45) {
-    return cleaned;
+
+  if (cleaned.length < 2 || cleaned.length > 60) return null;
+
+  const parts = cleaned
+    .split(',')
+    .map((p) => p.trim())
+    .filter((p) => p.length >= 2);
+  if (parts.length >= 2) {
+    return {
+      city: parts[0],
+      regionHint: parts.slice(1).join(' '),
+    };
   }
-  return null;
+
+  return { city: cleaned, regionHint: null };
+}
+
+async function runWttrFallbackLookup(
+  city: string,
+  regionHint: string | null
+): Promise<DailyToolExecutionResult | null> {
+  const queryLoc = regionHint ? `${city},${regionHint}` : city;
+  try {
+    const res = await fetch(`https://wttr.in/${encodeURIComponent(queryLoc)}?format=j1`, {
+      signal: AbortSignal.timeout(2500),
+      headers: { 'User-Agent': 'curl/8.0' },
+    });
+    if (!res.ok) return null;
+    const data: any = await res.json();
+    const cur = data?.current_condition?.[0];
+    if (!cur) return null;
+    const area = data?.nearest_area?.[0];
+    const areaName = area?.areaName?.[0]?.value || city;
+    const areaRegion = area?.region?.[0]?.value || regionHint || '';
+    const areaCountry = area?.country?.[0]?.value || '';
+    const locationLabel = [areaName, areaRegion, areaCountry].filter(Boolean).join(', ');
+    const cond = cur?.weatherDesc?.[0]?.value || 'Current conditions';
+    const forecastLines: string[] = [];
+    const days: any[] = Array.isArray(data?.weather) ? data.weather : [];
+    for (let i = 0; i < Math.min(3, days.length); i++) {
+      const d = days[i];
+      const maxRain = Array.isArray(d?.hourly)
+        ? Math.max(...d.hourly.map((h: any) => Number(h?.chanceofrain || 0)))
+        : 0;
+      forecastLines.push(
+        `- ${d?.date || `Day ${i + 1}`}: Min ${d?.mintempC}°C / Max ${d?.maxtempC}°C, Rain chance ${maxRain}%`
+      );
+    }
+
+    return {
+      toolName: 'live_weather',
+      statusLabel: `Checked live weather for ${areaName}...`,
+      contextBlock: `=== LIVE REAL-TIME WEATHER DATA (${locationLabel}) ===
+- Current Condition: ${cond}
+- Temperature: ${cur.temp_C}°C (Feels like ${cur.FeelsLikeC}°C)
+- Humidity: ${cur.humidity}%
+- Wind Speed: ${cur.windspeedKmph} km/h
+- Precipitation: ${cur.precipMM ?? 0} mm
+${forecastLines.length > 0 ? `3-Day Forecast:\n${forecastLines.join('\n')}` : ''}
+- Answer directly using these exact live numbers and give 1 practical daily tip (umbrella, hydration, jacket) if relevant.
+=== END LIVE WEATHER DATA ===`,
+    };
+  } catch {
+    return null;
+  }
 }
 
 async function runLiveWeatherLookup(query: string): Promise<DailyToolExecutionResult | null> {
   if (!WEATHER_QUERY_RE.test(query)) return null;
-  const city = extractCityForWeather(query);
-  if (!city) return null;
+  const extracted = extractCityForWeather(query);
+  if (!extracted) return null;
 
   try {
     const geoRes = await fetch(
-      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1&language=en&format=json`,
-      { signal: AbortSignal.timeout(1800) }
+      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(extracted.city)}&count=5&language=en&format=json`,
+      { signal: AbortSignal.timeout(2200) }
     );
-    if (!geoRes.ok) return null;
+    if (!geoRes.ok) {
+      return await runWttrFallbackLookup(extracted.city, extracted.regionHint);
+    }
     const geoData: any = await geoRes.json();
-    const place = Array.isArray(geoData?.results) ? geoData.results[0] : null;
+    const candidates: any[] = Array.isArray(geoData?.results) ? geoData.results : [];
+    let place = candidates[0] || null;
+    if (extracted.regionHint && candidates.length > 1) {
+      const hintLower = extracted.regionHint.toLowerCase();
+      const matched = candidates.find((c) =>
+        `${c?.admin1 || ''} ${c?.admin2 || ''} ${c?.country || ''}`.toLowerCase().includes(hintLower)
+      );
+      if (matched) place = matched;
+    }
     if (!place || typeof place.latitude !== 'number' || typeof place.longitude !== 'number') {
-      return null;
+      return await runWttrFallbackLookup(extracted.city, extracted.regionHint);
     }
 
     const wxUrl = `https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=3`;
-    const wxRes = await fetch(wxUrl, { signal: AbortSignal.timeout(1800) });
-    if (!wxRes.ok) return null;
+    const wxRes = await fetch(wxUrl, { signal: AbortSignal.timeout(2200) });
+    if (!wxRes.ok) {
+      return await runWttrFallbackLookup(place.name || extracted.city, place.admin1 || extracted.regionHint);
+    }
     const wx: any = await wxRes.json();
     const cur = wx?.current;
     const daily = wx?.daily;
-    if (!cur) return null;
+    if (!cur) {
+      return await runWttrFallbackLookup(place.name || extracted.city, place.admin1 || extracted.regionHint);
+    }
 
     const locationLabel = [place.name, place.admin1, place.country].filter(Boolean).join(', ');
     const forecastLines: string[] = [];
@@ -181,7 +306,7 @@ ${forecastLines.length > 0 ? `3-Day Forecast:\n${forecastLines.join('\n')}` : ''
 === END LIVE WEATHER DATA ===`,
     };
   } catch {
-    return null;
+    return await runWttrFallbackLookup(extracted.city, extracted.regionHint);
   }
 }
 
@@ -385,6 +510,7 @@ export async function runDailyToolsForQuery(query: string): Promise<DailyToolExe
   const q = String(query || '').trim();
   if (!q || q.length < 3) return [];
 
+  const dateTime = runLiveDateTimeContext(q);
   const calc = runDeterministicDailyCalculator(q);
   const asyncChecks = await Promise.all([
     runElevenLabsVoiceLookup(q),
@@ -393,6 +519,7 @@ export async function runDailyToolsForQuery(query: string): Promise<DailyToolExe
   ]);
 
   const out: DailyToolExecutionResult[] = [];
+  if (dateTime) out.push(dateTime);
   if (calc) out.push(calc);
   for (const item of asyncChecks) {
     if (item) out.push(item);

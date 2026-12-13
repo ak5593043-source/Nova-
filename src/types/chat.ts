@@ -24,6 +24,9 @@ export interface SearchSource {
   title: string;
   url: string;
   snippet: string;
+  source?: string;
+  publishedAt?: string;
+  isOfficialSource?: boolean;
 }
 
 export interface GeneratedImage {
@@ -93,6 +96,7 @@ export interface Message {
   imageProgressEngine?: string;
   streamingPhase?: string;
   streamingPhaseKind?: 'understanding' | 'council' | 'search' | 'thinking' | 'writing' | 'generating';
+  searchNotice?: string;
   councilStatus?: 'completed' | 'partial';
   councilCategory?: string;
   councilNote?: string;

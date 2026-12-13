@@ -23,6 +23,8 @@ import {
   Loader2,
   FileDown,
   Download,
+  Globe,
+  ExternalLink,
 } from 'lucide-react';
 import { Message, AttachedFile, SearchSource } from '../types/chat.ts';
 import { PlaybackState } from '../hooks/useSpeech.ts';
@@ -51,7 +53,7 @@ import { extractFollowUpsPayload, detectFollowUpLanguage } from '../utils/follow
 import { PdfActionCard } from './PdfActionCard.tsx';
 import { UtilityFileCard } from './UtilityFileCard.tsx';
 import { parseTargetSizeKb } from '../utils/mediaUtilityEngine.ts';
-import { SourceFavicon } from './SourcesDrawer.tsx';
+import { SourceFavicon, extractDomainName } from './SourcesDrawer.tsx';
 import { ProductCardsGrid } from './ProductCardsGrid.tsx';
 import { VisualReferenceGallery } from './VisualReferenceGallery.tsx';
 import { FollowUpSuggestions } from './FollowUpSuggestions.tsx';
@@ -412,7 +414,7 @@ const NovaWritingIndicator: React.FC<{
     typeof streamingPhase === 'string' && streamingPhase.trim().length > 0
       ? streamingPhase.trim()
       : streamingPhaseKind === 'search'
-      ? 'Searching live web...'
+      ? 'Searching the web...'
       : streamingPhaseKind === 'understanding'
       ? 'Understanding question...'
       : streamingPhaseKind === 'writing'
@@ -1157,6 +1159,83 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({
                 <span>Sources</span>
               </button>
             )}
+          </div>
+        )}
+
+        {/* Clickable Inline Source Citations Section ("Sources" / "स्रोत") */}
+        {!isActivelyWriting && !message.error && hasSources && message.sources && (
+          <div
+            data-testid="inline-sources-section"
+            className="mt-3 rounded-2xl border border-black/[0.07] dark:border-white/[0.08] bg-white/45 dark:bg-white/[0.03] px-3.5 py-2.5"
+          >
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#52525B] dark:text-[#A1A1AA]">
+                <Globe className="h-3.5 w-3.5 nova-accent-text" />
+                <span>
+                  {/[\u0900-\u097F]/.test(`${previousUserPrompt} ${fullDisplayContent}`)
+                    ? 'स्रोत'
+                    : 'Sources'}
+                </span>
+                <span className="font-normal opacity-75">({message.sources.length})</span>
+              </div>
+              {onOpenSources && (
+                <button
+                  type="button"
+                  onClick={() => onOpenSources(message.sources!)}
+                  className="text-[11px] font-medium nova-accent-text hover:underline cursor-pointer"
+                >
+                  View details
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              {message.sources.slice(0, 5).map((src, idx) => {
+                const domain = extractDomainName(src.url);
+                const displayDomain = src.source || domain;
+                return (
+                  <a
+                    key={`inline-src-${message.id}-${idx}-${src.url}`}
+                    href={src.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="group flex items-start gap-2 rounded-xl border border-black/[0.06] dark:border-white/[0.07] bg-white/55 dark:bg-black/20 hover:border-[var(--nova-accent-border)] px-2.5 py-2 transition-all min-w-0"
+                  >
+                    <div className="pt-0.5 shrink-0">
+                      <SourceFavicon url={src.url} size="sm" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="truncate text-xs font-semibold text-[#18181B] dark:text-[#F4F4F5] group-hover:text-[var(--nova-accent-text)]">
+                          {src.title || displayDomain}
+                        </span>
+                        <ExternalLink className="h-3 w-3 shrink-0 text-[#A1A1AA] group-hover:text-[var(--nova-accent-text)]" />
+                      </div>
+                      <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[#71717A] dark:text-[#9CA3AF] truncate">
+                        <span className="truncate font-medium">{displayDomain}</span>
+                        {src.publishedAt && (
+                          <span className="shrink-0 opacity-85">· {src.publishedAt}</span>
+                        )}
+                      </div>
+                      <div className="truncate text-[10px] text-[#A1A1AA] dark:text-[#71717A]">
+                        {src.url}
+                      </div>
+                    </div>
+                  </a>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Honest Live Search Failure Notice when web search could not verify */}
+        {!isActivelyWriting && !message.error && !hasSources && message.searchNotice && (
+          <div
+            data-testid="search-unavailable-notice"
+            className="mt-2.5 flex items-center gap-2 rounded-xl border border-amber-500/25 bg-amber-500/8 px-3 py-2 text-xs text-amber-800 dark:text-amber-300"
+          >
+            <Globe className="h-3.5 w-3.5 shrink-0" />
+            <span>{message.searchNotice}</span>
           </div>
         )}
 
