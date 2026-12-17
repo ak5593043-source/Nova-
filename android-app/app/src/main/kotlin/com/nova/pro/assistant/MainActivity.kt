@@ -33,6 +33,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.webkit.CookieManager
 import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -463,6 +464,23 @@ class MainActivity : AppCompatActivity() {
                 if (request.isForMainFrame) {
                     notifyWebNetworkState(isDeviceOnline())
                 }
+            }
+
+            override fun onRenderProcessGone(
+                view: WebView,
+                detail: RenderProcessGoneDetail
+            ): Boolean {
+                // Recover gracefully from Chromium renderer OOM/crash instead of crashing the APK
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        try {
+                            view.loadUrl(LOCAL_APP_URL)
+                        } catch (_: Exception) {
+                            recreate()
+                        }
+                    }
+                }
+                return true
             }
         }
 
@@ -928,8 +946,25 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onPause() {
+        super.onPause()
+        if (::webView.isInitialized && !isBackgroundSpeakActive) {
+            webView.onPause()
+            webView.pauseTimers()
+        }
+        try {
+            CookieManager.getInstance().flush()
+        } catch (_: Exception) {
+            // Non-fatal
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        if (::webView.isInitialized) {
+            webView.onResume()
+            webView.resumeTimers()
+        }
         if (hasPageLoaded) {
             notifyWebNetworkState(isDeviceOnline())
             flushPendingGoogleAuthToWeb()
@@ -1073,7 +1108,7 @@ class MainActivity : AppCompatActivity() {
             val locale = if (langTag.startsWith("hi", ignoreCase = true)) {
                 Locale("hi", "IN")
             } else {
-                Locale("en", "IN")
+                Locale.US
             }
             val langRes = tts.setLanguage(locale)
             if (langRes == TextToSpeech.LANG_MISSING_DATA || langRes == TextToSpeech.LANG_NOT_SUPPORTED) {
@@ -1087,14 +1122,20 @@ class MainActivity : AppCompatActivity() {
                 val matchesGender: (android.speech.tts.Voice) -> Boolean = { v ->
                     if (isFemale) isAndroidFemaleVoiceName(v.name) else isAndroidMaleVoiceName(v.name)
                 }
+                val isAllowedPreferred: (android.speech.tts.Voice) -> Boolean = { v ->
+                    val n = v.name.lowercase(Locale.ROOT)
+                    !n.contains("swara") && !n.contains("neerja") && !n.contains("heera") && !n.contains("kalpana") && !n.contains("veena")
+                }
                 val preferred =
                     voices.firstOrNull { v ->
                         !v.isNetworkConnectionRequired &&
+                            isAllowedPreferred(v) &&
                             v.locale.language.lowercase(Locale.ROOT) == langPrefix &&
                             matchesGender(v)
                     }
                         ?: voices.firstOrNull { v ->
-                            v.locale.language.lowercase(Locale.ROOT) == langPrefix &&
+                            isAllowedPreferred(v) &&
+                                v.locale.language.lowercase(Locale.ROOT) == langPrefix &&
                                 matchesGender(v)
                         }
                         ?: if (!isFemale) {

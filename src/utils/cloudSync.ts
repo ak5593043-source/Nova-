@@ -1,8 +1,8 @@
 import {
-  Conversation,
-  Message,
-  SmartMemoryItem,
-  UserSettings,
+  type Conversation,
+  type Message,
+  type SmartMemoryItem,
+  type UserSettings,
   DEFAULT_SETTINGS,
 } from '../types/chat.ts';
 import { resolveAccentColor } from './accentThemes.ts';
@@ -170,13 +170,20 @@ export function cloudDocToSmartMemory(docData: Record<string, any>): SmartMemory
 
 export function mergeCloudAndLocalMemories(
   cloudMems: SmartMemoryItem[],
-  localMems: SmartMemoryItem[]
+  localMems: SmartMemoryItem[],
+  deletedIds?: Set<string>
 ): SmartMemoryItem[] {
   const byId = new Map<string, SmartMemoryItem>();
   for (const m of localMems) {
+    if (deletedIds && (deletedIds.has(m.id) || deletedIds.has(sanitizeFirestoreId(m.id, 'mem')))) {
+      continue;
+    }
     byId.set(m.id, m);
   }
   for (const cm of cloudMems) {
+    if (deletedIds && (deletedIds.has(cm.id) || deletedIds.has(sanitizeFirestoreId(cm.id, 'mem')))) {
+      continue;
+    }
     const existing = byId.get(cm.id);
     if (!existing || cm.updatedAt >= existing.updatedAt) {
       byId.set(cm.id, cm);
@@ -239,7 +246,8 @@ export function buildCloudUserProfileFields(
 
   // Keep legacy profile summary memories safely within Firestore's 1MB doc budget;
   // full 20,000-char entries are always stored individually in /users/{uid}/memories/{memoryId}.
-  const rawMemoryStrings = (Array.isArray(settings.smartMemories) && settings.smartMemories.length > 0
+  // If smartMemories is an array (including [] after clearing), always use it as the authoritative list.
+  const rawMemoryStrings = (Array.isArray(settings.smartMemories)
     ? settings.smartMemories.map((m) => m.content)
     : Array.isArray(settings.memories)
     ? settings.memories
@@ -292,8 +300,8 @@ export function buildCloudUserProfileFields(
     reducedMotion: Boolean(settings.reducedMotion),
     showProviderSwitchNotice: settings.showProviderSwitchNotice !== false,
     activeCharacter: resolveCharacterId(settings.activeCharacter),
-    maleVoiceURI: String(settings.maleVoiceURI || DEFAULT_SETTINGS.maleVoiceURI || 'elevenlabs:KWuQEGxZQtpWhRutt6g6').slice(0, 120),
-    femaleVoiceURI: String(settings.femaleVoiceURI || DEFAULT_SETTINGS.femaleVoiceURI || 'elevenlabs:RDWdsTU6N02BFftbIEAp').slice(0, 120),
+    maleVoiceURI: String(settings.maleVoiceURI || DEFAULT_SETTINGS.maleVoiceURI || 'gemini:Charon').slice(0, 120),
+    femaleVoiceURI: String(settings.femaleVoiceURI || DEFAULT_SETTINGS.femaleVoiceURI || 'gemini:Zephyr').slice(0, 120),
     voiceTone: validVoice,
     voiceRate: safeVoiceRate,
     voiceVolume: safeVoiceVolume,
@@ -362,15 +370,22 @@ export function cloudDocToConversation(docData: Record<string, any>): Conversati
  */
 export function mergeCloudAndLocalConversations(
   cloudConvs: Conversation[],
-  localConvs: Conversation[]
+  localConvs: Conversation[],
+  deletedIds?: Set<string>
 ): Conversation[] {
   const byId = new Map<string, Conversation>();
 
   for (const c of localConvs) {
+    if (deletedIds && (deletedIds.has(c.id) || deletedIds.has(sanitizeFirestoreId(c.id, 'conv')))) {
+      continue;
+    }
     byId.set(c.id, c);
   }
 
   for (const cloud of cloudConvs) {
+    if (deletedIds && (deletedIds.has(cloud.id) || deletedIds.has(sanitizeFirestoreId(cloud.id, 'conv')))) {
+      continue;
+    }
     const existing = byId.get(cloud.id);
     if (!existing) {
       byId.set(cloud.id, cloud);

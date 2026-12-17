@@ -119,6 +119,12 @@ function setCachedSearch(key: string, value: WebSearchResponse): void {
   searchCache.set(key, { expiresAt: Date.now() + SEARCH_CACHE_TTL_MS, value });
 }
 
+export function clearSearchCache(): number {
+  const count = searchCache.size;
+  searchCache.clear();
+  return count;
+}
+
 export function decodeHtmlEntities(input: string): string {
   return String(input || '')
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')

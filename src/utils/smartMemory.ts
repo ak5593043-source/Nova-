@@ -13,6 +13,10 @@ const STOP_WORDS = new Set([
   'me', 'i', 'you', 'your', 'we', 'our', 'it', 'its', 'this', 'that', 'these', 'those', 'what',
   'which', 'who', 'whom', 'kya', 'hai', 'hain', 'ho', 'hun', 'hoon', 'mein', 'me', 'ka', 'ki', 'ke',
   'ko', 'se', 'par', 'aur', 'ya', 'bhi', 'nahi', 'nahin', 'please', 'plz', 'tell', 'explain',
+  'karo', 'karna', 'batao', 'bata', 'samjhao', 'mujhe', 'mera', 'meri', 'mere', 'aap', 'tum',
+  'hum', 'yeh', 'woh', 'kaise', 'kab', 'kahan', 'kyun', 'kyunki', 'chahiye', 'wala', 'wali',
+  'wale', 'tha', 'thi', 'hoga', 'hogi', 'kar', 'diya', 'hua', 'hui', 'kuch', 'bahut', 'abhi',
+  'aaj', 'kal', 'sab', 'help', 'want', 'need', 'about', 'with', 'from', 'have', 'that', 'this',
 ]);
 
 // Sensitive information detector: never automatically save passwords, OTPs, credit cards, API keys, SSN/Aadhaar
@@ -111,6 +115,7 @@ export function normalizeSmartMemories(
         updatedAt: typeof item.updatedAt === 'number' ? item.updatedAt : Date.now(),
       }).memories;
     }
+    return result.slice(0, MAX_MEMORIES);
   }
 
   if (Array.isArray(legacyMemories)) {
@@ -417,31 +422,84 @@ export function upsertLearnedLanguageMemory(
 const SELF_PROFILE_QUERY_RE =
   /\b(about\s*me|know\s+about\s+me|who\s+am\s+i|my\s+name|my\s+profile|my\s+preferences?|my\s+personalization|my\s+memory|what\s+do\s+you\s+remember|mere\s*bare\s*me|mere\s*baare\s*mein|mera\s*naam|meri\s*memory|personalization|yaad\s*hai)\b|मेरे\s*बारे\s*में|मेरा\s*नाम|क्या\s*याद\s*है/i;
 
+const PROJECT_INTENT_QUERY_RE =
+  /\b(project|task|deadline|milestone|roadmap|bug|deploy|build|sprint|progress|plan|app|code|architecture|next\s+step|yojana|kaam)\b/i;
+
+function extractTokenBigrams(tokens: string[]): Set<string> {
+  const bigrams = new Set<string>();
+  for (let i = 0; i < tokens.length - 1; i++) {
+    bigrams.add(`${tokens[i]}_${tokens[i + 1]}`);
+  }
+  return bigrams;
+}
+
+function countTokenAndStemOverlap(sourceTokens: string[], queryTokens: Set<string>, queryList: string[]): number {
+  let score = 0;
+  const matched = new Set<string>();
+  for (const t of sourceTokens) {
+    if (queryTokens.has(t)) {
+      if (!matched.has(t)) {
+        matched.add(t);
+        score += 1;
+      }
+      continue;
+    }
+    // Lightweight stem/prefix overlap for plurals & compound words (min length 4)
+    if (t.length >= 4) {
+      for (const q of queryList) {
+        if (q.length >= 4 && (t.startsWith(q) || q.startsWith(t))) {
+          if (!matched.has(t)) {
+            matched.add(t);
+            score += 0.65;
+          }
+          break;
+        }
+      }
+    }
+  }
+  return score;
+}
+
 export function retrieveRelevantMemories(
   memories: SmartMemoryItem[],
   query: string,
   maxCount = 20
 ): SmartMemoryItem[] {
   if (!Array.isArray(memories) || memories.length === 0) return [];
-  const queryTokens = new Set(tokenizeForRelevance(query));
+  const queryTokenList = tokenizeForRelevance(query);
+  const queryTokens = new Set(queryTokenList);
+  const queryBigrams = extractTokenBigrams(queryTokenList);
   const isSelfProfileQuery = SELF_PROFILE_QUERY_RE.test(query);
+  const isProjectQuery = PROJECT_INTENT_QUERY_RE.test(query);
 
   const scored = memories.map((m) => {
     let score = 0;
-    if (m.pinned) score += 100;
+    if (m.pinned) score += 300;
     if (m.category === 'instruction' || m.category === 'style') score += 45;
     if (m.category === 'fact') score += isSelfProfileQuery ? 60 : 24;
-    if (m.category === 'preference' || m.category === 'project') {
+    if (m.category === 'project') {
+      score += isProjectQuery ? 56 : isSelfProfileQuery ? 48 : 20;
+    }
+    if (m.category === 'preference') {
       score += isSelfProfileQuery ? 48 : 18;
     }
 
     const memTokens = tokenizeForRelevance(m.content);
-    let matches = 0;
-    for (const t of memTokens) {
-      if (queryTokens.has(t)) matches++;
-    }
+    const matches = countTokenAndStemOverlap(memTokens, queryTokens, queryTokenList);
     if (matches > 0) {
       score += 24 + matches * 16;
+    }
+
+    // Phrase-level bigram overlap bonus for multi-word entity/project queries
+    if (queryBigrams.size > 0 && memTokens.length >= 2) {
+      const memBigrams = extractTokenBigrams(memTokens);
+      let bigramHits = 0;
+      for (const bg of memBigrams) {
+        if (queryBigrams.has(bg)) bigramHits++;
+      }
+      if (bigramHits > 0) {
+        score += bigramHits * 22;
+      }
     }
 
     // Gentle recency boost
@@ -457,7 +515,8 @@ export function retrieveRelevantMemories(
 
 /**
  * Retrieves concise relevant snippets from previous NON-LOCKED, NON-ACTIVE conversations
- * so NOVA maintains continuity across ongoing projects without mixing temporary chats blindly.
+ * including both the matched user request and paired assistant takeaway so Xenosh maintains
+ * accurate continuity across ongoing projects without ever leaking locked/archived chats.
  */
 export function retrieveRelevantPastChatContext(
   conversations: Conversation[],
@@ -465,9 +524,12 @@ export function retrieveRelevantPastChatContext(
   query: string,
   maxSnippets = 3
 ): string[] {
-  const queryTokens = new Set(tokenizeForRelevance(query));
-  if (queryTokens.size < 2) return [];
+  const queryTokenList = tokenizeForRelevance(query);
+  const queryTokens = new Set(queryTokenList);
+  const hasHighSignalSingle = queryTokenList.length === 1 && queryTokenList[0].length >= 5;
+  if (queryTokens.size < 2 && !hasHighSignalSingle) return [];
 
+  const queryBigrams = extractTokenBigrams(queryTokenList);
   const candidates: Array<{ score: number; snippet: string }> = [];
 
   for (const conv of conversations) {
@@ -475,35 +537,60 @@ export function retrieveRelevantPastChatContext(
     if (!conv.messages || conv.messages.length === 0) continue;
 
     const titleTokens = tokenizeForRelevance(conv.title || '');
-    let titleMatches = 0;
-    for (const t of titleTokens) {
-      if (queryTokens.has(t)) titleMatches++;
-    }
+    const titleMatches = countTokenAndStemOverlap(titleTokens, queryTokens, queryTokenList);
 
-    // Inspect recent user messages in that conversation
-    const recentUserMsgs = conv.messages
-      .filter((m) => m.role === 'user' && m.content && !m.error)
-      .slice(-4);
-
+    // Inspect recent messages (user + paired assistant takeaway) in that conversation
+    const recentSlice = conv.messages.slice(-10);
     let bestMsgScore = 0;
-    let bestMsgText = '';
-    for (const m of recentUserMsgs) {
+    let bestUserText = '';
+    let bestAssistantTakeaway = '';
+
+    for (let i = 0; i < recentSlice.length; i++) {
+      const m = recentSlice[i];
+      if (m.role !== 'user' || !m.content || m.error) continue;
       const mTokens = tokenizeForRelevance(m.content);
-      let overlap = 0;
-      for (const t of mTokens) {
-        if (queryTokens.has(t)) overlap++;
+      let overlap = countTokenAndStemOverlap(mTokens, queryTokens, queryTokenList);
+      if (queryBigrams.size > 0 && mTokens.length >= 2) {
+        const mBigrams = extractTokenBigrams(mTokens);
+        for (const bg of mBigrams) {
+          if (queryBigrams.has(bg)) overlap += 1.5;
+        }
       }
+
+      const nextMsg = recentSlice[i + 1];
+      let assistantTakeaway = '';
+      if (nextMsg && nextMsg.role === 'assistant' && nextMsg.content && !nextMsg.error) {
+        const cleaned = nextMsg.content
+          .replace(/\[(?:FOLLOWUPS|DAILY_ACTION|ACTION|PDF|PROMPT_BOX):[\s\S]*$/gi, '')
+          .replace(/```[\s\S]*?```/g, '[code]')
+          .replace(/[#*_`>]+/g, '')
+          .replace(/\s+/g, ' ')
+          .trim();
+        const firstSentence = cleaned.split(/(?<=[.!?।])\s+/)[0] || cleaned;
+        assistantTakeaway = firstSentence.slice(0, 110);
+        // Also score assistant takeaway lightly in case key answer terms live there
+        const aOverlap = countTokenAndStemOverlap(
+          tokenizeForRelevance(cleaned.slice(0, 260)),
+          queryTokens,
+          queryTokenList
+        );
+        overlap += Math.min(2, aOverlap * 0.5);
+      }
+
       if (overlap > bestMsgScore) {
         bestMsgScore = overlap;
-        bestMsgText = m.content.replace(/\s+/g, ' ').trim().slice(0, 140);
+        bestUserText = m.content.replace(/\s+/g, ' ').trim().slice(0, 120);
+        bestAssistantTakeaway = assistantTakeaway;
       }
     }
 
-    const totalScore = titleMatches * 2 + bestMsgScore;
-    if (totalScore >= 2 && bestMsgText) {
+    const totalScore = titleMatches * 2.2 + bestMsgScore;
+    const threshold = hasHighSignalSingle ? 1.5 : 2;
+    if (totalScore >= threshold && bestUserText) {
+      const takeawayPart = bestAssistantTakeaway ? ` -> Outcome: ${bestAssistantTakeaway}` : '';
       candidates.push({
         score: totalScore,
-        snippet: `Past chat "${conv.title.slice(0, 50)}": ${bestMsgText}`,
+        snippet: `Past chat "${conv.title.slice(0, 48)}": ${bestUserText}${takeawayPart}`.slice(0, 240),
       });
     }
   }

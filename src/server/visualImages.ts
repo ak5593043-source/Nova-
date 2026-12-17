@@ -30,6 +30,12 @@ function setCachedVisuals(key: string, images: VisualReferenceImage[]): void {
   visualCache.set(key, { expiresAt: Date.now() + VISUAL_CACHE_TTL_MS, images });
 }
 
+export function clearVisualCache(): number {
+  const count = visualCache.size;
+  visualCache.clear();
+  return count;
+}
+
 const CASUAL_OR_NON_VISUAL_RE =
   /^(?:hi+|hello+|hey+|hii+|namaste|thanks?|thank\s*you|ok|okay|thik\s*hai|bye+|good\s*(?:morning|afternoon|evening|night)|kaise\s*ho|how\s*are\s*you|who\s*are\s*you|tum\s*kaun\s*ho)[\s?!.,]*$/i;
 

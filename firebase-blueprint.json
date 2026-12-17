@@ -378,6 +378,95 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "Project": {
+      "title": "Project",
+      "description": "Private Autonomous Project Manager record with tasks, milestones, notes, and deadlines stored under the owning user.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Project document ID matching path variable.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "description": "Owning Firebase Auth UID matching parent userId.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Project name.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "description": "Project summary or goal.",
+          "maxLength": 2000
+        },
+        "status": {
+          "type": "string",
+          "enum": ["planning", "active", "paused", "completed"],
+          "description": "Current project lifecycle status.",
+          "maxLength": 16
+        },
+        "deadline": {
+          "type": "string",
+          "description": "Optional YYYY-MM-DD deadline or empty string.",
+          "maxLength": 16
+        },
+        "tasks": {
+          "type": "array",
+          "description": "Bounded list of up to 50 project tasks."
+        },
+        "milestones": {
+          "type": "array",
+          "description": "Bounded list of up to 25 project milestones."
+        },
+        "notes": {
+          "type": "string",
+          "description": "User project notes and decisions.",
+          "maxLength": 12000
+        },
+        "clientCreatedAt": {
+          "type": "number",
+          "description": "Client creation epoch milliseconds."
+        },
+        "clientUpdatedAt": {
+          "type": "number",
+          "description": "Client update epoch milliseconds."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "name",
+        "description",
+        "status",
+        "deadline",
+        "tasks",
+        "milestones",
+        "notes",
+        "clientCreatedAt",
+        "clientUpdatedAt",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -398,6 +487,12 @@
         "$ref": "#/entities/SmartMemory"
       },
       "description": "Private Smart Memory 2.0 entries belonging exclusively to the parent user."
+    },
+    "/users/{userId}/projects/{projectId}": {
+      "schema": {
+        "$ref": "#/entities/Project"
+      },
+      "description": "Private user projects, tasks, milestones, and notes belonging exclusively to the parent user."
     }
   }
 }

@@ -1,4 +1,4 @@
-import { AccentColor } from '../types/chat.ts';
+import type { AccentColor } from '../types/chat.ts';
 import { getAccentThemeMeta } from './accentThemes.ts';
 
 type RGB = [number, number, number];
@@ -156,17 +156,27 @@ export function startMixedAccentCycle(
     );
   };
 
+  const clearPendingFrames = () => {
+    if (timerId) {
+      window.clearTimeout(timerId);
+      timerId = 0;
+    }
+    if (rafId) {
+      window.cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+  };
+
   const scheduleNext = () => {
-    if (stopped) return;
+    if (stopped || document.visibilityState === 'hidden') return;
+    clearPendingFrames();
     timerId = window.setTimeout(() => {
-      if (stopped) return;
+      timerId = 0;
+      if (stopped || document.visibilityState === 'hidden') return;
       rafId = window.requestAnimationFrame((now) => {
-        if (stopped) return;
-        if (
-          document.visibilityState !== 'hidden' &&
-          now >= userBusyUntil &&
-          now - lastAppliedAt >= minFrameIntervalMs
-        ) {
+        rafId = 0;
+        if (stopped || document.visibilityState === 'hidden') return;
+        if (now >= userBusyUntil && now - lastAppliedAt >= minFrameIntervalMs) {
           lastAppliedAt = now;
           applyFrame(now);
         }
@@ -175,16 +185,31 @@ export function startMixedAccentCycle(
     }, minFrameIntervalMs);
   };
 
-  applyFrame(startTime);
-  scheduleNext();
+  const handleVisibilityChange = () => {
+    if (stopped) return;
+    if (document.visibilityState === 'hidden') {
+      clearPendingFrames();
+    } else {
+      lastAppliedAt = performance.now();
+      applyFrame(lastAppliedAt);
+      scheduleNext();
+    }
+  };
+
+  document.addEventListener('visibilitychange', handleVisibilityChange);
+
+  if (document.visibilityState !== 'hidden') {
+    applyFrame(startTime);
+    scheduleNext();
+  }
 
   return () => {
     stopped = true;
+    document.removeEventListener('visibilitychange', handleVisibilityChange);
     window.removeEventListener('scroll', markUserBusy, true);
     window.removeEventListener('touchmove', markUserBusy);
     window.removeEventListener('keydown', markUserBusy);
-    if (timerId) window.clearTimeout(timerId);
-    if (rafId) window.cancelAnimationFrame(rafId);
+    clearPendingFrames();
     clearDynamicMixedAccentVars(root);
   };
 }

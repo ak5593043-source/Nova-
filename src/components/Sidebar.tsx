@@ -19,6 +19,7 @@ import {
   Loader2,
   LogIn,
   Brain,
+  FolderKanban,
 } from 'lucide-react';
 import { Conversation, ThemeMode } from '../types/chat.ts';
 import {
@@ -44,6 +45,9 @@ interface SidebarProps {
   onToggleArchiveConversation: (id: string) => void;
   onDeleteConversation: (id: string) => void;
   onOpenSettings: (initialTab?: 'general' | 'account' | 'privacy') => void;
+  onOpenProjects?: () => void;
+  projectCount?: number;
+  hasProjectAlert?: boolean;
   onClearAllConversations: () => void;
   cloudUser?: {
     displayName?: string | null;
@@ -75,6 +79,9 @@ const SidebarInner: React.FC<SidebarProps> = ({
   onToggleArchiveConversation,
   onDeleteConversation,
   onOpenSettings,
+  onOpenProjects,
+  projectCount = 0,
+  hasProjectAlert = false,
   onClearAllConversations,
   cloudUser,
   cloudSyncState = 'signed-out',
@@ -413,8 +420,34 @@ const SidebarInner: React.FC<SidebarProps> = ({
           </div>
         </div>
 
-        {/* Clean Frosted-Glass Footer: Smart Memory + Account + Theme + Settings */}
+        {/* Clean Frosted-Glass Footer: Projects + Smart Memory + Account + Theme + Settings */}
         <div className="border-t border-black/[0.06] dark:border-white/[0.09] px-3 pt-2.5 pb-3 space-y-2">
+          {onOpenProjects && (
+            <button
+              type="button"
+              data-testid="sidebar-projects-btn"
+              onClick={() => {
+                onOpenProjects();
+                onClose();
+              }}
+              className="nova-settings-tile flex w-full items-center justify-between gap-2.5 rounded-2xl px-3 py-2 text-xs font-medium text-[#18181B] dark:text-[#F4F4F5] cursor-pointer"
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <FolderKanban className="h-3.5 w-3.5 nova-accent-text shrink-0" />
+                <span className="truncate">Projects &amp; Tasks</span>
+              </span>
+              <span className="flex items-center gap-1.5 shrink-0 text-[11px] text-[#71717A] dark:text-[#9CA3AF]">
+                {hasProjectAlert && (
+                  <span
+                    aria-label="Overdue or urgent task"
+                    className="h-2 w-2 rounded-full bg-amber-500"
+                  />
+                )}
+                {projectCount > 0 && <span>{projectCount}</span>}
+              </span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => {

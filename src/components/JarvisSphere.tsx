@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { Mic, MicOff, X, Pause, Play, VolumeX, Minimize2 } from 'lucide-react';
+import { Mic, MicOff, X, Pause, Play, VolumeX, Minimize2, RefreshCw } from 'lucide-react';
 import { PlaybackState } from '../hooks/useSpeech.ts';
 import { AccentColor } from '../types/chat.ts';
 import type {
@@ -30,6 +30,7 @@ interface JarvisSphereProps {
   animationState?: CharacterAnimationState;
   emotion?: CharacterEmotion;
   onSwitchCharacter?: (next: CharacterId) => void;
+  onCycleVoice?: () => void;
   theme?: 'light' | 'dark';
   accentColor?: AccentColor;
   onToggleMic: () => void;
@@ -43,7 +44,7 @@ interface JarvisSphereProps {
  * Clean Character-Free NOVA 2.1 Pro Live Voice Mode:
  * - Full-bleed luminous soundwave animation fused seamlessly into the real app interface
  *   (zero rectangular bounding box, zero square clipping edges).
- * - ElevenLabs Tara voice playback with softly edge-faded auto-scrolling live captions.
+ * - Studio Zoya & Arjun voice playback with softly edge-faded auto-scrolling live captions.
  * - Automatic hands-free microphone listening + natural thumb-zone mute/pause/stop controls.
  */
 export const JarvisSphere: React.FC<JarvisSphereProps> = ({
@@ -61,6 +62,7 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
   getAudioLevel,
   characterId = 'jarvis-female',
   onSwitchCharacter,
+  onCycleVoice,
   theme = 'dark',
   accentColor = 'cyan',
   onToggleMic,
@@ -72,6 +74,8 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
   const captionScrollRef = useRef<HTMLDivElement>(null);
 
   const cleanAssistantPreview = lastAssistantText
+    .replace(/\[PROMPT_BOX:\s*\{[\s\S]*?\}\s*\]/gi, '')
+    .replace(/\[PROMPT_BOX:\s*\{[\s\S]*$/gi, '')
     .replace(/\[PDF:\s*\{[\s\S]*$/gi, '')
     .replace(/\[FOLLOWUPS:\s*\[[\s\S]*$/gi, '')
     .replace(/\[DAILY_ACTION:\s*\{[\s\S]*?\}\s*\]/gi, '')
@@ -95,7 +99,6 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
 
   if (!isOpen) return null;
 
-  const isDark = theme === 'dark';
   const isSpeaking = playbackState === 'playing' || playbackState === 'loading';
   const isPaused = playbackState === 'paused';
 
@@ -141,20 +144,37 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
         accentColor={accentColor}
       />
 
-      {/* Top Bar: Clean Xenosh 2.1 Pro header + Tara/Samar Live Voice Toggle + Close */}
+      {/* Top Bar: Clean Xenosh 2.1 Pro header + Girl/Boy Live Voice Toggle + Close */}
       <div className="relative z-10 w-full max-w-2xl flex items-center justify-between gap-2">
         <div className="min-w-0">
           <div className="text-[16px] font-bold tracking-tight text-[#0F172A] dark:text-white truncate">
             Xenosh 2.1 Pro
           </div>
-          <div className="text-[11px] font-medium text-[#64748B] dark:text-slate-400 truncate">
-            {activeVoiceName || (characterId === 'jarvis-male' ? 'Xenosh · Samar (Boy)' : 'Xenosh · Tara (Girl)')}
-          </div>
+          {onCycleVoice ? (
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic(HAPTIC_PATTERNS.micStart);
+                onCycleVoice();
+              }}
+              title="Switch Studio voice"
+              className="mt-0.5 inline-flex items-center gap-1.5 text-[11px] font-medium text-[#0E7490] dark:text-cyan-300 hover:opacity-85 active:scale-95 transition-all cursor-pointer truncate max-w-full"
+            >
+              <span className="truncate">
+                {activeVoiceName || (characterId === 'jarvis-male' ? 'Xenosh · Arjun (Boy)' : 'Xenosh · Meera (Girl)')}
+              </span>
+              <RefreshCw className="h-3 w-3 shrink-0 opacity-80" />
+            </button>
+          ) : (
+            <div className="text-[11px] font-medium text-[#64748B] dark:text-slate-400 truncate">
+              {activeVoiceName || (characterId === 'jarvis-male' ? 'Xenosh · Arjun (Boy)' : 'Xenosh · Meera (Girl)')}
+            </div>
+          )}
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
           {onSwitchCharacter && (
-            <div className="nova-header-glass flex items-center rounded-full p-0.5 text-[11px] font-medium">
+            <div className="flex items-center rounded-full border border-slate-300/70 dark:border-white/15 bg-white/85 dark:bg-slate-900/80 p-0.5 text-[11px] font-medium shadow-sm">
               <button
                 type="button"
                 onClick={() => onSwitchCharacter('jarvis-female')}
@@ -189,7 +209,7 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
               }}
               aria-label="Minimize to background"
               title="Play in background"
-              className="nova-header-glass flex h-10 w-10 items-center justify-center rounded-full text-[#334155] dark:text-white/90 hover:scale-105 active:scale-95 transition-all cursor-pointer"
+              className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-300/70 dark:border-white/15 bg-white/85 dark:bg-slate-900/80 text-[#334155] dark:text-white/90 shadow-sm hover:scale-105 active:scale-95 transition-transform cursor-pointer"
             >
               <Minimize2 className="h-4.5 w-4.5" />
             </button>
@@ -202,7 +222,7 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
               onClose();
             }}
             aria-label="Exit Live Voice Mode"
-            className="nova-header-glass flex h-10 w-10 items-center justify-center rounded-full text-[#334155] dark:text-white/90 hover:scale-105 active:scale-95 transition-all cursor-pointer"
+            className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-300/70 dark:border-white/15 bg-white/85 dark:bg-slate-900/80 text-[#334155] dark:text-white/90 shadow-sm hover:scale-105 active:scale-95 transition-transform cursor-pointer"
           >
             <X className="h-5 w-5" />
           </button>
@@ -227,7 +247,7 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
 
         <div
           ref={captionScrollRef}
-          className="w-full max-h-[24vh] min-h-[48px] overflow-y-auto px-3 py-2 text-center select-text [mask-image:linear-gradient(to_bottom,transparent_0%,black_16%,black_84%,transparent_100%)]"
+          className="w-full max-h-[24vh] min-h-[48px] overflow-y-auto px-3 py-2 text-center select-text"
         >
           {userLiveWords ? (
             <p className="text-[15px] text-[#334155] dark:text-slate-200 leading-relaxed">
@@ -264,7 +284,7 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
               type="button"
               onClick={isSpeaking ? onPauseSpeaking : onResumeSpeaking}
               aria-label={isSpeaking ? 'Pause speech' : 'Resume speech'}
-              className="nova-header-glass flex h-12 w-12 items-center justify-center rounded-full text-[#0F172A] dark:text-white transition-transform hover:scale-105 active:scale-95 cursor-pointer"
+              className="flex h-12 w-12 items-center justify-center rounded-full border border-slate-300/70 dark:border-white/15 bg-white/85 dark:bg-slate-900/80 text-[#0F172A] dark:text-white shadow-sm transition-transform hover:scale-105 active:scale-95 cursor-pointer"
             >
               {isSpeaking ? <Pause className="h-5 w-5" /> : <Play className="h-5 w-5 ml-0.5" />}
             </button>
@@ -274,14 +294,10 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
             type="button"
             onClick={handleOrbTap}
             aria-label={isListening ? 'Mute microphone' : 'Activate microphone'}
-            className={`flex h-[64px] w-[64px] items-center justify-center rounded-full transition-all hover:scale-105 active:scale-95 cursor-pointer ${
+            className={`flex h-[64px] w-[64px] items-center justify-center rounded-full transition-transform hover:scale-105 active:scale-95 cursor-pointer ${
               isListening
-                ? isDark
-                  ? 'nova-voice-mic-ring text-white ring-2 ring-cyan-400/70'
-                  : 'nova-voice-mic-ring-light nova-accent-text'
-                : isDark
-                ? 'nova-voice-mic-ring text-white/90 opacity-95'
-                : 'nova-voice-mic-ring-light nova-accent-text'
+                ? 'nova-accent-bg ring-4 ring-cyan-400/35 shadow-lg'
+                : 'border-2 border-cyan-500/70 bg-white/90 dark:bg-slate-900/85 text-[#0F172A] dark:text-white shadow-lg'
             }`}
           >
             {isListening ? (
@@ -296,7 +312,7 @@ export const JarvisSphere: React.FC<JarvisSphereProps> = ({
               type="button"
               onClick={onStopSpeaking}
               aria-label="Stop speaking"
-              className="nova-header-glass flex h-12 w-12 items-center justify-center rounded-full text-[#475569] dark:text-white/85 hover:text-red-500 transition-transform hover:scale-105 active:scale-95 cursor-pointer"
+              className="flex h-12 w-12 items-center justify-center rounded-full border border-slate-300/70 dark:border-white/15 bg-white/85 dark:bg-slate-900/80 text-[#475569] dark:text-white/85 hover:text-red-500 shadow-sm transition-transform hover:scale-105 active:scale-95 cursor-pointer"
             >
               <VolumeX className="h-5 w-5" />
             </button>

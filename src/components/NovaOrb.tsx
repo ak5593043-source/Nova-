@@ -9,13 +9,7 @@ interface NovaOrbProps {
   theme?: 'light' | 'dark';
   accentColor?: AccentColor;
   size?: number;
-  /**
-   * When true, renders edge-to-edge across the entire parent container (full viewport)
-   * so the luminous aura and flowing acoustic silk waves fuse seamlessly into the real
-   * interface with zero rectangular bounding-box clipping.
-   */
   fullBleed?: boolean;
-  /** Vertical center ratio (0..1) when fullBleed is enabled. Defaults to 0.39. */
   anchorYRatio?: number;
 }
 
@@ -24,9 +18,10 @@ function rgba(rgb: [number, number, number], alpha: number): string {
 }
 
 /**
- * NOVA 2.1 Pro Live Voice Mode Luminous Ring & Flowing 3D Silk Soundwave Canvas.
- * Supports seamless full-bleed viewport integration so the orb's aura and acoustic
- * waves blend organically into the interface with zero square/rectangular edges.
+ * 60fps Hardware-Friendly NOVA Live Voice Orb & Flowing Silk Soundwave Canvas:
+ * - Zero `ctx.shadowBlur` calls (eliminates per-frame software Gaussian blur stalls on Android/mobile).
+ * - Pre-allocated `Float32Array` ribbon buffers (zero GC object churn per frame).
+ * - Offscreen static ambient aura cache redrawn only on resize/theme/accent change.
  */
 export const NovaOrb: React.FC<NovaOrbProps> = ({
   state,
@@ -53,7 +48,7 @@ export const NovaOrb: React.FC<NovaOrbProps> = ({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { alpha: true });
     if (!ctx) return;
 
     let rafId = 0;
@@ -74,6 +69,68 @@ export const NovaOrb: React.FC<NovaOrbProps> = ({
     let viewW = fullBleed ? window.innerWidth : size;
     let viewH = fullBleed ? window.innerHeight : size;
 
+    // Pre-allocated ribbon vertex arrays (zero per-frame allocations)
+    const STEPS = fullBleed ? 56 : 48;
+    const xs = new Float32Array(STEPS + 1);
+    const upperY = new Float32Array(STEPS + 1);
+    const lowerY = new Float32Array(STEPS + 1);
+    const bellEnvCache = new Map<number, Float32Array>();
+
+    const getBellEnvelope = (power: number): Float32Array => {
+      let arr = bellEnvCache.get(power);
+      if (!arr) {
+        arr = new Float32Array(STEPS + 1);
+        for (let i = 0; i <= STEPS; i++) {
+          arr[i] = Math.pow(Math.sin((i / STEPS) * Math.PI), power);
+        }
+        bellEnvCache.set(power, arr);
+      }
+      return arr;
+    };
+
+    // Offscreen ambient backdrop cache (only rebuilt on resize / theme / accent changes)
+    const bgCanvas = document.createElement('canvas');
+    const bgCtx = bgCanvas.getContext('2d');
+    let bgCacheKey = '';
+
+    const rebuildAmbientCache = (
+      w: number,
+      h: number,
+      cx: number,
+      cy: number,
+      refR: number,
+      isDark: boolean,
+      p: [number, number, number],
+      s: [number, number, number]
+    ) => {
+      if (!bgCtx) return;
+      bgCanvas.width = Math.max(1, w);
+      bgCanvas.height = Math.max(1, h);
+      bgCtx.clearRect(0, 0, w, h);
+
+      const violetWave: [number, number, number] = [178, 102, 255];
+      if (fullBleed) {
+        const wideFieldR = Math.max(refR * 3.1, Math.min(w, h) * 0.72);
+        const ambientField = bgCtx.createRadialGradient(cx, cy, refR * 0.35, cx, cy, wideFieldR);
+        ambientField.addColorStop(0, rgba(p, isDark ? 0.26 : 0.17));
+        ambientField.addColorStop(0.36, rgba(s, isDark ? 0.12 : 0.08));
+        ambientField.addColorStop(0.68, rgba(violetWave, isDark ? 0.045 : 0.025));
+        ambientField.addColorStop(1, rgba(p, 0));
+        bgCtx.fillStyle = ambientField;
+        bgCtx.fillRect(0, 0, w, h);
+      } else {
+        const auraR = Math.min(w * 0.48, refR * 1.48);
+        const auraGrad = bgCtx.createRadialGradient(cx, cy, refR * 0.58, cx, cy, auraR);
+        auraGrad.addColorStop(0, rgba(p, isDark ? 0.28 : 0.18));
+        auraGrad.addColorStop(0.6, rgba(s, isDark ? 0.1 : 0.06));
+        auraGrad.addColorStop(1, rgba(p, 0));
+        bgCtx.fillStyle = auraGrad;
+        bgCtx.beginPath();
+        bgCtx.arc(cx, cy, auraR, 0, Math.PI * 2);
+        bgCtx.fill();
+      }
+    };
+
     const syncCanvasDimensions = () => {
       if (fullBleed && containerRef.current) {
         const rect = containerRef.current.getBoundingClientRect();
@@ -83,12 +140,13 @@ export const NovaOrb: React.FC<NovaOrbProps> = ({
         viewW = size;
         viewH = size;
       }
-      // Keep DPR crisp while staying smooth on mobile WebViews
-      const maxDpr = isMobile ? 1.5 : 2;
+      // Smooth crisp resolution without taxing Android/mobile GPU fillrate
+      const maxDpr = isMobile ? 1.25 : 1.5;
       const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
       canvas.width = Math.round(viewW * dpr);
       canvas.height = Math.round(viewH * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      bgCacheKey = '';
     };
 
     syncCanvasDimensions();
@@ -118,85 +176,76 @@ export const NovaOrb: React.FC<NovaOrbProps> = ({
       fillTopAlpha: number,
       fillBottomRgb: [number, number, number],
       fillBottomAlpha: number,
-      glowColor: string,
       envelopePower = 1.65
     ) => {
-      const steps = fullBleed ? 84 : 76;
       const startX = cx - widthSpan * 0.5;
       const endX = cx + widthSpan * 0.5;
+      const envArr = getBellEnvelope(envelopePower);
+      const stepW = widthSpan / STEPS;
+      const piFreq = Math.PI * freq;
+      const piFreq2 = Math.PI * freq * 1.65;
+      const piFreq3 = Math.PI * freq * 0.85;
+      const phase2 = phase * 1.25;
+      const phase3 = phase * 0.6;
+      const baseCy = cy + verticalShift;
 
-      const upperPoints: Array<{ x: number; y: number }> = [];
-      const lowerPoints: Array<{ x: number; y: number }> = [];
-
-      for (let i = 0; i <= steps; i++) {
-        const t = i / steps; // 0..1 across wave span
-        const x = startX + t * widthSpan;
-        // Smooth bell envelope so waves taper cleanly to zero well before edges
-        const env = Math.pow(Math.sin(t * Math.PI), envelopePower);
+      for (let i = 0; i <= STEPS; i++) {
+        const t = i / STEPS;
+        const env = envArr[i];
         const primaryWave =
-          Math.sin(t * Math.PI * freq + phase) * amp * env +
-          Math.sin(t * Math.PI * (freq * 1.65) - phase * 1.25) * (amp * 0.34) * env;
-        const secondaryThickness =
-          ribbonThickness *
-          (0.45 + 0.55 * Math.cos(t * Math.PI * (freq * 0.85) + phase * 0.6)) *
-          env;
+          Math.sin(t * piFreq + phase) * amp * env +
+          Math.sin(t * piFreq2 - phase2) * (amp * 0.34) * env;
+        const thick =
+          ribbonThickness * (0.45 + 0.55 * Math.cos(t * piFreq3 + phase3)) * env;
 
-        const centerY = cy + verticalShift + primaryWave;
-        upperPoints.push({ x, y: centerY - secondaryThickness });
-        lowerPoints.push({ x, y: centerY + secondaryThickness });
+        const centerY = baseCy + primaryWave;
+        xs[i] = startX + i * stepW;
+        upperY[i] = centerY - thick;
+        lowerY[i] = centerY + thick;
       }
 
-      // Horizontal edge-fading fill so wave ribbons dissolve effortlessly into the interface
-      ctx.save();
       const fillGrad = ctx.createLinearGradient(startX, cy, endX, cy);
       fillGrad.addColorStop(0, rgba(fillTopRgb, 0));
-      fillGrad.addColorStop(0.22, rgba(fillTopRgb, fillTopAlpha * 0.55));
+      fillGrad.addColorStop(0.24, rgba(fillTopRgb, fillTopAlpha * 0.55));
       fillGrad.addColorStop(0.5, rgba(fillTopRgb, fillTopAlpha));
-      fillGrad.addColorStop(0.78, rgba(fillBottomRgb, fillBottomAlpha * 0.7));
+      fillGrad.addColorStop(0.76, rgba(fillBottomRgb, fillBottomAlpha * 0.7));
       fillGrad.addColorStop(1, rgba(fillBottomRgb, 0));
 
       ctx.fillStyle = fillGrad;
       ctx.beginPath();
-      upperPoints.forEach((pt, idx) => {
-        if (idx === 0) ctx.moveTo(pt.x, pt.y);
-        else ctx.lineTo(pt.x, pt.y);
-      });
-      for (let i = lowerPoints.length - 1; i >= 0; i--) {
-        ctx.lineTo(lowerPoints[i].x, lowerPoints[i].y);
-      }
+      ctx.moveTo(xs[0], upperY[0]);
+      for (let i = 1; i <= STEPS; i++) ctx.lineTo(xs[i], upperY[i]);
+      for (let i = STEPS; i >= 0; i--) ctx.lineTo(xs[i], lowerY[i]);
       ctx.closePath();
       ctx.fill();
 
-      // Horizontal fade on luminous silk crest highlight line
       const strokeGrad = ctx.createLinearGradient(startX, cy, endX, cy);
       strokeGrad.addColorStop(0, rgba(strokeRgb, 0));
-      strokeGrad.addColorStop(0.16, rgba(strokeRgb, strokeAlpha * 0.65));
+      strokeGrad.addColorStop(0.18, rgba(strokeRgb, strokeAlpha * 0.65));
       strokeGrad.addColorStop(0.5, rgba(strokeRgb, strokeAlpha));
-      strokeGrad.addColorStop(0.84, rgba(strokeRgb, strokeAlpha * 0.65));
+      strokeGrad.addColorStop(0.82, rgba(strokeRgb, strokeAlpha * 0.65));
       strokeGrad.addColorStop(1, rgba(strokeRgb, 0));
 
+      // Dual-pass soft halo + crisp core stroke (visually matches shadowBlur with 0ms blur overhead!)
       ctx.strokeStyle = strokeGrad;
-      ctx.lineWidth = 1.35;
-      ctx.shadowColor = glowColor;
-      ctx.shadowBlur = 9;
+      ctx.globalAlpha = 0.28;
+      ctx.lineWidth = 4.2;
       ctx.beginPath();
-      upperPoints.forEach((pt, idx) => {
-        if (idx === 0) ctx.moveTo(pt.x, pt.y);
-        else ctx.lineTo(pt.x, pt.y);
-      });
+      ctx.moveTo(xs[0], upperY[0]);
+      for (let i = 1; i <= STEPS; i++) ctx.lineTo(xs[i], upperY[i]);
       ctx.stroke();
 
-      // Subtle lower translucent silk edge
-      ctx.shadowBlur = 5;
-      ctx.lineWidth = 0.85;
-      ctx.globalAlpha = 0.6;
-      ctx.beginPath();
-      lowerPoints.forEach((pt, idx) => {
-        if (idx === 0) ctx.moveTo(pt.x, pt.y);
-        else ctx.lineTo(pt.x, pt.y);
-      });
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = 1.4;
       ctx.stroke();
-      ctx.restore();
+
+      ctx.globalAlpha = 0.55;
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.moveTo(xs[0], lowerY[0]);
+      for (let i = 1; i <= STEPS; i++) ctx.lineTo(xs[i], lowerY[i]);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
     };
 
     const draw = (now: number) => {
@@ -208,55 +257,39 @@ export const NovaOrb: React.FC<NovaOrbProps> = ({
       const curAccent = accentRef.current;
       const rawLevel = getAudioLevelRef.current ? getAudioLevelRef.current() : 0;
       const safeLevel = Number.isFinite(rawLevel) ? Math.max(0, Math.min(1, rawLevel)) : 0;
-      smoothLevel += (safeLevel - smoothLevel) * 0.2;
+      smoothLevel += (safeLevel - smoothLevel) * 0.22;
 
       const dynamics = computeOrbDynamics(curState, smoothLevel);
-      smoothScale += (dynamics.scale - smoothScale) * 0.14;
+      smoothScale += (dynamics.scale - smoothScale) * 0.16;
       const speedMul = prefersReducedMotion ? 0.18 : 1;
       time += dt * (dynamics.flowSpeed * 1.15) * speedMul;
 
       const cx = viewW * 0.5;
       const cy = fullBleed ? viewH * anchorYRef.current : viewH * 0.5;
-      // Responsive orb radius sized harmoniously for both phones (375px) & desktops (1440px)
       const orbDiameterRef = fullBleed
         ? Math.min(256, Math.max(168, Math.min(viewW * 0.56, viewH * 0.31)))
         : size * 0.57;
-      const baseR = orbDiameterRef * 0.5 * smoothScale;
+      const refR = orbDiameterRef * 0.5;
+      const baseR = refR * smoothScale;
 
       const meta = getAccentThemeMeta(curAccent);
       const p: [number, number, number] = meta.orbPrimaryRgb;
       const s: [number, number, number] = meta.orbSecondaryRgb;
       const violetWave: [number, number, number] = [178, 102, 255];
 
+      const nextCacheKey = `${viewW}x${viewH}|${isDark ? 'd' : 'l'}|${curAccent}`;
+      if (nextCacheKey !== bgCacheKey) {
+        rebuildAmbientCache(viewW, viewH, cx, cy, refR, isDark, p, s);
+        bgCacheKey = nextCacheKey;
+      }
+
       ctx.clearRect(0, 0, viewW, viewH);
 
-      // 1. Full-viewport organic atmospheric glow attached directly to the real interface
-      if (fullBleed) {
-        const wideFieldR = Math.max(baseR * 3.1, Math.min(viewW, viewH) * 0.72);
-        const ambientField = ctx.createRadialGradient(cx, cy, baseR * 0.35, cx, cy, wideFieldR);
-        ambientField.addColorStop(
-          0,
-          rgba(p, isDark ? 0.24 + smoothLevel * 0.14 : 0.16 + smoothLevel * 0.09)
-        );
-        ambientField.addColorStop(0.35, rgba(s, isDark ? 0.11 + smoothLevel * 0.06 : 0.07));
-        ambientField.addColorStop(0.68, rgba(violetWave, isDark ? 0.04 : 0.025));
-        ambientField.addColorStop(1, rgba(p, 0));
-        ctx.fillStyle = ambientField;
-        ctx.fillRect(0, 0, viewW, viewH);
-      } else {
-        // Non-fullBleed: strictly keep aura inside canvas bounds so zero square edge clipping occurs
-        const auraR = Math.min(viewW * 0.48, baseR * (1.46 + smoothLevel * 0.1));
-        const auraGrad = ctx.createRadialGradient(cx, cy, baseR * 0.6, cx, cy, auraR);
-        auraGrad.addColorStop(
-          0,
-          rgba(p, isDark ? 0.28 + smoothLevel * 0.14 : 0.18 + smoothLevel * 0.1)
-        );
-        auraGrad.addColorStop(0.6, rgba(s, isDark ? 0.1 : 0.06));
-        auraGrad.addColorStop(1, rgba(p, 0));
-        ctx.fillStyle = auraGrad;
-        ctx.beginPath();
-        ctx.arc(cx, cy, auraR, 0, Math.PI * 2);
-        ctx.fill();
+      // 1. Stamp pre-rendered organic atmospheric field (zero gradient compute per frame)
+      if (bgCanvas.width > 0 && bgCanvas.height > 0) {
+        ctx.globalAlpha = 0.88 + Math.min(0.24, smoothLevel * 0.35);
+        ctx.drawImage(bgCanvas, 0, 0, viewW, viewH);
+        ctx.globalAlpha = 1;
       }
 
       const activeEnergy =
@@ -268,7 +301,7 @@ export const NovaOrb: React.FC<NovaOrbProps> = ({
           ? 0.48 + Math.sin(time * 2.2) * 0.14
           : 0.24 + smoothLevel * 0.55;
 
-      // 1b. Full-bleed horizon acoustic silk threads flowing seamlessly across the viewport behind the orb
+      // 1b. Horizon acoustic silk threads behind the orb
       if (fullBleed) {
         const horizonSpan = Math.min(viewW * 0.96, Math.max(baseR * 4.4, viewW * 0.84));
         ctx.save();
@@ -288,7 +321,6 @@ export const NovaOrb: React.FC<NovaOrbProps> = ({
           isDark ? 0.14 : 0.1,
           violetWave,
           isDark ? 0.1 : 0.06,
-          rgba(p, 0.45),
           2.1
         );
         drawSilkWaveRibbon(
@@ -306,62 +338,48 @@ export const NovaOrb: React.FC<NovaOrbProps> = ({
           isDark ? 0.11 : 0.07,
           s,
           isDark ? 0.08 : 0.05,
-          rgba(violetWave, 0.38),
           2.2
         );
         ctx.restore();
       }
 
-      // 2. Translucent Hollow Glass Sphere Interior (melts naturally into the dark/light interface)
-      ctx.save();
+      // 2. Translucent Hollow Glass Sphere Interior
       ctx.beginPath();
       ctx.arc(cx, cy, baseR, 0, Math.PI * 2);
-      ctx.closePath();
 
-      const sphereGrad = ctx.createRadialGradient(cx, cy, baseR * 0.08, cx, cy, baseR);
+      const sphereGrad = ctx.createRadialGradient(cx, cy, baseR * 0.1, cx, cy, baseR);
       if (isDark) {
         sphereGrad.addColorStop(0, 'rgba(3, 9, 18, 0.88)');
         sphereGrad.addColorStop(0.62, 'rgba(6, 16, 36, 0.72)');
-        sphereGrad.addColorStop(0.86, rgba(p, 0.28));
-        sphereGrad.addColorStop(1, rgba(p, 0.56));
+        sphereGrad.addColorStop(0.86, rgba(p, 0.32 + smoothLevel * 0.12));
+        sphereGrad.addColorStop(1, rgba(p, 0.64));
       } else {
         sphereGrad.addColorStop(0, 'rgba(11, 20, 44, 0.90)');
         sphereGrad.addColorStop(0.64, 'rgba(14, 29, 58, 0.84)');
-        sphereGrad.addColorStop(0.88, rgba(p, 0.42));
-        sphereGrad.addColorStop(1, rgba(s, 0.68));
+        sphereGrad.addColorStop(0.88, rgba(p, 0.44 + smoothLevel * 0.12));
+        sphereGrad.addColorStop(1, rgba(s, 0.7));
       }
       ctx.fillStyle = sphereGrad;
       ctx.fill();
 
-      // Inner specular bloom along perimeter
-      const innerBloom = ctx.createRadialGradient(cx, cy, baseR * 0.74, cx, cy, baseR);
-      innerBloom.addColorStop(0, 'rgba(255, 255, 255, 0)');
-      innerBloom.addColorStop(0.76, rgba(p, 0.22 + smoothLevel * 0.15));
-      innerBloom.addColorStop(1, rgba(p, 0.72));
-      ctx.fillStyle = innerBloom;
-      ctx.fill();
-      ctx.restore();
-
-      // 3. Crisp Glowing Outer Luminous Ring
-      ctx.save();
+      // 3. Zero-Blur Luminous Outer Ring (layered halo stroke + crisp bright rim)
       ctx.beginPath();
       ctx.arc(cx, cy, baseR, 0, Math.PI * 2);
-      ctx.strokeStyle = rgba(p, isDark ? 0.9 : 0.86);
-      ctx.lineWidth = 2.4 + smoothLevel * 1.3;
-      ctx.shadowColor = rgba(p, 0.9);
-      ctx.shadowBlur = 18 + smoothLevel * 12;
+      ctx.strokeStyle = rgba(p, 0.22 + smoothLevel * 0.16);
+      ctx.lineWidth = 10 + smoothLevel * 6;
       ctx.stroke();
 
-      // Fine bright white-cyan inner rim highlight
+      ctx.strokeStyle = rgba(p, isDark ? 0.9 : 0.86);
+      ctx.lineWidth = 2.4 + smoothLevel * 1.2;
+      ctx.stroke();
+
       ctx.beginPath();
       ctx.arc(cx, cy, baseR - 1.2, 0, Math.PI * 2);
       ctx.strokeStyle = 'rgba(235, 252, 255, 0.72)';
       ctx.lineWidth = 1.0;
-      ctx.shadowBlur = 7;
       ctx.stroke();
-      ctx.restore();
 
-      // 4. Primary Core 3D Silk Soundwave Ribbons flowing through & beyond the orb ring
+      // 4. Primary Core 3D Silk Soundwave Ribbons
       const waveWidth = fullBleed
         ? Math.min(viewW * 0.9, baseR * 3.05)
         : Math.min(viewW * 0.92, baseR * 2.25);
@@ -370,7 +388,6 @@ export const NovaOrb: React.FC<NovaOrbProps> = ({
       ctx.save();
       ctx.globalCompositeOperation = 'screen';
 
-      // Ribbon 1 — Back translucent cyan silk veil
       drawSilkWaveRibbon(
         cx,
         cy,
@@ -385,11 +402,9 @@ export const NovaOrb: React.FC<NovaOrbProps> = ({
         p,
         0.34,
         s,
-        0.12,
-        rgba(p, 0.85)
+        0.12
       );
 
-      // Ribbon 2 — Mid iridescent violet silk wave
       drawSilkWaveRibbon(
         cx,
         cy,
@@ -404,11 +419,9 @@ export const NovaOrb: React.FC<NovaOrbProps> = ({
         violetWave,
         0.32,
         p,
-        0.1,
-        rgba(violetWave, 0.8)
+        0.1
       );
 
-      // Ribbon 3 — Front bright luminous cyan-white crest
       drawSilkWaveRibbon(
         cx,
         cy,
@@ -423,11 +436,9 @@ export const NovaOrb: React.FC<NovaOrbProps> = ({
         p,
         0.42,
         violetWave,
-        0.16,
-        rgba(p, 0.95)
+        0.16
       );
 
-      // Ribbon 4 — Fine harmonic shimmer filament when actively listening or speaking
       if (curState !== 'idle' || smoothLevel > 0.05) {
         drawSilkWaveRibbon(
           cx,
@@ -443,26 +454,23 @@ export const NovaOrb: React.FC<NovaOrbProps> = ({
           s,
           0.22,
           [255, 255, 255],
-          0.06,
-          rgba(s, 0.88)
+          0.06
         );
       }
 
       ctx.restore();
 
-      // 5. Soft expanding acoustic pulse ring while listening/speaking (never clipped!)
+      // 5. Expanding acoustic pulse ring
       if ((curState === 'listening' || curState === 'speaking') && !prefersReducedMotion) {
         const pulseCycle = (time * 0.46) % 1;
         const maxExpansion = fullBleed ? 0.52 : 0.24;
         const pulseR = baseR * (1.02 + pulseCycle * (maxExpansion + smoothLevel * 0.16));
         const pulseAlpha = (1 - pulseCycle) * (0.32 + smoothLevel * 0.28);
-        ctx.save();
         ctx.beginPath();
         ctx.arc(cx, cy, pulseR, 0, Math.PI * 2);
         ctx.strokeStyle = rgba(p, Math.max(0, Math.min(0.55, pulseAlpha)));
         ctx.lineWidth = 1.35;
         ctx.stroke();
-        ctx.restore();
       }
 
       rafId = requestAnimationFrame(draw);
@@ -482,12 +490,12 @@ export const NovaOrb: React.FC<NovaOrbProps> = ({
     return (
       <div
         ref={containerRef}
-        className="pointer-events-none absolute inset-0 h-full w-full overflow-hidden select-none"
+        className="pointer-events-none absolute inset-0 h-full w-full overflow-hidden select-none transform-gpu"
         aria-hidden="true"
       >
         <canvas
           ref={canvasRef}
-          className="block h-full w-full select-none pointer-events-none"
+          className="block h-full w-full select-none pointer-events-none transform-gpu will-change-transform"
         />
       </div>
     );
@@ -500,7 +508,7 @@ export const NovaOrb: React.FC<NovaOrbProps> = ({
       height={size}
       style={{ width: size, height: size }}
       aria-label="NOVA 2.1 Pro Live Voice Orb"
-      className="block select-none pointer-events-none"
+      className="block select-none pointer-events-none transform-gpu will-change-transform"
     />
   );
 };

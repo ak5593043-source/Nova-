@@ -9,7 +9,9 @@ import {
   collection,
   query,
   where,
+  limit,
   getDoc,
+  getDocs,
   getDocFromServer,
   setDoc,
   updateDoc,
@@ -33,6 +35,7 @@ import {
 } from '../firebase.ts';
 import { apiUrl } from '../utils/apiBase.ts';
 import { Conversation, SmartMemoryItem, UserSettings } from '../types/chat.ts';
+import type { ProjectItem } from '../types/project.ts';
 import {
   buildCloudConversationFields,
   buildCloudMemoryFields,
@@ -44,7 +47,27 @@ import {
   sanitizeFirestoreId,
   USER_PROFILE_ALLOWED_KEYS,
 } from '../utils/cloudSync.ts';
+import {
+  buildCloudProjectFields,
+  cloudDocToProject,
+  mergeCloudAndLocalProjects,
+} from '../utils/projectIntelligence.ts';
 import { resolveAccentColor } from '../utils/accentThemes.ts';
+import {
+  markConversationDeleted,
+  markConversationsDeleted,
+  getDeletedConversationIds,
+  isConversationDeleted,
+  pruneConfirmedConversationTombstones,
+  markMemoryDeleted,
+  markAllMemoriesCleared,
+  clearMemoryTombstone,
+  getDeletedMemoryIds,
+  getMemoriesClearedAt,
+  isMemoryDeleted,
+  pruneConfirmedMemoryTombstones,
+  getCustomInstructionsMutationState,
+} from '../utils/deletionTombstones.ts';
 
 export type CloudSyncState = 'signed-out' | 'offline' | 'syncing' | 'synced' | 'error';
 
@@ -106,8 +129,10 @@ interface UseCloudSyncOptions {
   isOnline?: boolean;
   conversations: Conversation[];
   settings: UserSettings;
+  projects?: ProjectItem[];
   onReceiveCloudConversations: (merged: Conversation[]) => void;
   onReceiveCloudSettings: (partial: Partial<UserSettings>) => void;
+  onReceiveCloudProjects?: (merged: ProjectItem[]) => void;
   onAccountChange?: (uid: string | null) => void;
 }
 
@@ -115,8 +140,10 @@ export function useCloudSync({
   isOnline = true,
   conversations,
   settings,
+  projects = [],
   onReceiveCloudConversations,
   onReceiveCloudSettings,
+  onReceiveCloudProjects,
   onAccountChange,
 }: UseCloudSyncOptions) {
   const [cachedUser, setCachedUser] = useState<CachedUserProfile | null>(() => loadCachedUserProfile());
@@ -161,10 +188,14 @@ export function useCloudSync({
   conversationsRef.current = conversations;
   const settingsRef = useRef<UserSettings>(settings);
   settingsRef.current = settings;
+  const projectsRef = useRef<ProjectItem[]>(projects);
+  projectsRef.current = projects;
   const onReceiveConvsRef = useRef(onReceiveCloudConversations);
   onReceiveConvsRef.current = onReceiveCloudConversations;
   const onReceiveSettingsRef = useRef(onReceiveCloudSettings);
   onReceiveSettingsRef.current = onReceiveCloudSettings;
+  const onReceiveProjectsRef = useRef(onReceiveCloudProjects);
+  onReceiveProjectsRef.current = onReceiveCloudProjects;
   const onAccountChangeRef = useRef(onAccountChange);
   onAccountChangeRef.current = onAccountChange;
   const prevAccountUidRef = useRef<string | null | undefined>(undefined);
@@ -176,6 +207,7 @@ export function useCloudSync({
   const ensureProfilePromiseRef = useRef<Promise<boolean> | null>(null);
   const lastUploadedSettingsHashRef = useRef<string>('');
   const localSettingsMutationTsRef = useRef<number>(0);
+  const localMemoryMutationTsRef = useRef<number>(0);
   const settingsWriteInFlightRef = useRef<boolean>(false);
   const queuedSettingsRef = useRef<UserSettings | null>(null);
 
@@ -201,20 +233,16 @@ export function useCloudSync({
         : {}),
       ...(typeof data.maleVoiceURI === 'string' && data.maleVoiceURI
         ? {
-            maleVoiceURI: /^(elevenlabs:(KWuQEGxZQtpWhRutt6g6)|gemini:(Charon|Fenrir|Puck|Orus))$/i.test(
-              data.maleVoiceURI
-            )
+            maleVoiceURI: /^gemini:(Charon|Orus|Alnilam|Fenrir|Puck)$/i.test(data.maleVoiceURI)
               ? data.maleVoiceURI
-              : 'elevenlabs:KWuQEGxZQtpWhRutt6g6',
+              : 'gemini:Charon',
           }
         : {}),
       ...(typeof data.femaleVoiceURI === 'string' && data.femaleVoiceURI
         ? {
-            femaleVoiceURI: /^(elevenlabs:(RDWdsTU6N02BFftbIEAp|tA6LGZpsqStKtSaGiXND|NYlwgKQbTM74xpk4naVh|cgSgspJ2msm6clMCkdW9)|gemini:(Kore|Aoede|Leda|Zephyr))$/i.test(
-              data.femaleVoiceURI
-            )
+            femaleVoiceURI: /^gemini:(Aoede|Sulafat|Leda|Zephyr|Kore)$/i.test(data.femaleVoiceURI)
               ? data.femaleVoiceURI
-              : 'elevenlabs:RDWdsTU6N02BFftbIEAp',
+              : 'gemini:Aoede',
           }
         : {}),
       ...(data.voiceTone ? { voiceTone: data.voiceTone } : {}),
@@ -301,14 +329,38 @@ export function useCloudSync({
             lastUploadedSettingsHashRef.current = JSON.stringify(profileFields);
           } else {
             const data = snap.data();
-            // Do NOT clobber fresh local edits made by the user before initial profile bootstrap finished
+            // Do NOT clobber fresh local edits or explicit local clears made before initial profile bootstrap finished
             if (data && localSettingsMutationTsRef.current === 0) {
               const cloudSettings = extractCloudSettingsFromDoc(data);
+              const ciMutation = getCustomInstructionsMutationState(activeUser.uid);
+              const localClearedCi =
+                ciMutation.clearedAt > 0 && currentSettings.customInstructions.trim() === '';
+              if (localClearedCi) {
+                delete cloudSettings.customInstructions;
+              }
+              if (
+                getMemoriesClearedAt(activeUser.uid) > 0 ||
+                getDeletedMemoryIds(activeUser.uid).size > 0 ||
+                (Array.isArray(currentSettings.smartMemories) && currentSettings.smartMemories.length === 0)
+              ) {
+                delete cloudSettings.memories;
+              }
               const mergedPreview: UserSettings = { ...settingsRef.current, ...cloudSettings };
               lastUploadedSettingsHashRef.current = JSON.stringify(
                 buildCloudUserProfileFields(activeUser, mergedPreview)
               );
               onReceiveSettingsRef.current(cloudSettings);
+
+              // If user cleared customInstructions offline/before bootstrap, push that clear to cloud immediately
+              if (localClearedCi && typeof data.customInstructions === 'string' && data.customInstructions.trim().length > 0) {
+                await updateDoc(userRef, {
+                  customInstructions: '',
+                  memories: Array.isArray(mergedPreview.smartMemories)
+                    ? mergedPreview.smartMemories.map((m) => m.content).slice(0, 200)
+                    : [],
+                  updatedAt: serverTimestamp(),
+                }).catch(() => {});
+              }
             }
           }
           profileReadyRef.current = true;
@@ -362,6 +414,7 @@ export function useCloudSync({
       }
       if (!conv.messages || conv.messages.length === 0) return;
       if (conv.messages.some((m) => m.isStreaming)) return;
+      if (isConversationDeleted(conv.id, activeUser.uid)) return;
 
     const safeId = sanitizeFirestoreId(conv.id, 'conv');
     if (inFlightUploadsRef.current.has(safeId)) return;
@@ -544,15 +597,34 @@ export function useCloudSync({
         userRef,
         (snap) => {
           if (!snap.exists()) return;
-          // Ignore local optimistic write echoes and never clobber an active or recent local edit
+          // Ignore local optimistic write echoes, stale cache snapshots, and never clobber recent local edits
           if (snap.metadata.hasPendingWrites) return;
           if (settingsWriteInFlightRef.current || queuedSettingsRef.current !== null) return;
-          if (Date.now() - localSettingsMutationTsRef.current < 5000) return;
+          if (Date.now() - localSettingsMutationTsRef.current < 10000) return;
+          if (snap.metadata.fromCache && isOnlineRef.current) return;
 
           const data = snap.data();
           if (!data) return;
 
           const cloudPartial = extractCloudSettingsFromDoc(data);
+          // Do not overwrite locally cleared customInstructions with stale profile snapshots
+          const ciMutation = getCustomInstructionsMutationState(firebaseUser.uid);
+          if (
+            ciMutation.clearedAt > 0 &&
+            Date.now() - ciMutation.clearedAt < 30000 &&
+            settingsRef.current.customInstructions.trim() === ''
+          ) {
+            delete cloudPartial.customInstructions;
+          }
+          // /users/{uid}/memories subcollection is authoritative for memories; never let profile.memories resurrect deleted items
+          if (
+            Array.isArray(settingsRef.current.smartMemories) ||
+            getDeletedMemoryIds(firebaseUser.uid).size > 0 ||
+            getMemoriesClearedAt(firebaseUser.uid) > 0
+          ) {
+            delete cloudPartial.memories;
+          }
+
           const currentCanonicalHash = JSON.stringify(
             buildCloudUserProfileFields(firebaseUser, settingsRef.current)
           );
@@ -583,20 +655,40 @@ export function useCloudSync({
         }
       );
 
-      // 2. Live conversations listener
+      // 2. Live conversations listener (bounded to 100 docs for optimal Firestore read quota)
       const convsPath = `users/${firebaseUser.uid}/conversations`;
       const convsQuery = query(
         collection(db, 'users', firebaseUser.uid, 'conversations'),
-        where('userId', '==', firebaseUser.uid)
+        where('userId', '==', firebaseUser.uid),
+        limit(100)
       );
 
       let initialUploadDone = false;
       unsubConvs = onSnapshot(
         convsQuery,
         (snapshot) => {
-          const cloudConvs: Conversation[] = snapshot.docs.map((d) =>
-            cloudDocToConversation({ ...d.data(), id: d.id })
-          );
+          const deletedConvIds = getDeletedConversationIds(firebaseUser.uid);
+          const cloudConvs: Conversation[] = [];
+
+          for (const d of snapshot.docs) {
+            const conv = cloudDocToConversation({ ...d.data(), id: d.id });
+            if (deletedConvIds.has(d.id) || deletedConvIds.has(conv.id)) {
+              // Purge zombie cloud chat instead of restoring it locally
+              if (isOnlineRef.current) {
+                void deleteDoc(d.ref).catch(() => {});
+              }
+              continue;
+            }
+            cloudConvs.push(conv);
+          }
+
+          if (!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites) {
+            pruneConfirmedConversationTombstones(
+              new Set(snapshot.docs.map((d) => d.id)),
+              firebaseUser.uid
+            );
+          }
+
           setCloudChatCount(cloudConvs.length);
 
           for (const cc of cloudConvs) {
@@ -605,7 +697,8 @@ export function useCloudSync({
 
           const merged = mergeCloudAndLocalConversations(
             cloudConvs,
-            conversationsRef.current
+            conversationsRef.current,
+            deletedConvIds
           );
           onReceiveConvsRef.current(merged);
           setLastSyncedAt(Date.now());
@@ -615,8 +708,10 @@ export function useCloudSync({
             initialUploadDone = true;
             const cloudMap = new Map(cloudConvs.map((c) => [c.id, c.updatedAt]));
             const localUnsynced = merged.filter((lc) => {
+              if (deletedConvIds.has(lc.id)) return false;
               if (lc.messages.length === 0 || lc.messages.some((m) => m.isStreaming)) return false;
               const safeId = sanitizeFirestoreId(lc.id, 'conv');
+              if (deletedConvIds.has(safeId)) return false;
               const cloudUpdated = cloudMap.get(safeId);
               return cloudUpdated === undefined || lc.updatedAt > cloudUpdated;
             });
@@ -639,31 +734,136 @@ export function useCloudSync({
           }
         }
       );
-      // 3. Live Smart Memory 2.0 listener (/users/{userId}/memories)
+      // 3. Live Smart Memory 2.0 listener (/users/{userId}/memories) with deletion tombstones
       const memsQuery = query(
         collection(db, 'users', firebaseUser.uid, 'memories'),
-        where('userId', '==', firebaseUser.uid)
+        where('userId', '==', firebaseUser.uid),
+        limit(200)
       );
+      let initialMemUploadDone = false;
       let unsubMemories: (() => void) | null = null;
       unsubMemories = onSnapshot(
         memsQuery,
         (snapshot) => {
-          const cloudMems: SmartMemoryItem[] = snapshot.docs
-            .map((d) => cloudDocToSmartMemory({ ...d.data(), id: d.id }))
-            .filter((m) => m.content.length > 0);
+          if (snapshot.metadata.fromCache && Date.now() - localMemoryMutationTsRef.current < 10000) {
+            return;
+          }
+
+          const deletedMemIds = getDeletedMemoryIds(firebaseUser.uid);
+          const clearedAt = getMemoriesClearedAt(firebaseUser.uid);
+          const cloudMems: SmartMemoryItem[] = [];
+
+          for (const d of snapshot.docs) {
+            const mem = cloudDocToSmartMemory({ ...d.data(), id: d.id });
+            if (!mem.content) continue;
+            if (isMemoryDeleted(mem.id, firebaseUser.uid, mem.updatedAt)) {
+              if (isOnlineRef.current) {
+                void deleteDoc(d.ref).catch(() => {});
+              }
+              continue;
+            }
+            cloudMems.push(mem);
+          }
+
+          if (!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites) {
+            pruneConfirmedMemoryTombstones(
+              new Set(snapshot.docs.map((d) => d.id)),
+              firebaseUser.uid
+            );
+          }
+
+          const rawLocalMems = settingsRef.current.smartMemories || [];
+          const localMems = rawLocalMems.filter(
+            (m) => !isMemoryDeleted(m.id, firebaseUser.uid, m.updatedAt)
+          );
           const mergedMems = mergeCloudAndLocalMemories(
             cloudMems,
-            settingsRef.current.smartMemories || []
-          );
-          if (mergedMems.length > 0) {
+            localMems,
+            deletedMemIds
+          ).filter((m) => !(clearedAt > 0 && m.updatedAt <= clearedAt));
+
+          const sameMemories =
+            mergedMems.length === rawLocalMems.length &&
+            mergedMems.every((m, idx) => {
+              const cur = rawLocalMems[idx];
+              return (
+                cur &&
+                cur.id === m.id &&
+                cur.content === m.content &&
+                cur.category === m.category &&
+                Boolean(cur.pinned) === Boolean(m.pinned)
+              );
+            });
+
+          if (!sameMemories && Date.now() - localMemoryMutationTsRef.current >= 1500) {
             onReceiveSettingsRef.current({
               smartMemories: mergedMems,
               memories: mergedMems.map((m) => m.content).slice(0, 200),
             });
           }
+
+          if (!initialMemUploadDone) {
+            initialMemUploadDone = true;
+            const cloudMemMap = new Map(cloudMems.map((m) => [m.id, m.updatedAt]));
+            for (const lm of localMems.slice(0, 200)) {
+              if (isMemoryDeleted(lm.id, firebaseUser.uid, lm.updatedAt)) continue;
+              const safeId = sanitizeFirestoreId(lm.id, 'mem');
+              const cloudUpdated = cloudMemMap.get(safeId);
+              if (cloudUpdated === undefined || lm.updatedAt > cloudUpdated) {
+                const memRef = doc(db, 'users', firebaseUser.uid, 'memories', safeId);
+                const fields = buildCloudMemoryFields({ ...lm, id: safeId }, firebaseUser.uid);
+                void setDoc(memRef, {
+                  ...fields,
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                }).catch(() => {});
+              }
+            }
+          }
         },
         () => {
           // Non-blocking if memories subcollection is empty or offline
+        }
+      );
+
+      // 4. Live Autonomous Project Manager listener (/users/{userId}/projects) with automatic initial upload
+      const projectsQuery = query(
+        collection(db, 'users', firebaseUser.uid, 'projects'),
+        where('userId', '==', firebaseUser.uid),
+        limit(50)
+      );
+      let initialProjUploadDone = false;
+      let unsubProjects: (() => void) | null = null;
+      unsubProjects = onSnapshot(
+        projectsQuery,
+        (snapshot) => {
+          const cloudProjects: ProjectItem[] = snapshot.docs.map((d) =>
+            cloudDocToProject({ ...d.data(), id: d.id })
+          );
+          const localProjects = projectsRef.current || [];
+          const mergedProjects = mergeCloudAndLocalProjects(cloudProjects, localProjects);
+          onReceiveProjectsRef.current?.(mergedProjects);
+
+          if (!initialProjUploadDone) {
+            initialProjUploadDone = true;
+            const cloudProjMap = new Map(cloudProjects.map((p) => [p.id, p.updatedAt]));
+            for (const lp of localProjects.slice(0, 50)) {
+              const safeId = sanitizeFirestoreId(lp.id, 'proj');
+              const cloudUpdated = cloudProjMap.get(safeId);
+              if (cloudUpdated === undefined || lp.updatedAt > cloudUpdated) {
+                const projRef = doc(db, 'users', firebaseUser.uid, 'projects', safeId);
+                const fields = buildCloudProjectFields(firebaseUser.uid, { ...lp, id: safeId });
+                void setDoc(projRef, {
+                  ...fields,
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                }).catch(() => {});
+              }
+            }
+          }
+        },
+        () => {
+          // Non-blocking if projects subcollection is empty or offline
         }
       );
 
@@ -672,6 +872,7 @@ export function useCloudSync({
         return () => {
           if (origProfileUnsub) origProfileUnsub();
           if (unsubMemories) unsubMemories();
+          if (unsubProjects) unsubProjects();
         };
       })();
     };
@@ -693,6 +894,7 @@ export function useCloudSync({
     const dirty = conversations.filter((conv) => {
       if (!conv.messages || conv.messages.length === 0) return false;
       if (conv.messages.some((m) => m.isStreaming)) return false;
+      if (isConversationDeleted(conv.id, firebaseUser.uid)) return false;
       const safeId = sanitizeFirestoreId(conv.id, 'conv');
       const lastSynced = syncedConvTimestampsRef.current.get(safeId);
       return !lastSynced || conv.updatedAt > lastSynced;
@@ -988,6 +1190,12 @@ export function useCloudSync({
 
   const deleteCloudConversation = useCallback(
     async (convId: string) => {
+      const targetUid = firebaseUser?.uid ?? prevAccountUidRef.current ?? null;
+      markConversationDeleted(convId, targetUid);
+      const safeId = sanitizeFirestoreId(convId, 'conv');
+      syncedConvTimestampsRef.current.delete(convId);
+      syncedConvTimestampsRef.current.delete(safeId);
+
       if (!isOnlineRef.current || !firebaseUser) {
         return;
       }
@@ -995,11 +1203,12 @@ export function useCloudSync({
         const ready = await ensureUserProfile(firebaseUser, settingsRef.current);
         if (!ready) return;
       }
-      const safeId = sanitizeFirestoreId(convId, 'conv');
       const convPath = `users/${firebaseUser.uid}/conversations/${safeId}`;
       try {
         await deleteDoc(doc(db, 'users', firebaseUser.uid, 'conversations', safeId));
-        syncedConvTimestampsRef.current.delete(safeId);
+        if (convId !== safeId) {
+          await deleteDoc(doc(db, 'users', firebaseUser.uid, 'conversations', convId)).catch(() => {});
+        }
       } catch (error) {
         if (!isOnlineRef.current || isFirestoreOfflineError(error)) {
           setSyncState('offline');
@@ -1017,16 +1226,43 @@ export function useCloudSync({
 
   const deleteAllCloudConversations = useCallback(
     async (ids: string[]) => {
+      const targetUid = firebaseUser?.uid ?? prevAccountUidRef.current ?? null;
+      markConversationsDeleted(ids, targetUid);
+      syncedConvTimestampsRef.current.clear();
+
       if (!isOnlineRef.current || !firebaseUser) {
         return;
       }
-      await Promise.all(ids.map((id) => deleteCloudConversation(id)));
+      if (!profileReadyRef.current) {
+        const ready = await ensureUserProfile(firebaseUser, settingsRef.current);
+        if (!ready) return;
+      }
+
+      try {
+        // Sweep ALL cloud conversation documents for this user (not only local IDs) so zero orphaned docs return
+        const snap = await getDocs(collection(db, 'users', firebaseUser.uid, 'conversations'));
+        const cloudIds = snap.docs.map((d) => d.id);
+        if (cloudIds.length > 0) {
+          markConversationsDeleted(cloudIds, firebaseUser.uid);
+        }
+        await Promise.all([
+          ...snap.docs.map((d) => deleteDoc(d.ref).catch(() => {})),
+          ...ids.map((id) => deleteCloudConversation(id)),
+        ]);
+        setCloudChatCount(0);
+      } catch {
+        await Promise.all(ids.map((id) => deleteCloudConversation(id)));
+      }
     },
-    [firebaseUser, deleteCloudConversation]
+    [firebaseUser, ensureUserProfile, deleteCloudConversation]
   );
 
   const upsertCloudMemory = useCallback(
     async (mem: SmartMemoryItem) => {
+      const targetUid = firebaseUser?.uid ?? prevAccountUidRef.current ?? null;
+      localMemoryMutationTsRef.current = Date.now();
+      clearMemoryTombstone(mem.id, targetUid);
+
       if (!isOnlineRef.current || !firebaseUser) return;
       if (!profileReadyRef.current) {
         const ready = await ensureUserProfile(firebaseUser, settingsRef.current);
@@ -1063,6 +1299,10 @@ export function useCloudSync({
 
   const deleteCloudMemory = useCallback(
     async (memId: string) => {
+      const targetUid = firebaseUser?.uid ?? prevAccountUidRef.current ?? null;
+      localMemoryMutationTsRef.current = Date.now();
+      markMemoryDeleted(memId, targetUid);
+
       if (!isOnlineRef.current || !firebaseUser) return;
       if (!profileReadyRef.current) {
         const ready = await ensureUserProfile(firebaseUser, settingsRef.current);
@@ -1071,9 +1311,113 @@ export function useCloudSync({
       const safeId = sanitizeFirestoreId(memId, 'mem');
       try {
         await deleteDoc(doc(db, 'users', firebaseUser.uid, 'memories', safeId));
+        if (memId !== safeId) {
+          await deleteDoc(doc(db, 'users', firebaseUser.uid, 'memories', memId)).catch(() => {});
+        }
       } catch (error) {
         if (!isOnlineRef.current || isFirestoreOfflineError(error)) return;
         console.warn('Smart memory cloud delete note:', error);
+      }
+    },
+    [firebaseUser, ensureUserProfile]
+  );
+
+  const deleteAllCloudMemories = useCallback(
+    async (ids: string[] = []) => {
+      const targetUid = firebaseUser?.uid ?? prevAccountUidRef.current ?? null;
+      localMemoryMutationTsRef.current = Date.now();
+      markAllMemoriesCleared(ids, targetUid);
+
+      if (!isOnlineRef.current || !firebaseUser) return;
+      if (!profileReadyRef.current) {
+        const ready = await ensureUserProfile(firebaseUser, settingsRef.current);
+        if (!ready) return;
+      }
+      try {
+        const snap = await getDocs(collection(db, 'users', firebaseUser.uid, 'memories'));
+        const cloudIds = snap.docs.map((d) => d.id);
+        if (cloudIds.length > 0) {
+          markAllMemoriesCleared(cloudIds, firebaseUser.uid);
+        }
+        await Promise.all([
+          ...snap.docs.map((d) => deleteDoc(d.ref).catch(() => {})),
+          ...ids.map((id) =>
+            deleteDoc(doc(db, 'users', firebaseUser.uid, 'memories', sanitizeFirestoreId(id, 'mem'))).catch(() => {})
+          ),
+        ]);
+      } catch (error) {
+        if (!isOnlineRef.current || isFirestoreOfflineError(error)) return;
+        console.warn('Smart memory cloud clear-all note:', error);
+      }
+    },
+    [firebaseUser, ensureUserProfile]
+  );
+
+  const upsertCloudProject = useCallback(
+    async (project: ProjectItem) => {
+      if (!isOnlineRef.current || !firebaseUser) return;
+      if (!profileReadyRef.current) {
+        const ready = await ensureUserProfile(firebaseUser, settingsRef.current);
+        if (!ready) return;
+      }
+      const safeId = sanitizeFirestoreId(project.id, 'proj');
+      const projPath = `users/${firebaseUser.uid}/projects/${safeId}`;
+      const projRef = doc(db, 'users', firebaseUser.uid, 'projects', safeId);
+      const fields = buildCloudProjectFields(firebaseUser.uid, { ...project, id: safeId });
+      let op: OperationType = OperationType.GET;
+      try {
+        const snap = await getDoc(projRef);
+        if (!snap.exists()) {
+          op = OperationType.CREATE;
+          await setDoc(projRef, {
+            ...fields,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          op = OperationType.UPDATE;
+          await updateDoc(projRef, {
+            name: fields.name,
+            description: fields.description,
+            status: fields.status,
+            deadline: fields.deadline,
+            tasks: fields.tasks,
+            milestones: fields.milestones,
+            notes: fields.notes,
+            clientUpdatedAt: fields.clientUpdatedAt,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch (error) {
+        if (!isOnlineRef.current || isFirestoreOfflineError(error)) return;
+        try {
+          handleFirestoreError(error, op, projPath);
+        } catch (wrapped) {
+          console.warn('Project cloud sync note:', wrapped);
+        }
+      }
+    },
+    [firebaseUser, ensureUserProfile]
+  );
+
+  const deleteCloudProject = useCallback(
+    async (projectId: string) => {
+      if (!isOnlineRef.current || !firebaseUser) return;
+      if (!profileReadyRef.current) {
+        const ready = await ensureUserProfile(firebaseUser, settingsRef.current);
+        if (!ready) return;
+      }
+      const safeId = sanitizeFirestoreId(projectId, 'proj');
+      const projPath = `users/${firebaseUser.uid}/projects/${safeId}`;
+      try {
+        await deleteDoc(doc(db, 'users', firebaseUser.uid, 'projects', safeId));
+      } catch (error) {
+        if (!isOnlineRef.current || isFirestoreOfflineError(error)) return;
+        try {
+          handleFirestoreError(error, OperationType.DELETE, projPath);
+        } catch (wrapped) {
+          console.warn('Project cloud delete note:', wrapped);
+        }
       }
     },
     [firebaseUser, ensureUserProfile]
@@ -1093,17 +1437,26 @@ export function useCloudSync({
       if (!ready) return;
     }
     await syncSettingsToCloud(settingsRef.current);
-    const localMems = settingsRef.current.smartMemories || [];
+    const localMems = (settingsRef.current.smartMemories || []).filter(
+      (m) => !isMemoryDeleted(m.id, firebaseUser.uid, m.updatedAt)
+    );
     if (localMems.length > 0) {
       await Promise.all(localMems.slice(0, 200).map((m) => upsertCloudMemory(m)));
     }
+    const localProjects = projectsRef.current || [];
+    if (localProjects.length > 0) {
+      await Promise.all(localProjects.slice(0, 50).map((p) => upsertCloudProject(p)));
+    }
     const validConvs = conversationsRef.current.filter(
-      (c) => c.messages.length > 0 && !c.messages.some((m) => m.isStreaming)
+      (c) =>
+        c.messages.length > 0 &&
+        !c.messages.some((m) => m.isStreaming) &&
+        !isConversationDeleted(c.id, firebaseUser.uid)
     );
     await Promise.all(validConvs.map((c) => uploadConversation(firebaseUser, c)));
     setLastSyncedAt(Date.now());
     setSyncState('synced');
-  }, [firebaseUser, ensureUserProfile, syncSettingsToCloud, upsertCloudMemory, uploadConversation]);
+  }, [firebaseUser, ensureUserProfile, syncSettingsToCloud, upsertCloudMemory, upsertCloudProject, uploadConversation]);
 
   const hydrateSignedInUser = useCallback((signedInUser: User) => {
     const summary: CachedUserProfile = {
@@ -1246,5 +1599,8 @@ export function useCloudSync({
     deleteAllCloudConversations,
     upsertCloudMemory,
     deleteCloudMemory,
+    deleteAllCloudMemories,
+    upsertCloudProject,
+    deleteCloudProject,
   };
 }

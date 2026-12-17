@@ -1,4 +1,4 @@
-import { AccentColor } from '../types/chat.ts';
+import type { AccentColor } from '../types/chat.ts';
 
 export interface AccentThemeMeta {
   id: AccentColor;

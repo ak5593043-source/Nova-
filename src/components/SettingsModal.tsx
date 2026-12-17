@@ -31,7 +31,15 @@ import {
   UserCheck,
   ShieldCheck,
   AlertCircle,
+  Edit2,
 } from 'lucide-react';
+import {
+  DEFAULT_BOY_VOICE_URI,
+  DEFAULT_GIRL_VOICE_URI,
+  STUDIO_BOY_VOICES,
+  STUDIO_GIRL_VOICES,
+  getStudioVoiceShortName,
+} from '../utils/studioVoices.ts';
 import {
   UserSettings,
   VoiceTonePreset,
@@ -44,6 +52,7 @@ import {
   ResponseStyle,
   LearningPreference,
   SmartMemoryItem,
+  SmartMemoryCategory,
 } from '../types/chat.ts';
 import { VerifiedVoice } from '../hooks/useSpeech.ts';
 import {
@@ -112,6 +121,7 @@ interface SettingsModalProps {
   onResetChatLockPin?: () => void;
   onUpsertCloudMemory?: (mem: SmartMemoryItem) => void;
   onDeleteCloudMemory?: (memId: string) => void;
+  onDeleteAllCloudMemories?: (ids: string[]) => void;
   cloudUser?: {
     uid: string;
     displayName?: string | null;
@@ -238,6 +248,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onResetChatLockPin,
   onUpsertCloudMemory,
   onDeleteCloudMemory,
+  onDeleteAllCloudMemories,
   cloudUser,
   authBusy = false,
   cloudSyncState = 'signed-out',
@@ -256,8 +267,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [providers, setProviders] = useState<ProviderStatusEntry[]>([]);
   const [loadingProviders, setLoadingProviders] = useState(false);
 
-  // Smart Memory state
+  // Smart Memory 2.0 state (add, filter, inline review/edit, sensitive-data warning)
   const [newMemoryText, setNewMemoryText] = useState('');
+  const [newMemoryCategory, setNewMemoryCategory] = useState<SmartMemoryCategory>('fact');
+  const [memoryFilter, setMemoryFilter] = useState<'all' | SmartMemoryCategory>('all');
+  const [editingMemoryId, setEditingMemoryId] = useState<string | null>(null);
+  const [editingMemoryText, setEditingMemoryText] = useState('');
+  const [editingMemoryCategory, setEditingMemoryCategory] = useState<SmartMemoryCategory>('fact');
+  const [memoryFeedback, setMemoryFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [memoryVaultUnlocked, setMemoryVaultUnlocked] = useState(false);
   const [vaultPinInput, setVaultPinInput] = useState('');
   const [vaultPinError, setVaultPinError] = useState<string | null>(null);
@@ -273,16 +290,48 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [pinStatusMsg, setPinStatusMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const wasOpenRef = React.useRef(false);
+  const customInstructionsDirtyRef = React.useRef(false);
+  const customInstructionsTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const draftRef = React.useRef<UserSettings>(draft);
+  draftRef.current = draft;
+
+  const [cacheClearing, setCacheClearing] = useState(false);
+  const [cacheClearMsg, setCacheClearMsg] = useState<string | null>(null);
+
+  const flushCustomInstructions = useCallback(() => {
+    if (customInstructionsTimerRef.current) {
+      clearTimeout(customInstructionsTimerRef.current);
+      customInstructionsTimerRef.current = null;
+    }
+    if (!customInstructionsDirtyRef.current) return;
+    customInstructionsDirtyRef.current = false;
+    onSaveSettings(draftRef.current);
+  }, [onSaveSettings]);
+
+  const handleModalClose = useCallback(() => {
+    flushCustomInstructions();
+    onClose();
+  }, [flushCustomInstructions, onClose]);
+
+  useEffect(() => {
+    return () => {
+      if (customInstructionsTimerRef.current) {
+        clearTimeout(customInstructionsTimerRef.current);
+      }
+    };
+  }, []);
 
   // Only reset active page & transient PIN/vault fields when the modal transitions from closed -> open
   useEffect(() => {
     if (isOpen && !wasOpenRef.current) {
+      customInstructionsDirtyRef.current = false;
       setDraft(settings);
       setPage(mapInitialTabToPage(initialTab));
       setMemoryVaultUnlocked(!settings.chatLockPinHash);
       setVaultPinInput('');
       setVaultPinError(null);
       setPinStatusMsg(null);
+      setCacheClearMsg(null);
       setCurrentPin('');
       setNewPin('');
       setConfirmPin('');
@@ -292,10 +341,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     wasOpenRef.current = isOpen;
   }, [isOpen, initialTab, settings]);
 
-  // Keep draft synced to committed settings while open without ever kicking user back to root page
+  // Keep draft synced to committed settings while open without clobbering active Custom Instructions typing
   useEffect(() => {
     if (isOpen) {
-      setDraft(settings);
+      setDraft((prev) =>
+        customInstructionsDirtyRef.current
+          ? { ...settings, customInstructions: prev.customInstructions }
+          : settings
+      );
     }
   }, [isOpen, settings]);
 
@@ -303,13 +356,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        flushCustomInstructions();
         if (page !== 'root') setPage('root');
-        else onClose();
+        else handleModalClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, page, onClose]);
+  }, [isOpen, page, handleModalClose, flushCustomInstructions]);
 
   const [testingProviders, setTestingProviders] = useState(false);
   const [testingProviderId, setTestingProviderId] = useState<string | null>(null);
@@ -397,14 +451,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     REASONING_MODES.find((m) => m.id === (draft.reasoningMode || 'balanced'))?.label || 'Balanced';
 
   const handleAddMemory = () => {
+    setMemoryFeedback(null);
     const clean = newMemoryText.trim();
     if (!clean) return;
     const res = upsertSmartMemory(smartMemories, {
       content: clean,
-      category: 'fact',
+      category: newMemoryCategory,
       pinned: false,
       autoExtracted: false,
     });
+    if (res.action === 'rejected_sensitive') {
+      setMemoryFeedback({
+        type: 'err',
+        text: 'Blocked for your privacy: sensitive credentials, OTPs, card numbers, or API keys are never stored in Smart Memory.',
+      });
+      return;
+    }
     if (!res.saved) return;
     commitPatch({
       smartMemories: res.memories,
@@ -412,6 +474,48 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     });
     onUpsertCloudMemory?.(res.saved);
     setNewMemoryText('');
+    setMemoryFeedback({
+      type: 'ok',
+      text: res.action === 'merged' ? 'Updated existing matching memory.' : 'Saved to your private Smart Memory.',
+    });
+  };
+
+  const handleStartEditMemory = (item: SmartMemoryItem) => {
+    setMemoryFeedback(null);
+    setEditingMemoryId(item.id);
+    setEditingMemoryText(item.content);
+    setEditingMemoryCategory(item.category || 'fact');
+  };
+
+  const handleSaveEditMemory = (item: SmartMemoryItem) => {
+    setMemoryFeedback(null);
+    const clean = editingMemoryText.trim();
+    if (!clean) return;
+    const res = upsertSmartMemory(smartMemories, {
+      id: item.id,
+      content: clean,
+      category: editingMemoryCategory,
+      pinned: item.pinned,
+      autoExtracted: false,
+      createdAt: item.createdAt,
+      updatedAt: Date.now(),
+    });
+    if (res.action === 'rejected_sensitive') {
+      setMemoryFeedback({
+        type: 'err',
+        text: 'Blocked: sensitive secrets/passwords cannot be saved to Smart Memory.',
+      });
+      return;
+    }
+    if (!res.saved) return;
+    commitPatch({
+      smartMemories: res.memories,
+      memories: res.memories.map((m) => m.content),
+    });
+    onUpsertCloudMemory?.(res.saved);
+    setEditingMemoryId(null);
+    setEditingMemoryText('');
+    setMemoryFeedback({ type: 'ok', text: 'Memory corrected and synced.' });
   };
 
   const handleTogglePinMemory = (id: string) => {
@@ -427,12 +531,52 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const handleDeleteMemory = (id: string) => {
+    if (editingMemoryId === id) {
+      setEditingMemoryId(null);
+      setEditingMemoryText('');
+    }
     const nextList = smartMemories.filter((m) => m.id !== id);
     commitPatch({
       smartMemories: nextList,
       memories: nextList.map((m) => m.content),
     });
     onDeleteCloudMemory?.(id);
+  };
+
+  const handleClearAllMemories = () => {
+    if (smartMemories.length === 0) return;
+    const ids = smartMemories.map((m) => m.id);
+    setEditingMemoryId(null);
+    setEditingMemoryText('');
+    commitPatch({
+      smartMemories: [],
+      memories: [],
+    });
+    onDeleteAllCloudMemories?.(ids);
+    setMemoryFeedback({
+      type: 'ok',
+      text: 'All saved memories permanently cleared.',
+    });
+  };
+
+  const handleCleanCache = async () => {
+    setCacheClearing(true);
+    setCacheClearMsg(null);
+    try {
+      if (typeof caches !== 'undefined') {
+        const keys = await caches.keys().catch(() => []);
+        await Promise.all(keys.map((k) => caches.delete(k).catch(() => false)));
+      }
+      if (isOnline) {
+        const headers = await getAuthHeaders().catch(() => ({}));
+        await fetch(apiUrl('/api/cache/clear'), { method: 'POST', headers }).catch(() => null);
+      }
+      setCacheClearMsg('App & voice cache cleared!');
+    } catch {
+      setCacheClearMsg('Local cache cleared!');
+    } finally {
+      setCacheClearing(false);
+    }
   };
 
   const handleUnlockVault = async () => {
@@ -521,7 +665,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     <div
       className="nova-backdrop-fade fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/38 dark:bg-black/48 backdrop-blur-md p-0 sm:p-4"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) handleModalClose();
       }}
     >
       <div
@@ -536,7 +680,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {page !== 'root' && (
               <button
                 type="button"
-                onClick={() => setPage('root')}
+                onClick={() => {
+                  flushCustomInstructions();
+                  setPage('root');
+                }}
                 aria-label="Back to settings menu"
                 className="nova-settings-icon-btn flex h-8 w-8 items-center justify-center rounded-full text-[#3F3F46] dark:text-[#E4E4E7] hover:scale-[1.04] active:scale-[0.96] transition-transform cursor-pointer"
               >
@@ -550,7 +697,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleModalClose}
             aria-label="Close settings"
             className="nova-settings-icon-btn flex h-8 w-8 items-center justify-center rounded-full text-[#52525B] dark:text-[#D4D4D8] hover:text-[#18181B] dark:hover:text-white hover:scale-[1.04] active:scale-[0.96] transition-transform cursor-pointer"
           >
@@ -622,14 +769,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   title="Voice & Speech"
                   subtitle={`${
                     draft.activeCharacter === 'jarvis-male'
-                      ? draft.maleVoiceURI === 'gemini:Charon'
-                        ? 'Arjun (Boy)'
-                        : draft.maleVoiceURI === 'gemini:Fenrir'
-                        ? 'Kabir (Boy)'
-                        : 'Samar (Boy)'
-                      : draft.femaleVoiceURI === 'gemini:Kore'
-                      ? 'Ananya (Girl)'
-                      : 'Tara (Girl)'
+                      ? `${getStudioVoiceShortName('jarvis-male', draft.maleVoiceURI)} (Boy)`
+                      : `${getStudioVoiceShortName('jarvis-female', draft.femaleVoiceURI)} (Girl)`
                   } · ${draft.autoVoicePrecision !== false ? 'Auto Precision' : 'Standard'}`}
                   onClick={() => setPage('voice')}
                 />
@@ -657,8 +798,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 />
               </div>
 
-              {/* About Group */}
-              <div className="nova-settings-card overflow-hidden rounded-[26px]">
+              {/* Storage & About Group */}
+              <div className="nova-settings-card overflow-hidden rounded-[26px] divide-y divide-black/[0.06] dark:divide-white/[0.08]">
+                <MenuRow
+                  icon={
+                    cacheClearing ? (
+                      <Loader2 className="h-4.5 w-4.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="h-4.5 w-4.5" />
+                    )
+                  }
+                  title="Clean Cache"
+                  subtitle={cacheClearMsg || 'Clear voice, search & app temp cache'}
+                  onClick={() => void handleCleanCache()}
+                />
                 <MenuRow
                   icon={<Info className="h-4.5 w-4.5" />}
                   title="About Xenosh"
@@ -1240,34 +1393,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="nova-settings-card rounded-[26px] p-4 space-y-4">
                 <div className="space-y-2.5">
                   <div className="text-xs font-medium text-[#71717A] dark:text-[#9CA3AF]">
-                    Boy Voices (Ladka)
+                    Boy Voices (Ladka · 5 Studio Voices)
                   </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    {(
-                      [
-                        {
-                          id: 'jarvis-male' as const,
-                          name: 'Samar',
-                          tag: 'Hindi/Hinglish',
-                          uri: 'elevenlabs:KWuQEGxZQtpWhRutt6g6',
-                        },
-                        {
-                          id: 'jarvis-male' as const,
-                          name: 'Arjun',
-                          tag: 'Deep Male',
-                          uri: 'gemini:Charon',
-                        },
-                        {
-                          id: 'jarvis-male' as const,
-                          name: 'Kabir',
-                          tag: 'Expressive',
-                          uri: 'gemini:Fenrir',
-                        },
-                      ]
-                    ).map((v) => {
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {STUDIO_BOY_VOICES.map((v) => {
                       const activeUri =
                         draft.activeCharacter === 'jarvis-male'
-                          ? draft.maleVoiceURI || draft.voiceURI || 'elevenlabs:KWuQEGxZQtpWhRutt6g6'
+                          ? draft.maleVoiceURI || draft.voiceURI || DEFAULT_BOY_VOICE_URI
                           : '';
                       const selected =
                         draft.activeCharacter === 'jarvis-male' && activeUri === v.uri;
@@ -1289,7 +1421,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               : 'nova-settings-tile text-[#3F3F46] dark:text-[#E4E4E7]'
                           }`}
                         >
-                          <div className="text-xs font-semibold leading-tight">{v.name}</div>
+                          <div className="text-xs font-semibold leading-tight">{v.shortName}</div>
                           <div className="text-[10px] opacity-70 mt-0.5 leading-tight">{v.tag}</div>
                         </button>
                       );
@@ -1299,28 +1431,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 <div className="space-y-2.5">
                   <div className="text-xs font-medium text-[#71717A] dark:text-[#9CA3AF]">
-                    Girl Voices (Ladki)
+                    Girl Voices (Ladki · 5 Studio Voices)
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    {(
-                      [
-                        {
-                          id: 'jarvis-female' as const,
-                          name: 'Tara',
-                          tag: 'Hindi/Hinglish',
-                          uri: 'elevenlabs:RDWdsTU6N02BFftbIEAp',
-                        },
-                        {
-                          id: 'jarvis-female' as const,
-                          name: 'Ananya',
-                          tag: 'Studio Clear',
-                          uri: 'gemini:Kore',
-                        },
-                      ]
-                    ).map((v) => {
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {STUDIO_GIRL_VOICES.map((v) => {
                       const activeUri =
                         (draft.activeCharacter || 'jarvis-female') === 'jarvis-female'
-                          ? draft.femaleVoiceURI || draft.voiceURI || 'elevenlabs:RDWdsTU6N02BFftbIEAp'
+                          ? draft.femaleVoiceURI || draft.voiceURI || DEFAULT_GIRL_VOICE_URI
                           : '';
                       const selected =
                         (draft.activeCharacter || 'jarvis-female') === 'jarvis-female' &&
@@ -1337,13 +1454,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               femaleVoiceURI: v.uri,
                             })
                           }
-                          className={`rounded-2xl px-3 py-2.5 text-center cursor-pointer transition-all ${
+                          className={`rounded-2xl px-2.5 py-2.5 text-center cursor-pointer transition-all ${
                             selected
                               ? 'nova-settings-tile-active'
                               : 'nova-settings-tile text-[#3F3F46] dark:text-[#E4E4E7]'
                           }`}
                         >
-                          <div className="text-xs font-semibold leading-tight">{v.name}</div>
+                          <div className="text-xs font-semibold leading-tight">{v.shortName}</div>
                           <div className="text-[10px] opacity-70 mt-0.5 leading-tight">{v.tag}</div>
                         </button>
                       );
@@ -1401,18 +1518,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {(() => {
                   const isMale = draft.activeCharacter === 'jarvis-male';
                   const activeUri = isMale
-                    ? draft.maleVoiceURI || 'elevenlabs:KWuQEGxZQtpWhRutt6g6'
-                    : draft.femaleVoiceURI || 'elevenlabs:RDWdsTU6N02BFftbIEAp';
-                  const activeName =
-                    activeUri === 'gemini:Charon'
-                      ? 'Arjun'
-                      : activeUri === 'gemini:Fenrir'
-                      ? 'Kabir'
-                      : activeUri === 'gemini:Kore'
-                      ? 'Ananya'
-                      : isMale
-                      ? 'Samar'
-                      : 'Tara';
+                    ? draft.maleVoiceURI || DEFAULT_BOY_VOICE_URI
+                    : draft.femaleVoiceURI || DEFAULT_GIRL_VOICE_URI;
+                  const activeName = getStudioVoiceShortName(
+                    isMale ? 'jarvis-male' : 'jarvis-female',
+                    activeUri
+                  );
                   return (
                     <button
                       type="button"
@@ -1553,13 +1664,46 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-[#71717A] dark:text-[#9CA3AF]">
-                    Custom Instructions
-                  </label>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-medium text-[#71717A] dark:text-[#9CA3AF]">
+                      Custom Instructions
+                    </label>
+                    {Boolean((draft.customInstructions || '').trim()) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (customInstructionsTimerRef.current) {
+                            clearTimeout(customInstructionsTimerRef.current);
+                            customInstructionsTimerRef.current = null;
+                          }
+                          customInstructionsDirtyRef.current = false;
+                          commitPatch({ customInstructions: '' });
+                        }}
+                        className="rounded-full px-2.5 py-0.5 text-[11px] font-medium text-red-600 dark:text-red-400 hover:bg-red-500/12 cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
                   <textarea
                     rows={3}
                     value={draft.customInstructions || ''}
-                    onChange={(e) => commitPatch({ customInstructions: e.target.value })}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      customInstructionsDirtyRef.current = true;
+                      const next: UserSettings = { ...draftRef.current, customInstructions: val };
+                      setDraft(next);
+                      draftRef.current = next;
+                      if (customInstructionsTimerRef.current) {
+                        clearTimeout(customInstructionsTimerRef.current);
+                      }
+                      customInstructionsTimerRef.current = setTimeout(() => {
+                        customInstructionsTimerRef.current = null;
+                        customInstructionsDirtyRef.current = false;
+                        onSaveSettings(draftRef.current);
+                      }, 400);
+                    }}
+                    onBlur={flushCustomInstructions}
                     placeholder="Tell Xenosh how you want answers formatted or what to keep in mind..."
                     className="nova-settings-input w-full resize-none rounded-2xl px-3.5 py-2.5 text-xs text-[#18181B] dark:text-white placeholder-[#A1A1AA] focus:outline-none"
                   />
@@ -1624,65 +1768,222 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               ) : (
                 <>
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={newMemoryText}
-                      onChange={(e) => setNewMemoryText(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') handleAddMemory();
-                      }}
-                      placeholder="Add a memory (e.g., I prefer concise Hinglish answers)"
-                      className="nova-settings-input flex-1 rounded-full px-4 py-2.5 text-xs text-[#18181B] dark:text-white placeholder-[#A1A1AA] focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleAddMemory}
-                      disabled={!newMemoryText.trim()}
-                      className="nova-accent-bg flex items-center gap-1 rounded-full px-4 py-2 text-xs font-semibold disabled:opacity-40 cursor-pointer"
-                    >
-                      <Plus className="h-4 w-4" />
-                      <span>Add</span>
-                    </button>
+                  <div className="space-y-2">
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={newMemoryText}
+                        onChange={(e) => {
+                          setNewMemoryText(e.target.value);
+                          if (memoryFeedback) setMemoryFeedback(null);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') handleAddMemory();
+                        }}
+                        placeholder="Add a memory (e.g., I prefer concise Hinglish answers)"
+                        className="nova-settings-input flex-1 rounded-full px-4 py-2.5 text-xs text-[#18181B] dark:text-white placeholder-[#A1A1AA] focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddMemory}
+                        disabled={!newMemoryText.trim()}
+                        className="nova-accent-bg flex items-center gap-1 rounded-full px-4 py-2 text-xs font-semibold disabled:opacity-40 cursor-pointer"
+                      >
+                        <Plus className="h-4 w-4" />
+                        <span>Add</span>
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-[11px] text-[#71717A] dark:text-[#9CA3AF]">
+                        <span>Category:</span>
+                        <select
+                          aria-label="New memory category"
+                          value={newMemoryCategory}
+                          onChange={(e) => setNewMemoryCategory(e.target.value as SmartMemoryCategory)}
+                          className="nova-settings-input rounded-lg px-2 py-1 text-[11px] font-medium text-[#18181B] dark:text-white focus:outline-none"
+                        >
+                          <option value="fact">Fact</option>
+                          <option value="preference">Preference</option>
+                          <option value="project">Project</option>
+                          <option value="style">Style</option>
+                          <option value="instruction">Instruction</option>
+                        </select>
+                      </div>
+                      <span className="text-[10.5px] text-[#71717A] dark:text-[#9CA3AF]">
+                        Private to your account · Sensitive secrets auto-blocked
+                      </span>
+                    </div>
+
+                    {memoryFeedback && (
+                      <div
+                        className={`rounded-2xl px-3.5 py-2 text-[11.5px] ${
+                          memoryFeedback.type === 'err'
+                            ? 'bg-red-500/10 text-red-600 dark:text-red-300 border border-red-500/20'
+                            : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20'
+                        }`}
+                      >
+                        {memoryFeedback.text}
+                      </div>
+                    )}
                   </div>
 
-                  {smartMemories.length === 0 ? (
-                    <div className="nova-settings-card rounded-[26px] p-6 text-center text-xs text-[#71717A] dark:text-[#9CA3AF]">
-                      No saved memories yet.
-                    </div>
-                  ) : (
-                    <div className="nova-settings-card overflow-hidden rounded-[26px] divide-y divide-black/[0.06] dark:divide-white/[0.08]">
-                      {smartMemories.map((item) => (
-                        <div key={item.id} className="flex items-start justify-between gap-3 px-4 py-3">
-                          <p className="text-xs leading-relaxed text-[#27272A] dark:text-[#E4E4E7]">
-                            {item.content}
-                          </p>
-                          <div className="flex items-center gap-1 shrink-0">
+                  {smartMemories.length > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(
+                          [
+                            { id: 'all', label: `All (${smartMemories.length})` },
+                            { id: 'preference', label: 'Preferences' },
+                            { id: 'project', label: 'Projects' },
+                            { id: 'instruction', label: 'Rules' },
+                            { id: 'style', label: 'Style' },
+                            { id: 'fact', label: 'Facts' },
+                          ] as const
+                        ).map((tab) => {
+                          const active = memoryFilter === tab.id;
+                          return (
                             <button
+                              key={tab.id}
                               type="button"
-                              onClick={() => handleTogglePinMemory(item.id)}
-                              aria-label="Pin memory"
-                              className={`rounded-full p-1.5 cursor-pointer ${
-                                item.pinned
-                                  ? 'nova-accent-text'
-                                  : 'text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-white'
+                              onClick={() => setMemoryFilter(tab.id)}
+                              className={`rounded-full px-3 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                                active
+                                  ? 'nova-accent-bg'
+                                  : 'nova-settings-tile text-[#52525B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-white'
                               }`}
                             >
-                              <Pin className="h-3.5 w-3.5" />
+                              {tab.label}
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteMemory(item.id)}
-                              aria-label="Delete memory"
-                              className="rounded-full p-1.5 text-[#A1A1AA] hover:text-red-500 cursor-pointer"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      ))}
+                          );
+                        })}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleClearAllMemories}
+                        className="flex items-center gap-1 rounded-full border border-red-500/25 bg-red-500/10 px-2.5 py-1 text-[11px] font-medium text-red-600 dark:text-red-400 hover:bg-red-500/20 cursor-pointer"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        <span>Clear All</span>
+                      </button>
                     </div>
                   )}
+
+                  {(() => {
+                    const visibleMemories =
+                      memoryFilter === 'all'
+                        ? smartMemories
+                        : smartMemories.filter((m) => (m.category || 'fact') === memoryFilter);
+                    if (visibleMemories.length === 0) {
+                      return (
+                        <div className="nova-settings-card rounded-[26px] p-6 text-center text-xs text-[#71717A] dark:text-[#9CA3AF]">
+                          {smartMemories.length === 0
+                            ? 'No saved memories yet.'
+                            : 'No memories in this category.'}
+                        </div>
+                      );
+                    }
+                    return (
+                      <div className="nova-settings-card overflow-hidden rounded-[26px] divide-y divide-black/[0.06] dark:divide-white/[0.08]">
+                        {visibleMemories.map((item) => {
+                          const isEditing = editingMemoryId === item.id;
+                          return (
+                            <div key={item.id} className="px-4 py-3">
+                              {isEditing ? (
+                                <div className="space-y-2">
+                                  <textarea
+                                    rows={2}
+                                    value={editingMemoryText}
+                                    onChange={(e) => setEditingMemoryText(e.target.value)}
+                                    className="nova-settings-input w-full rounded-2xl px-3 py-2 text-xs text-[#18181B] dark:text-white focus:outline-none"
+                                  />
+                                  <div className="flex items-center justify-between gap-2">
+                                    <select
+                                      aria-label="Edit memory category"
+                                      value={editingMemoryCategory}
+                                      onChange={(e) =>
+                                        setEditingMemoryCategory(e.target.value as SmartMemoryCategory)
+                                      }
+                                      className="nova-settings-input rounded-lg px-2 py-1 text-[11px] font-medium text-[#18181B] dark:text-white focus:outline-none"
+                                    >
+                                      <option value="fact">Fact</option>
+                                      <option value="preference">Preference</option>
+                                      <option value="project">Project</option>
+                                      <option value="style">Style</option>
+                                      <option value="instruction">Instruction</option>
+                                    </select>
+                                    <div className="flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => setEditingMemoryId(null)}
+                                        className="rounded-full px-3 py-1 text-[11px] font-medium text-[#71717A] hover:text-[#18181B] dark:hover:text-white cursor-pointer"
+                                      >
+                                        Cancel
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleSaveEditMemory(item)}
+                                        disabled={!editingMemoryText.trim()}
+                                        className="nova-accent-bg flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-semibold disabled:opacity-40 cursor-pointer"
+                                      >
+                                        <Check className="h-3 w-3" />
+                                        <span>Save</span>
+                                      </button>
+                                    </div>
+                                  </div>
+                                </div>
+                              ) : (
+                                <div className="flex items-start justify-between gap-3">
+                                  <div className="min-w-0 space-y-1">
+                                    <p className="text-xs leading-relaxed text-[#27272A] dark:text-[#E4E4E7] break-words">
+                                      {item.content}
+                                    </p>
+                                    <div className="flex items-center gap-2 text-[10px] text-[#71717A] dark:text-[#9CA3AF]">
+                                      <span className="uppercase tracking-wider font-medium">
+                                        {item.category || 'fact'}
+                                      </span>
+                                      {item.autoExtracted && <span>· Learned in chat</span>}
+                                      {item.pinned && <span className="nova-accent-text font-medium">· Pinned</span>}
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center gap-0.5 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleStartEditMemory(item)}
+                                      aria-label="Edit memory"
+                                      className="rounded-full p-1.5 text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-white cursor-pointer"
+                                    >
+                                      <Edit2 className="h-3.5 w-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleTogglePinMemory(item.id)}
+                                      aria-label="Pin memory"
+                                      className={`rounded-full p-1.5 cursor-pointer ${
+                                        item.pinned
+                                          ? 'nova-accent-text'
+                                          : 'text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-white'
+                                      }`}
+                                    >
+                                      <Pin className="h-3.5 w-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteMemory(item.id)}
+                                      aria-label="Delete memory"
+                                      className="rounded-full p-1.5 text-[#A1A1AA] hover:text-red-500 cursor-pointer"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
                 </>
               )}
             </div>

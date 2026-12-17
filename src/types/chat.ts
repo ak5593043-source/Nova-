@@ -180,6 +180,8 @@ export type ResponseStyle = 'casual' | 'balanced' | 'formal';
 
 export type LearningPreference = 'step-by-step' | 'examples' | 'deep-theory' | 'quick-summary';
 
+export type TextEmphasisMode = 'auto' | 'bold-highlights' | 'minimal';
+
 export type SmartMemoryCategory = 'preference' | 'style' | 'instruction' | 'project' | 'fact';
 
 export interface SmartMemoryItem {
@@ -208,6 +210,7 @@ export interface UserSettings {
   responseLength: ResponseLength;
   responseStyle: ResponseStyle;
   learningPreference: LearningPreference;
+  textEmphasisMode?: TextEmphasisMode;
   voiceURI: string;
   selectedVoiceId?: string;
   voiceTone?: VoiceTonePreset;
@@ -239,8 +242,8 @@ export const DEFAULT_SETTINGS: UserSettings = {
   theme: 'dark',
   accentColor: 'ocean',
   activeCharacter: 'jarvis-female',
-  maleVoiceURI: 'elevenlabs:KWuQEGxZQtpWhRutt6g6',
-  femaleVoiceURI: 'elevenlabs:RDWdsTU6N02BFftbIEAp',
+  maleVoiceURI: 'gemini:Charon',
+  femaleVoiceURI: 'gemini:Aoede',
   model: 'auto',
   routingMode: 'auto',
   reasoningMode: 'balanced',
@@ -249,8 +252,9 @@ export const DEFAULT_SETTINGS: UserSettings = {
   responseLength: 'balanced',
   responseStyle: 'balanced',
   learningPreference: 'step-by-step',
-  voiceURI: 'elevenlabs:RDWdsTU6N02BFftbIEAp',
-  selectedVoiceId: 'elevenlabs:RDWdsTU6N02BFftbIEAp',
+  textEmphasisMode: 'auto',
+  voiceURI: 'gemini:Aoede',
+  selectedVoiceId: 'gemini:Aoede',
   voiceTone: 'nova-studio',
   voiceRate: 1.0,
   voicePitch: 1.0,

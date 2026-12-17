@@ -29,6 +29,7 @@ interface ChatInputProps {
   onSend: (text: string) => void;
   onStop: () => void;
   clearSignal?: number;
+  externalDraft?: { id: number; text: string } | null;
   isStreaming: boolean;
   attachedFiles: AttachedFile[];
   onAddFiles: (files: FileList) => void;
@@ -62,6 +63,7 @@ const ChatInputInner: React.FC<ChatInputProps> = ({
   onSend,
   onStop,
   clearSignal = 0,
+  externalDraft = null,
   isStreaming,
   attachedFiles,
   onAddFiles,
@@ -101,6 +103,27 @@ const ChatInputInner: React.FC<ChatInputProps> = ({
       setInput('');
     }
   }, [clearSignal]);
+
+  // Populate composer from PromptCopyCard "Paste to Chat" without coupling normal typing to App state
+  const lastExternalDraftIdRef = useRef<number>(0);
+  useEffect(() => {
+    if (!externalDraft || !externalDraft.id || externalDraft.id === lastExternalDraftIdRef.current) {
+      return;
+    }
+    lastExternalDraftIdRef.current = externalDraft.id;
+    setInput(externalDraft.text);
+    window.requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      try {
+        el.focus();
+        const len = el.value.length;
+        el.setSelectionRange(len, len);
+      } catch {
+        // Ignore focus errors
+      }
+    });
+  }, [externalDraft]);
 
   const focusComposerAndOpenKeyboard = useRef<
     (opts?: { fromNative?: boolean; trustedGesture?: boolean }) => {

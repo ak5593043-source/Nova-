@@ -1,12 +1,42 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import {
+  DEFAULT_BOY_VOICE_URI,
+  DEFAULT_GIRL_VOICE_URI,
+  normalizeStudioVoiceURIForCharacter,
+  parseStudioVoiceMeta,
+  type GeminiPrebuiltVoiceName,
+  type StudioVoiceURI,
+} from '../utils/studioVoices.ts';
+
+export type { GeminiPrebuiltVoiceName, StudioVoiceURI };
+export { DEFAULT_BOY_VOICE_URI, DEFAULT_GIRL_VOICE_URI };
 
 export type VoiceTonePresetKey = 'nova-studio' | 'nova-expressive' | 'nova-calm';
+
+export interface GeminiStudioModelConfig {
+  model: string;
+  supportsSpeechMetadata: boolean;
+}
+
+export const GEMINI_STUDIO_TTS_MODELS: ReadonlyArray<GeminiStudioModelConfig> = [
+  { model: 'gemini-3.8-flash-tts', supportsSpeechMetadata: true },
+  { model: 'gemini-3.8-flash-lite-tts', supportsSpeechMetadata: true },
+  { model: 'gemini-3.1-flash-tts-preview', supportsSpeechMetadata: false },
+];
+
+export interface GeminiStudioVoiceResolution {
+  voiceName: GeminiPrebuiltVoiceName;
+  voiceURI: StudioVoiceURI;
+  displayLabel: string;
+  gender: 'male' | 'female';
+  style: string;
+}
 
 export interface TtsVoicePreset {
   voiceName: string;
   englishVoiceName: string;
-  geminiVoiceName: 'Kore' | 'Zephyr';
+  geminiVoiceName: GeminiPrebuiltVoiceName;
   geminiStyle: string;
   voiceLabel: string;
   pitch: string;
@@ -15,190 +45,75 @@ export interface TtsVoicePreset {
   warmEq: boolean;
 }
 
-// Default: Sweet, Natural, Warm Female Voice (Xenosh · Tara)
+// Default Girl Backup Multilingual Voice (Xenosh · Meera)
 export const NOVA_VOICE_PRESET: TtsVoicePreset = {
-  voiceName: 'hi-IN-SwaraNeural',
-  englishVoiceName: 'en-IN-NeerjaNeural',
-  geminiVoiceName: 'Kore',
+  voiceName: 'en-US-AvaMultilingualNeural',
+  englishVoiceName: 'en-US-AvaMultilingualNeural',
+  geminiVoiceName: 'Aoede',
   geminiStyle:
-    'Sweet, warm, deeply expressive young Indian woman speaking smoothly and affectionately with natural human warmth',
-  voiceLabel: 'Xenosh · Tara',
-  pitch: '+3Hz',
+    'Warm, melodic, affectionate young woman speaking smoothly and naturally with rich human warmth',
+  voiceLabel: 'Xenosh · Meera (Girl)',
+  pitch: '+1Hz',
   rate: '+0%',
   volume: '+0%',
   warmEq: true,
 };
 
-// Default: Confident, Deep, Natural Indian Male Voice (Xenosh · Samar)
+// Default Boy Backup Multilingual Voice (Xenosh · Arjun)
 export const JARVIS_MALE_VOICE_PRESET: TtsVoicePreset = {
-  voiceName: 'hi-IN-MadhurNeural',
-  englishVoiceName: 'en-IN-PrabhatNeural',
-  geminiVoiceName: 'Zephyr',
+  voiceName: 'en-US-BrianMultilingualNeural',
+  englishVoiceName: 'en-US-BrianMultilingualNeural',
+  geminiVoiceName: 'Charon',
   geminiStyle:
-    'Confident, warm, natural young Indian male voice speaking smoothly in Hindi, Hinglish, and English with crisp clarity',
-  voiceLabel: 'Xenosh · Samar',
+    'Deep, charismatic, warm young male voice speaking smooth, effortless Hindi, Hinglish, and English with crisp clarity',
+  voiceLabel: 'Xenosh · Arjun (Boy)',
   pitch: '-2Hz',
   rate: '+0%',
   volume: '+0%',
   warmEq: true,
 };
 
-// Backwards-compatible aliases
-export const ULTRON_POWER_VOICE_PRESET = NOVA_VOICE_PRESET;
-export const EDITH_WARM_VOICE_PRESET = NOVA_VOICE_PRESET;
-
 const MALE_EDGE_NEURAL_VOICES = new Set([
-  'hi-IN-MadhurNeural',
-  'en-IN-PrabhatNeural',
+  'en-US-BrianMultilingualNeural',
   'en-US-GuyNeural',
-  'en-US-AndrewMultilingualNeural',
+  'en-AU-WilliamMultilingualNeural',
 ]);
 
 const FEMALE_EDGE_NEURAL_VOICES = new Set([
-  'hi-IN-SwaraNeural',
-  'en-IN-NeerjaNeural',
   'en-US-AvaMultilingualNeural',
+  'en-US-EmmaMultilingualNeural',
   'en-US-JennyNeural',
 ]);
 
-export const ELEVENLABS_SAMAR_VOICE_ID = 'KWuQEGxZQtpWhRutt6g6';
-export const ELEVENLABS_SAMAR_VOICE_URI = `elevenlabs:${ELEVENLABS_SAMAR_VOICE_ID}`;
-export const ELEVENLABS_GUDDU_VOICE_ID = 'EYuRJHRGEiUhUtCLc33A';
-export const ELEVENLABS_GUDDU_ALT_VOICE_ID = 'kgahiNi1ApYO9Smx8aJY';
-export const ELEVENLABS_LIAM_VOICE_ID = 'TX3LPaxmHKxFdv7VOQHJ';
-export const ELEVENLABS_BRIAN_VOICE_ID = 'nPczCjzI2devNBz1zQrb';
-export const ELEVENLABS_GUDDU_VOICE_URI = `elevenlabs:${ELEVENLABS_GUDDU_VOICE_ID}`;
-
-export const ELEVENLABS_TARA_VOICE_ID = 'RDWdsTU6N02BFftbIEAp';
-export const ELEVENLABS_TARA_ALT_VOICE_IDS = [
-  'NYlwgKQbTM74xpk4naVh',
-  'tA6LGZpsqStKtSaGiXND',
-] as const;
-export const ELEVENLABS_TARA_VOICE_URI = `elevenlabs:${ELEVENLABS_TARA_VOICE_ID}`;
-
-// Legacy alias kept for backwards compatibility with existing imports/tests
-export const ELEVENLABS_JESSICA_VOICE_ID = 'cgSgspJ2msm6clMCkdW9';
-export const ELEVENLABS_JESSICA_VOICE_URI = `elevenlabs:${ELEVENLABS_JESSICA_VOICE_ID}`;
-
-const ALLOWED_ELEVENLABS_MALE_VOICES: Record<string, { voiceId: string; voiceLabel: string }> = {
-  [ELEVENLABS_SAMAR_VOICE_ID]: {
-    voiceId: ELEVENLABS_SAMAR_VOICE_ID,
-    voiceLabel: 'Xenosh · Samar (ElevenLabs)',
-  },
-  [ELEVENLABS_GUDDU_VOICE_ID]: {
-    voiceId: ELEVENLABS_GUDDU_VOICE_ID,
-    voiceLabel: 'Xenosh · Guddu (ElevenLabs)',
-  },
-  [ELEVENLABS_GUDDU_ALT_VOICE_ID]: {
-    voiceId: ELEVENLABS_GUDDU_ALT_VOICE_ID,
-    voiceLabel: 'Xenosh · Guddu (ElevenLabs)',
-  },
-  [ELEVENLABS_LIAM_VOICE_ID]: {
-    voiceId: ELEVENLABS_LIAM_VOICE_ID,
-    voiceLabel: 'Xenosh · Liam (ElevenLabs)',
-  },
-  [ELEVENLABS_BRIAN_VOICE_ID]: {
-    voiceId: ELEVENLABS_BRIAN_VOICE_ID,
-    voiceLabel: 'Xenosh · Brian (ElevenLabs)',
-  },
-};
-
-const ALLOWED_ELEVENLABS_FEMALE_VOICES: Record<string, { voiceId: string; voiceLabel: string }> = {
-  [ELEVENLABS_TARA_VOICE_ID]: {
-    voiceId: ELEVENLABS_TARA_VOICE_ID,
-    voiceLabel: 'Xenosh · Tara (ElevenLabs)',
-  },
-  tA6LGZpsqStKtSaGiXND: {
-    voiceId: 'tA6LGZpsqStKtSaGiXND',
-    voiceLabel: 'Xenosh · Tara (ElevenLabs)',
-  },
-  NYlwgKQbTM74xpk4naVh: {
-    voiceId: 'NYlwgKQbTM74xpk4naVh',
-    voiceLabel: 'Xenosh · Tara (ElevenLabs)',
-  },
-  [ELEVENLABS_JESSICA_VOICE_ID]: {
-    voiceId: ELEVENLABS_JESSICA_VOICE_ID,
-    voiceLabel: 'Xenosh · Jessica (ElevenLabs)',
-  },
-};
-
 /**
- * Returns alternate allowlisted Indian ElevenLabs voice IDs of the SAME gender
- * if the primary library voice is unavailable on the caller's plan.
- * Intentionally excludes American English premade voices (Liam/Brian/Jessica) so
- * Hindi/Hinglish falls back cleanly to authentic Indian Neural voices (Madhur/Swara).
+ * Single source of truth for Xenosh's Studio Voices (Gemini Studio TTS).
+ * Enforces strict gender lock and auto-upgrades any legacy/unknown URI cleanly:
+ * - Boy (jarvis-male):  Arjun (Charon, default), Rohan (Orus), Vikram (Alnilam), Aarav (Puck), Kabir (Fenrir)
+ * - Girl (jarvis-female): Meera (Aoede, default), Tara (Sulafat), Diya (Leda), Zoya (Zephyr), Ananya (Kore)
  */
-export function getElevenLabsAlternateVoiceIds(
+export function resolveGeminiStudioVoice(
   characterId?: string,
-  primaryVoiceId?: string
-): string[] {
+  customVoiceName?: string,
+  voiceTone?: string
+): GeminiStudioVoiceResolution {
   const isMale = characterId === 'jarvis-male';
-  const candidates = isMale
-    ? [
-        ELEVENLABS_SAMAR_VOICE_ID,
-        ELEVENLABS_GUDDU_VOICE_ID,
-        ELEVENLABS_GUDDU_ALT_VOICE_ID,
-      ]
-    : [ELEVENLABS_TARA_VOICE_ID, ...ELEVENLABS_TARA_ALT_VOICE_IDS];
-  return candidates.filter((id) => id !== primaryVoiceId);
-}
+  const normalizedUri = normalizeStudioVoiceURIForCharacter(characterId, customVoiceName);
+  const meta = parseStudioVoiceMeta(normalizedUri)!;
 
-/**
- * Resolves an allowlisted ElevenLabs voice strictly per character gender:
- * - Boy Voice (jarvis-male)   -> Samar (KWuQEGxZQtpWhRutt6g6)
- * - Girl Voice (jarvis-female)-> Tara  (RDWdsTU6N02BFftbIEAp)
- * Strictly rejects untrusted/arbitrary voice IDs and prevents cross-gender leakage.
- */
-export function resolveElevenLabsVoice(
-  characterId?: string,
-  customVoiceName?: string
-): { voiceId: string; voiceLabel: string } | null {
-  const isMale = characterId === 'jarvis-male';
-  const raw = typeof customVoiceName === 'string' ? customVoiceName.trim() : '';
+  const toneNuance =
+    voiceTone === 'nova-expressive'
+      ? 'lively, expressive, warm, and upbeat'
+      : voiceTone === 'nova-calm'
+      ? 'soft, soothing, calm, and unhurried'
+      : 'smooth, warm, crystal-clear, and natural studio-grade';
 
-  if (isMale) {
-    if (!raw || MALE_EDGE_NEURAL_VOICES.has(raw)) {
-      return ALLOWED_ELEVENLABS_MALE_VOICES[ELEVENLABS_SAMAR_VOICE_ID];
-    }
-    // Never allow female voices to play in Boy Male mode
-    if (FEMALE_EDGE_NEURAL_VOICES.has(raw)) {
-      return null;
-    }
-    const normalizedId = raw.replace(/^elevenlabs:/i, '').trim();
-    if (normalizedId.toLowerCase() === 'samar') {
-      return ALLOWED_ELEVENLABS_MALE_VOICES[ELEVENLABS_SAMAR_VOICE_ID];
-    }
-    if (normalizedId.toLowerCase() === 'guddu') {
-      return ALLOWED_ELEVENLABS_MALE_VOICES[ELEVENLABS_GUDDU_VOICE_ID];
-    }
-    if (ALLOWED_ELEVENLABS_FEMALE_VOICES[normalizedId]) {
-      return null;
-    }
-    return ALLOWED_ELEVENLABS_MALE_VOICES[normalizedId] ?? null;
-  }
-
-  // Female Girl Voice -> Tara default
-  if (!raw || FEMALE_EDGE_NEURAL_VOICES.has(raw)) {
-    return ALLOWED_ELEVENLABS_FEMALE_VOICES[ELEVENLABS_TARA_VOICE_ID];
-  }
-
-  // Never allow male voices to trigger Female mode
-  if (MALE_EDGE_NEURAL_VOICES.has(raw)) {
-    return null;
-  }
-
-  const normalizedId = raw.replace(/^elevenlabs:/i, '').trim();
-  if (normalizedId.toLowerCase() === 'tara') {
-    return ALLOWED_ELEVENLABS_FEMALE_VOICES[ELEVENLABS_TARA_VOICE_ID];
-  }
-  if (normalizedId.toLowerCase() === 'jessica') {
-    return ALLOWED_ELEVENLABS_FEMALE_VOICES[ELEVENLABS_JESSICA_VOICE_ID];
-  }
-  if (ALLOWED_ELEVENLABS_MALE_VOICES[normalizedId]) {
-    return null;
-  }
-
-  return ALLOWED_ELEVENLABS_FEMALE_VOICES[normalizedId] ?? null;
+  return {
+    voiceName: meta.voiceName,
+    voiceURI: meta.uri,
+    displayLabel: isMale ? `Xenosh · ${meta.shortName} (Boy)` : `Xenosh · ${meta.shortName} (Girl)`,
+    gender: isMale ? 'male' : 'female',
+    style: `${meta.style}, with ${toneNuance} studio delivery`,
+  };
 }
 
 export function resolveVoiceTonePreset(tone?: string): TtsVoicePreset {
@@ -206,27 +121,27 @@ export function resolveVoiceTonePreset(tone?: string): TtsVoicePreset {
     case 'nova-expressive':
       return {
         ...NOVA_VOICE_PRESET,
-        voiceName: 'hi-IN-SwaraNeural',
-        englishVoiceName: 'en-US-JennyNeural',
-        geminiVoiceName: 'Zephyr',
+        voiceName: 'en-US-AvaMultilingualNeural',
+        englishVoiceName: 'en-US-AvaMultilingualNeural',
+        geminiVoiceName: 'Aoede',
         geminiStyle:
-          'Bright, sweet, cheerful young female voice with warm expressive energy, clear articulation, and friendly conversational charm',
-        voiceLabel: 'NOVA · Bright & Cheerful',
-        pitch: '+4Hz',
+          'Bright, sweet, melodic young female voice with warm expressive energy, clear articulation, and friendly conversational charm',
+        voiceLabel: 'Xenosh · Meera (Expressive)',
+        pitch: '+2Hz',
         rate: '+1%',
         warmEq: true,
       };
     case 'nova-calm':
       return {
         ...NOVA_VOICE_PRESET,
-        voiceName: 'hi-IN-SwaraNeural',
-        englishVoiceName: 'en-IN-NeerjaNeural',
-        geminiVoiceName: 'Kore',
+        voiceName: 'en-US-EmmaMultilingualNeural',
+        englishVoiceName: 'en-US-EmmaMultilingualNeural',
+        geminiVoiceName: 'Sulafat',
         geminiStyle:
           'Soft, tender, soothing young female voice speaking gently and peacefully with calming warmth and effortless natural flow',
-        voiceLabel: 'NOVA · Soft & Soothing',
-        pitch: '+1Hz',
-        rate: '-4%',
+        voiceLabel: 'Xenosh · Tara (Calm)',
+        pitch: '+0Hz',
+        rate: '-3%',
         warmEq: true,
       };
     case 'nova-studio':
@@ -235,10 +150,6 @@ export function resolveVoiceTonePreset(tone?: string): TtsVoicePreset {
   }
 }
 
-/**
- * Adjusts Edge Neural rate & pitch gently so the voice carries real feelings
- * (softer & slower when empathetic/calm, warmer & brighter when happy/excited).
- */
 export function resolveEmotionalEdgeProsody(
   preset: TtsVoicePreset,
   _emotion?: string,
@@ -248,9 +159,8 @@ export function resolveEmotionalEdgeProsody(
 }
 
 /**
- * Resolves the appropriate free Edge Neural TTS preset for Jarvis (Male) vs NOVA (Female),
- * strictly preventing cross-gender voice leakage so Male always uses male voices and
- * Female always uses female voices.
+ * Resolves the backup Multilingual Neural TTS preset strictly per character gender so
+ * Boy always uses male voices and Girl always uses natural Multilingual female voices.
  */
 export function resolveCharacterVoicePreset(
   characterId?: string,
@@ -259,10 +169,14 @@ export function resolveCharacterVoicePreset(
 ): TtsVoicePreset {
   const isExplicitMaleVoice =
     typeof customVoiceName === 'string' &&
-    /(Madhur|Prabhat|Guy|Andrew|Samar|KWuQEGxZQtpWhRutt6g6|Guddu|EYuRJHRGEiUhUtCLc33A|kgahiNi1ApYO9Smx8aJY|Male)/i.test(customVoiceName);
+    /(Brian|William|Guy|Charon|Orus|Alnilam|Puck|Fenrir|Arjun|Rohan|Vikram|Aarav|Kabir|Male)/i.test(
+      customVoiceName
+    );
   const isExplicitFemaleVoice =
     typeof customVoiceName === 'string' &&
-    /(Swara|Neerja|Ava|Jenny|Jessica|Tara|RDWdsTU6N02BFftbIEAp|tA6LGZpsqStKtSaGiXND|NYlwgKQbTM74xpk4naVh|cgSgspJ2msm6clMCkdW9|Female)/i.test(customVoiceName);
+    /(Ava|Emma|Jenny|Aoede|Sulafat|Leda|Zephyr|Kore|Meera|Tara|Diya|Zoya|Ananya|Female)/i.test(
+      customVoiceName
+    );
 
   const isMale =
     characterId === 'jarvis-male' || (!characterId && isExplicitMaleVoice && !isExplicitFemaleVoice);
@@ -272,40 +186,34 @@ export function resolveCharacterVoicePreset(
       tone === 'nova-expressive'
         ? {
             ...JARVIS_MALE_VOICE_PRESET,
-            englishVoiceName: 'en-US-AndrewMultilingualNeural',
-            voiceLabel: 'Jarvis · Dynamic & Sharp',
-            pitch: '-2Hz',
+            voiceName: 'en-US-BrianMultilingualNeural',
+            englishVoiceName: 'en-US-BrianMultilingualNeural',
+            voiceLabel: 'Xenosh · Arjun (Expressive)',
+            pitch: '-1Hz',
             rate: '+1%',
           }
         : tone === 'nova-calm'
         ? {
             ...JARVIS_MALE_VOICE_PRESET,
-            englishVoiceName: 'en-IN-PrabhatNeural',
-            voiceLabel: 'Jarvis · Calm & Deep',
-            pitch: '-6Hz',
-            rate: '-4%',
+            voiceName: 'en-US-BrianMultilingualNeural',
+            englishVoiceName: 'en-US-BrianMultilingualNeural',
+            voiceLabel: 'Xenosh · Arjun (Calm)',
+            pitch: '-4Hz',
+            rate: '-3%',
           }
         : { ...JARVIS_MALE_VOICE_PRESET };
 
-    // Strict gender guard: only allow MALE neural voices when Jarvis Male is active
     if (customVoiceName && MALE_EDGE_NEURAL_VOICES.has(customVoiceName)) {
-      if (customVoiceName.startsWith('hi-')) {
-        maleBase.voiceName = customVoiceName;
-      } else {
-        maleBase.englishVoiceName = customVoiceName;
-      }
+      maleBase.voiceName = customVoiceName;
+      maleBase.englishVoiceName = customVoiceName;
     }
     return maleBase;
   }
 
   const femaleBase = { ...resolveVoiceTonePreset(tone) };
-  // Strict gender guard: only allow FEMALE neural voices when NOVA Female is active
   if (customVoiceName && FEMALE_EDGE_NEURAL_VOICES.has(customVoiceName)) {
-    if (customVoiceName.startsWith('hi-')) {
-      femaleBase.voiceName = customVoiceName;
-    } else {
-      femaleBase.englishVoiceName = customVoiceName;
-    }
+    femaleBase.voiceName = customVoiceName;
+    femaleBase.englishVoiceName = customVoiceName;
   }
   return femaleBase;
 }
@@ -339,12 +247,14 @@ function speakableLatex(expr: string): string {
 }
 
 /**
- * Cleans markdown, LaTeX, code blocks, and PDF tags so TTS speaks smoothly and naturally.
+ * Cleans markdown, LaTeX, code blocks, and action/PDF tags so TTS speaks smoothly and naturally.
  */
 export function cleanTextForSpeech(rawText: string): string {
   if (!rawText || typeof rawText !== 'string') return '';
 
   return rawText
+    .replace(/\[PROMPT_BOX:\s*\{[\s\S]*?\}\s*\]/gi, '')
+    .replace(/\[PROMPT_BOX:\s*\{[\s\S]*$/gi, '')
     .replace(/\[DAILY_ACTION:[\s\S]*?\]/g, '')
     .replace(/\[ACTION:[\s\S]*?\]/g, '')
     .replace(/\[PDF:[\s\S]*?\]/g, '')
@@ -381,8 +291,8 @@ export function escapeForEdgeTts(text: string): string {
 }
 
 /**
- * Splits cleaned speech text into natural sentence-bounded chunks so Edge Neural TTS
- * synthesizes each chunk in ~1s and never times out on long AI responses.
+ * Splits cleaned speech text into natural sentence-bounded chunks so Edge Neural backup
+ * synthesizes each chunk quickly without timing out on long AI responses.
  */
 export function splitSpeechIntoChunks(
   text: string,
@@ -453,7 +363,7 @@ export function detectSpeechLanguage(text: string): 'hi' | 'hinglish' | 'en' {
 }
 
 /**
- * Selects the best neural female voice for the detected language.
+ * Selects the best neural voice for the detected language.
  */
 export function selectEdgeVoiceForLanguage(
   lang: 'hi' | 'hinglish' | 'en',
@@ -466,7 +376,7 @@ const FFMPEG_BIN = '/usr/bin/ffmpeg';
 
 /**
  * Applies studio vocal mastering tailored to Male (rich baritone warmth) vs
- * Female (silky sweet airy clarity) voices.
+ * Female (silky sweet airy clarity) backup MP3 streams when ffmpeg is available.
  */
 export async function applyStudioVocalWarmth(
   inputMp3: Buffer,
@@ -558,3 +468,94 @@ export async function applyStudioVocalWarmth(
     }
   });
 }
+
+export interface GeminiTtsErrorClassification {
+  isRateLimit: boolean;
+  retryable: boolean;
+  cooldownMs: number;
+  parsedRetryMs: number;
+}
+
+/**
+ * Classifies Gemini TTS errors cleanly:
+ * - 429 / RESOURCE_EXHAUSTED / quota errors extract retryDelay so short resets (<= 4.5s)
+ *   can wait once cleanly, while longer resets enter a cooldown window (>= 18s).
+ * - 400 / 401 / 403 / 404 client/config errors do not retry.
+ * - Transient network / timeout / 5xx errors allow a single short retry.
+ */
+export function classifyGeminiTtsError(err: unknown): GeminiTtsErrorClassification {
+  const anyErr = err as { status?: number; code?: number; message?: string } | null;
+  const msg =
+    typeof err === 'string'
+      ? err
+      : String(anyErr?.message || err || '');
+  const numericStatus = Number(anyErr?.status ?? anyErr?.code ?? 0);
+
+  const isRateLimit =
+    numericStatus === 429 ||
+    /\b429\b|RESOURCE_EXHAUSTED|quota\s*exceeded|rate[- ]?limit/i.test(msg);
+
+  if (isRateLimit) {
+    let parsedRetryMs = 0;
+    const retryInMatch = /retry\s+in\s+(\d+(?:\.\d+)?)s/i.exec(msg);
+    const retryFieldMatch = /"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/i.exec(msg);
+    const secStr = retryInMatch?.[1] || retryFieldMatch?.[1];
+    if (secStr) {
+      const secs = Number.parseFloat(secStr);
+      if (Number.isFinite(secs) && secs > 0) {
+        parsedRetryMs = Math.ceil(secs * 1000) + 300;
+      }
+    }
+    const cooldownMs = Math.min(60_000, Math.max(18_000, parsedRetryMs + 1500));
+    return { isRateLimit: true, retryable: false, cooldownMs, parsedRetryMs };
+  }
+
+  const isClientError =
+    (numericStatus >= 400 && numericStatus < 500) ||
+    /\b(400|401|403|404)\b|INVALID_ARGUMENT|PERMISSION_DENIED|UNAUTHENTICATED|API_KEY_INVALID/i.test(
+      msg
+    );
+
+  if (isClientError) {
+    return { isRateLimit: false, retryable: false, cooldownMs: 0, parsedRetryMs: 0 };
+  }
+
+  return { isRateLimit: false, retryable: true, cooldownMs: 0, parsedRetryMs: 0 };
+}
+
+/**
+ * Ensures Gemini TTS audio is always packaged as a standard RIFF/WAVE (`audio/wav`) buffer.
+ * Models like `gemini-3.8-flash-tts` already return a complete RIFF WAV header, whereas
+ * `gemini-3.1-flash-tts-preview` returns raw little-endian 16-bit PCM (`audio/l16; rate=24000; channels=1`).
+ */
+export function ensureWavBuffer(rawBuf: Buffer, mimeType?: string): Buffer {
+  if (rawBuf.length >= 12 && rawBuf.subarray(0, 4).toString('ascii') === 'RIFF') {
+    return rawBuf;
+  }
+  const rateMatch = /rate=(\d+)/i.exec(mimeType || '');
+  const chMatch = /channels=(\d+)/i.exec(mimeType || '');
+  const sampleRate = Math.max(8000, Math.min(48000, Number(rateMatch?.[1] || 24000) || 24000));
+  const channels = Math.max(1, Math.min(2, Number(chMatch?.[1] || 1) || 1));
+  const bitsPerSample = 16;
+  const byteRate = sampleRate * channels * (bitsPerSample / 8);
+  const blockAlign = channels * (bitsPerSample / 8);
+
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0, 'ascii');
+  header.writeUInt32LE(36 + rawBuf.length, 4);
+  header.write('WAVE', 8, 'ascii');
+  header.write('fmt ', 12, 'ascii');
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20); // PCM linear quantization
+  header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write('data', 36, 'ascii');
+  header.writeUInt32LE(rawBuf.length, 40);
+
+  return Buffer.concat([header, rawBuf]);
+}
+
+

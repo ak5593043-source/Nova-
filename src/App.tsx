@@ -8,10 +8,17 @@ import { SettingsModal, type SettingsTabId } from './components/SettingsModal.ts
 import { JarvisSphere } from './components/JarvisSphere.tsx';
 import { ChatPinModal, type ChatPinModalMode } from './components/ChatPinModal.tsx';
 import { SourcesDrawer } from './components/SourcesDrawer.tsx';
+import { ProjectsModal } from './components/ProjectsModal.tsx';
 import { useSpeech } from './hooks/useSpeech.ts';
 import { useOnlineStatus } from './hooks/useOnlineStatus.ts';
 import { useCloudSync } from './hooks/useCloudSync.ts';
 import { getAuthHeaders } from './firebase.ts';
+import {
+  DEFAULT_BOY_VOICE_URI,
+  DEFAULT_GIRL_VOICE_URI,
+  getNextStudioVoiceURI,
+  getStudioVoiceShortName,
+} from './utils/studioVoices.ts';
 import {
   Conversation,
   Message,
@@ -25,6 +32,13 @@ import {
   ThemeMode,
   AccentColor,
 } from './types/chat.ts';
+import type { ProjectItem } from './types/project.ts';
+import {
+  loadUserProjects,
+  saveUserProjects,
+  buildProjectContextForChat,
+  computeProjectHealth,
+} from './utils/projectIntelligence.ts';
 import { extractFollowUpsPayload } from './utils/followUpParser.ts';
 import {
   loadConversations,
@@ -45,9 +59,20 @@ import {
 import { optimizeImageFile, isImageFile } from './utils/imageOptimizer.ts';
 import {
   saveSessionFile,
+  clearSessionFiles,
   bindSessionFilesToConversation,
   findLatestSessionFiles,
 } from './utils/sessionFileStore.ts';
+import {
+  markConversationDeleted,
+  markConversationsDeleted,
+  markMemoryDeleted,
+  markAllMemoriesCleared,
+  getDeletedConversationIds,
+  isMemoryDeleted,
+  markCustomInstructionsSavedLocally,
+  getCustomInstructionsMutationState,
+} from './utils/deletionTombstones.ts';
 import {
   detectMediaUtilityRequest,
   resizePhotoAccuratelyInBrowser,
@@ -108,6 +133,10 @@ export default function App() {
   } | null>(null);
 
   const [clearInputSignal, setClearInputSignal] = useState(0);
+  const [externalComposerDraft, setExternalComposerDraft] = useState<{
+    id: number;
+    text: string;
+  } | null>(null);
   const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([]);
   const [isUploadingFile, setIsUploadingFile] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -137,6 +166,8 @@ export default function App() {
     error: null,
   });
 
+  const [projectsOpen, setProjectsOpen] = useState(false);
+  const [projects, setProjects] = useState<ProjectItem[]>(() => loadUserProjects(null));
   const [imageGenActive, setImageGenActive] = useState(false);
   const [imageAspectRatio, setImageAspectRatio] = useState<ImageAspectOption>('1:1');
   const [providerNotice, setProviderNotice] = useState<string | null>(null);
@@ -216,28 +247,47 @@ export default function App() {
   settingsRef.current = settings;
 
   const handleReceiveCloudConversations = useCallback((merged: Conversation[]) => {
-    setConversations(merged.filter((c) => Array.isArray(c.messages) && c.messages.length > 0));
+    const uid = activeAccountUidRef.current;
+    const deletedIds = getDeletedConversationIds(uid);
+    setConversations(
+      merged.filter(
+        (c) => Array.isArray(c.messages) && c.messages.length > 0 && !deletedIds.has(c.id)
+      )
+    );
   }, []);
 
   const handleReceiveCloudSettings = useCallback((partial: Partial<UserSettings>) => {
+    const uid = activeAccountUidRef.current;
     setSettings((prev) => {
-      // Never let an empty cloud customInstructions or empty cloud memories wipe non-empty local personalization
+      const ciState = getCustomInstructionsMutationState(uid);
+      const userRecentlyClearedCi =
+        ciState.clearedAt > 0 &&
+        Date.now() - ciState.clearedAt < 60_000 &&
+        prev.customInstructions.trim().length === 0;
+      const userRecentlyEditedCi =
+        ciState.updatedAt > ciState.clearedAt &&
+        Date.now() - ciState.updatedAt < 30_000 &&
+        prev.customInstructions.trim().length > 0;
+
       const safeCustomInstructions =
         typeof partial.customInstructions === 'string'
-          ? partial.customInstructions.trim().length > 0 || prev.customInstructions.trim().length === 0
-            ? partial.customInstructions
-            : prev.customInstructions
+          ? userRecentlyClearedCi
+            ? prev.customInstructions
+            : userRecentlyEditedCi && partial.customInstructions.trim().length === 0
+              ? prev.customInstructions
+              : partial.customInstructions
           : prev.customInstructions;
 
-      const safeSmartMemories =
-        Array.isArray(partial.smartMemories) && partial.smartMemories.length > 0
-          ? partial.smartMemories
-          : prev.smartMemories;
+      const safeSmartMemories = Array.isArray(partial.smartMemories)
+        ? partial.smartMemories.filter((m) => !isMemoryDeleted(m.id, uid, m.updatedAt))
+        : prev.smartMemories;
 
-      const safeLegacyMemories =
-        Array.isArray(partial.memories) && partial.memories.length > 0
-          ? partial.memories
-          : prev.memories;
+      // Always keep legacy memories[] strictly synced with smartMemories (never resurrect deleted items)
+      const safeLegacyMemories = Array.isArray(partial.smartMemories)
+        ? safeSmartMemories.map((m) => m.content).slice(0, 200)
+        : Array.isArray(partial.memories) && (!Array.isArray(prev.smartMemories) || prev.smartMemories.length === 0)
+        ? partial.memories
+        : prev.memories;
 
       const next: UserSettings = {
         ...prev,
@@ -251,19 +301,29 @@ export default function App() {
         accentColor: resolveAccentColor(partial.accentColor ?? prev.accentColor),
       };
       settingsRef.current = next;
-      saveSettings(next, activeAccountUidRef.current);
+      saveSettings(next, uid);
       return next;
     });
   }, []);
 
+  const handleReceiveCloudProjects = useCallback((merged: ProjectItem[]) => {
+    setProjects(merged);
+    saveUserProjects(activeAccountUidRef.current, merged);
+  }, []);
+
   const handleAccountChange = useCallback((nextUid: string | null) => {
     activeAccountUidRef.current = nextUid;
+    // Immediately wipe previous account's in-memory uploaded files & chat lock unlocks
+    clearSessionFiles();
     // Load strictly this account's private local cache & reset open chat/PIN unlock state
     const scopedConvs = loadConversations(nextUid);
     const scopedSettings = loadSettings(nextUid);
+    const scopedProjects = loadUserProjects(nextUid);
     settingsRef.current = scopedSettings;
     setConversations(scopedConvs);
     setSettings(scopedSettings);
+    setProjects(scopedProjects);
+    setAttachedFiles([]);
     setActiveId(null);
     setIsTemporaryChat(false);
     setTempConversation(null);
@@ -288,13 +348,52 @@ export default function App() {
     deleteAllCloudConversations,
     upsertCloudMemory,
     deleteCloudMemory,
+    deleteAllCloudMemories,
+    upsertCloudProject,
+    deleteCloudProject,
   } = useCloudSync({
     isOnline,
     conversations,
     settings,
+    projects,
     onReceiveCloudConversations: handleReceiveCloudConversations,
     onReceiveCloudSettings: handleReceiveCloudSettings,
+    onReceiveCloudProjects: handleReceiveCloudProjects,
     onAccountChange: handleAccountChange,
+  });
+
+  const handleSaveProject = useCallback(
+    (nextProject: ProjectItem) => {
+      setProjects((prev) => {
+        const exists = prev.some((p) => p.id === nextProject.id);
+        const updated = exists
+          ? prev.map((p) => (p.id === nextProject.id ? nextProject : p))
+          : [nextProject, ...prev];
+        const sorted = [...updated].sort((a, b) => b.updatedAt - a.updatedAt);
+        saveUserProjects(activeAccountUidRef.current, sorted);
+        return sorted;
+      });
+      void upsertCloudProject(nextProject);
+    },
+    [upsertCloudProject]
+  );
+
+  const handleDeleteProject = useCallback(
+    (projectId: string) => {
+      setProjects((prev) => {
+        const updated = prev.filter((p) => p.id !== projectId);
+        saveUserProjects(activeAccountUidRef.current, updated);
+        return updated;
+      });
+      void deleteCloudProject(projectId);
+    },
+    [deleteCloudProject]
+  );
+
+  const hasProjectAlert = projects.some((p) => {
+    if (p.status === 'completed') return false;
+    const h = computeProjectHealth(p);
+    return h.overdueTasks.length > 0 || h.dueSoonTasks.length > 0;
   });
 
   const activeCharacter: CharacterId =
@@ -309,11 +408,11 @@ export default function App() {
     }
   }, [isOnline]);
 
-  // Connect ElevenLabs Samar (Boy) or Tara (Girl) as active Xenosh voice
+  // Connect Studio Boy or Girl voice as active Xenosh Studio voice
   const activeCharacterVoiceURI =
     activeCharacter === 'jarvis-male'
-      ? settings.maleVoiceURI || 'elevenlabs:KWuQEGxZQtpWhRutt6g6'
-      : settings.femaleVoiceURI || 'elevenlabs:RDWdsTU6N02BFftbIEAp';
+      ? settings.maleVoiceURI || DEFAULT_BOY_VOICE_URI
+      : settings.femaleVoiceURI || DEFAULT_GIRL_VOICE_URI;
 
   // Mobile & Android Keyboard-Aware Viewport Height:
   // - Inside the native Android APK, MainActivity's parent FrameLayout physically resizes the
@@ -502,8 +601,8 @@ export default function App() {
       settingsRef.current.activeCharacter === 'jarvis-male' ? 'jarvis-male' : 'jarvis-female';
     const voiceUri =
       activeChar === 'jarvis-male'
-        ? settingsRef.current.maleVoiceURI || 'elevenlabs:KWuQEGxZQtpWhRutt6g6'
-        : settingsRef.current.femaleVoiceURI || 'elevenlabs:RDWdsTU6N02BFftbIEAp';
+        ? settingsRef.current.maleVoiceURI || DEFAULT_BOY_VOICE_URI
+        : settingsRef.current.femaleVoiceURI || DEFAULT_GIRL_VOICE_URI;
     const callName = settingsRef.current.addressUserAs === 'sir' ? 'Sir' : 'Jagjit';
     const greetingText =
       activeChar === 'jarvis-male'
@@ -779,10 +878,14 @@ export default function App() {
   };
 
   const executeDeleteConversation = (id: string) => {
+    const uid = activeAccountUidRef.current ?? cloudUser?.uid ?? null;
+    markConversationDeleted(id, uid);
     setConversations((prev) => {
       const updated = prev.filter((c) => c.id !== id);
+      saveConversations(updated, uid);
       if (activeId === id) {
         setActiveId(null);
+        saveActiveConversationId(null, uid);
       }
       return updated;
     });
@@ -796,7 +899,9 @@ export default function App() {
   };
 
   const executeClearAllConversations = () => {
+    const uid = activeAccountUidRef.current ?? cloudUser?.uid ?? null;
     const existingIds = conversations.map((c) => c.id);
+    markConversationsDeleted(existingIds, uid);
     if (isStreaming && abortControllerRef.current) {
       abortControllerRef.current.abort();
       setIsStreaming(false);
@@ -807,13 +912,15 @@ export default function App() {
     setUnlockedChatIds(new Set());
     setClearInputSignal((n) => n + 1);
     setAttachedFiles([]);
-    saveConversations([], activeAccountUidRef.current);
-    saveActiveConversationId(null, activeAccountUidRef.current);
+    saveConversations([], uid);
+    saveActiveConversationId(null, uid);
     void deleteAllCloudConversations(existingIds);
   };
 
   const handleClearUnlockedOnly = () => {
+    const uid = activeAccountUidRef.current ?? cloudUser?.uid ?? null;
     const unlockedIds = conversations.filter((c) => !c.locked).map((c) => c.id);
+    markConversationsDeleted(unlockedIds, uid);
     const remaining = conversations.filter((c) => c.locked);
     if (isStreaming && abortControllerRef.current) {
       abortControllerRef.current.abort();
@@ -823,8 +930,9 @@ export default function App() {
     setConversations(remaining);
     if (activeId && unlockedIds.includes(activeId)) {
       setActiveId(null);
+      saveActiveConversationId(null, uid);
     }
-    saveConversations(remaining, activeAccountUidRef.current);
+    saveConversations(remaining, uid);
     unlockedIds.forEach((id) => {
       void deleteCloudConversation(id);
     });
@@ -1133,6 +1241,7 @@ export default function App() {
               // Keep full-resolution original in RAM for exact photo resizing & format conversion
               saveSessionFile({
                 id: fileId,
+                accountId: activeAccountUidRef.current,
                 conversationId: effectiveActiveConvId,
                 name: file.name || optimized.name,
                 mimeType: file.type || optimized.type || 'image/jpeg',
@@ -1179,6 +1288,7 @@ export default function App() {
             if (looksLikePdf) {
               saveSessionFile({
                 id: fileId,
+                accountId: activeAccountUidRef.current,
                 conversationId: effectiveActiveConvId,
                 name: file.name.toLowerCase().endsWith('.pdf') ? file.name : `${file.name}.pdf`,
                 mimeType: 'application/pdf',
@@ -1191,6 +1301,7 @@ export default function App() {
             } else {
               saveSessionFile({
                 id: fileId,
+                accountId: activeAccountUidRef.current,
                 conversationId: effectiveActiveConvId,
                 name: file.name || 'document.txt',
                 mimeType: file.type || 'text/plain',
@@ -1274,6 +1385,7 @@ export default function App() {
               // Refresh RAM session file with extracted text for accurate PDF/document format conversion
               saveSessionFile({
                 id: fileId,
+                accountId: activeAccountUidRef.current,
                 conversationId: effectiveActiveConvId,
                 name: parsed.name || file.name,
                 mimeType: parsed.type || (looksLikePdf ? 'application/pdf' : file.type || 'text/plain'),
@@ -1461,18 +1573,21 @@ export default function App() {
     const latestPdfs = findLatestSessionFiles({
       attachedIds: currentAttachedIds,
       conversationId: targetConvId,
+      accountId: activeAccountUidRef.current,
       kind: 'pdf',
       maxCount: 1,
     });
     const latestImages = findLatestSessionFiles({
       attachedIds: currentAttachedIds,
       conversationId: targetConvId,
+      accountId: activeAccountUidRef.current,
       kind: 'image',
       maxCount: 12,
     });
     const latestDocs = findLatestSessionFiles({
       attachedIds: currentAttachedIds,
       conversationId: targetConvId,
+      accountId: activeAccountUidRef.current,
       kind: 'document',
       maxCount: 1,
     });
@@ -1798,6 +1913,9 @@ export default function App() {
         !isTempSession && activeSendSettings.memoryEnabled !== false
           ? retrieveRelevantPastChatContext(conversations, targetConvId, userMessage.content, 3)
           : [];
+      const projectContext = !isTempSession
+        ? buildProjectContextForChat(projects, userMessage.content, 4)
+        : [];
 
       const authHeaders = isOnline ? await getAuthHeaders().catch(() => ({})) : {};
 
@@ -1810,7 +1928,7 @@ export default function App() {
 
       const scheduleMicReopen = () => {
         if (isLiveVoiceChannel() && !userMutedMicRef.current) {
-          scheduleAutoMicListen(280);
+          scheduleAutoMicListen(140);
         }
       };
 
@@ -1828,8 +1946,8 @@ export default function App() {
           lastInputModeRef.current === 'voice';
         if (!shouldVocalizeNow) return;
 
-        // Never vocalize internal protocol tags ([FOLLOWUPS:...], [ACTION:...], [PDF:...])
-        const tagMatch = /\[(FOLLOWUPS|ACTION|PDF)\s*:/i.exec(fullText);
+        // Never vocalize internal protocol tags ([FOLLOWUPS:...], [ACTION:...], [DAILY_ACTION:...], [PDF:...], [PROMPT_BOX:...])
+        const tagMatch = /\[(FOLLOWUPS|ACTION|DAILY_ACTION|PDF|PROMPT_BOX)\s*:/i.exec(fullText);
         const safeUpperBound = tagMatch ? tagMatch.index : fullText.length;
 
         // Also pause if a trailing '[' might be the start of a protocol tag during streaming
@@ -1838,7 +1956,7 @@ export default function App() {
           const openBracketIdx = fullText.lastIndexOf('[', safeUpperBound - 1);
           if (openBracketIdx >= voiceSpokenCursor && safeUpperBound - openBracketIdx < 20) {
             const tail = fullText.slice(openBracketIdx, safeUpperBound);
-            if (/^\[(F|FO|FOL|A|AC|ACT|P|PD)/i.test(tail)) {
+            if (/^\[(F|FO|FOL|A|AC|ACT|D|DA|DAI|P|PD|PR|PRO)/i.test(tail)) {
               scanEnd = openBracketIdx;
             }
           }
@@ -1848,75 +1966,25 @@ export default function App() {
 
         let remaining = fullText.slice(voiceSpokenCursor, scanEnd);
 
-        while (remaining.length > 0) {
-          const sentenceMatch = flushRemainder
-            ? /[.!?।\n]+(?=\s|$)/.exec(remaining)
-            : /[.!?।\n]+(?=\s)/.exec(remaining);
-          if (sentenceMatch) {
-            const cutIdx = sentenceMatch.index + sentenceMatch[0].length;
-            const segment = remaining.slice(0, cutIdx).trim();
-            voiceSpokenCursor += cutIdx;
-            remaining = remaining.slice(cutIdx);
-
-            if (segment.length >= 2) {
-              ensureVoiceStreamStarted();
-              voiceFirstChunkSent = true;
-              enqueueSpeechChunk(segment);
-            }
-            continue;
+        // Stream only when a very long explanation exceeds 450 chars; otherwise synthesize the full
+        // 2-3 sentence reply in ONE Studio TTS request so voice tone stays 100% consistent and RPM-safe.
+        while (!flushRemainder && remaining.length >= 450) {
+          const cutMatch = /[.!?।\n]+(?=\s)/.exec(remaining.slice(220));
+          const cutIdx = cutMatch
+            ? 220 + cutMatch.index + cutMatch[0].length
+            : remaining.lastIndexOf(' ', 450) + 1;
+          if (cutIdx <= 140) break;
+          const segment = remaining.slice(0, cutIdx).trim();
+          voiceSpokenCursor += cutIdx;
+          remaining = remaining.slice(cutIdx);
+          if (segment.length >= 2) {
+            ensureVoiceStreamStarted();
+            voiceFirstChunkSent = true;
+            enqueueSpeechChunk(segment);
           }
-
-          // Ultra-low-latency FIRST-CLAUSE flush so Voice Mode begins speaking almost instantly!
-          if (!flushRemainder && !voiceFirstChunkSent && remaining.length >= 20) {
-            const firstClauseMatch = /[,;:—–-]\s/.exec(remaining.slice(12));
-            if (firstClauseMatch) {
-              const cutIdx = 12 + firstClauseMatch.index + firstClauseMatch[0].length;
-              const segment = remaining.slice(0, cutIdx).trim();
-              voiceSpokenCursor += cutIdx;
-              remaining = remaining.slice(cutIdx);
-              if (segment.length >= 2) {
-                ensureVoiceStreamStarted();
-                voiceFirstChunkSent = true;
-                enqueueSpeechChunk(segment);
-              }
-              continue;
-            }
-            if (remaining.length >= 42) {
-              const spaceIdx = remaining.lastIndexOf(' ', 42);
-              if (spaceIdx >= 18) {
-                const cutIdx = spaceIdx + 1;
-                const segment = remaining.slice(0, cutIdx).trim();
-                voiceSpokenCursor += cutIdx;
-                remaining = remaining.slice(cutIdx);
-                if (segment.length >= 2) {
-                  ensureVoiceStreamStarted();
-                  voiceFirstChunkSent = true;
-                  enqueueSpeechChunk(segment);
-                }
-                continue;
-              }
-            }
-          }
-
-          if (!flushRemainder && remaining.length >= 90) {
-            const softMatch = /[,;:]\s/.exec(remaining.slice(36));
-            if (softMatch) {
-              const cutIdx = 36 + softMatch.index + softMatch[0].length;
-              const segment = remaining.slice(0, cutIdx).trim();
-              voiceSpokenCursor += cutIdx;
-              remaining = remaining.slice(cutIdx);
-              if (segment.length >= 2) {
-                ensureVoiceStreamStarted();
-                voiceFirstChunkSent = true;
-                enqueueSpeechChunk(segment);
-              }
-              continue;
-            }
-          }
-
-          break;
         }
 
+        // On stream completion, speak the full remaining reply as ONE cohesive studio audio clip
         if (flushRemainder && remaining.trim().length > 0) {
           const tailSegment = remaining.trim();
           voiceSpokenCursor = scanEnd;
@@ -1988,9 +2056,11 @@ export default function App() {
           responseLength: activeSendSettings.responseLength || 'balanced',
           responseStyle: activeSendSettings.responseStyle || 'balanced',
           learningPreference: activeSendSettings.learningPreference || 'step-by-step',
+          textEmphasisMode: activeSendSettings.textEmphasisMode || 'auto',
           customInstructions: activeSendSettings.customInstructions,
           memories: relevantMemories,
           pastChatContext,
+          projectContext,
           images: imagesToSend,
           isVoiceMode: liveVoiceActive,
           characterId: resolvedCharacterId,
@@ -2417,11 +2487,40 @@ export default function App() {
   };
 
   const handleSaveSettings = (newSettings: UserSettings) => {
+    const uid = activeAccountUidRef.current ?? cloudUser?.uid ?? null;
+    const prev = settingsRef.current;
+
+    if ((newSettings.customInstructions || '') !== (prev.customInstructions || '')) {
+      markCustomInstructionsSavedLocally(newSettings.customInstructions || '', uid);
+    }
+
+    const prevMems = Array.isArray(prev.smartMemories) ? prev.smartMemories : [];
+    const nextMems = Array.isArray(newSettings.smartMemories) ? newSettings.smartMemories : [];
+    if (prevMems.length > 0 && nextMems.length === 0) {
+      markAllMemoriesCleared(
+        prevMems.map((m) => m.id),
+        uid
+      );
+    } else if (prevMems.length > nextMems.length) {
+      const nextIds = new Set(nextMems.map((m) => m.id));
+      for (const oldMem of prevMems) {
+        if (!nextIds.has(oldMem.id)) {
+          markMemoryDeleted(oldMem.id, uid);
+        }
+      }
+    }
+
+    const normalizedNext: UserSettings = {
+      ...newSettings,
+      smartMemories: nextMems,
+      memories: nextMems.map((m) => m.content).slice(0, 200),
+    };
+
     setPreviewAppearance(null);
-    settingsRef.current = newSettings;
-    setSettings(newSettings);
-    saveSettings(newSettings, activeAccountUidRef.current ?? cloudUser?.uid ?? null);
-    void syncSettingsToCloud(newSettings);
+    settingsRef.current = normalizedNext;
+    setSettings(normalizedNext);
+    saveSettings(normalizedNext, uid);
+    void syncSettingsToCloud(normalizedNext);
   };
 
   const isAudioActive =
@@ -2503,6 +2602,9 @@ export default function App() {
         onToggleArchiveConversation={handleToggleArchiveConversation}
         onDeleteConversation={handleDeleteConversation}
         onOpenSettings={(tab) => handleOpenSettings(tab || 'general')}
+        onOpenProjects={() => setProjectsOpen(true)}
+        projectCount={projects.length}
+        hasProjectAlert={hasProjectAlert}
         onClearAllConversations={handleClearAllConversations}
         cloudUser={cloudUser}
         cloudSyncState={cloudSyncState}
@@ -2741,6 +2843,13 @@ export default function App() {
                       : undefined
                   }
                   disableFollowUps={isStreaming}
+                  textEmphasisMode={settings.textEmphasisMode || 'auto'}
+                  onPasteToChat={
+                    message.role === 'assistant'
+                      ? (promptText) =>
+                          setExternalComposerDraft({ id: Date.now(), text: promptText })
+                      : undefined
+                  }
                 />
               ))}
               <div ref={messagesEndRef} className="h-2" />
@@ -2766,6 +2875,7 @@ export default function App() {
           onSend={handleComposerSend}
           onStop={handleStop}
           clearSignal={clearInputSignal}
+          externalDraft={externalComposerDraft}
           isStreaming={isStreaming}
           attachedFiles={attachedFiles}
           onAddFiles={handleAddFiles}
@@ -2816,6 +2926,7 @@ export default function App() {
         onResetChatLockPin={handleResetChatLockPin}
         onUpsertCloudMemory={(mem) => void upsertCloudMemory(mem)}
         onDeleteCloudMemory={(memId) => void deleteCloudMemory(memId)}
+        onDeleteAllCloudMemories={(ids) => void deleteAllCloudMemories(ids)}
         cloudUser={cloudUser}
         authBusy={authBusy}
         cloudSyncState={cloudSyncState}
@@ -2828,6 +2939,21 @@ export default function App() {
         onSwitchAccount={() => void switchAccount()}
         onSyncNow={() => void syncNow()}
         isOnline={isOnline}
+      />
+
+      {/* Autonomous Project Manager & Proactive Intelligence Dashboard */}
+      <ProjectsModal
+        isOpen={projectsOpen}
+        onClose={() => setProjectsOpen(false)}
+        projects={projects}
+        conversations={conversations}
+        isSignedIn={Boolean(cloudUser)}
+        onSaveProject={handleSaveProject}
+        onDeleteProject={handleDeleteProject}
+        onLaunchChatPrompt={(prompt) => {
+          setProjectsOpen(false);
+          handleSendTrigger(prompt, 'text');
+        }}
       />
 
       {/* Chat Lock PIN & Security Question Modal */}
@@ -2882,8 +3008,8 @@ export default function App() {
           stop();
           const nextUri =
             nextChar === 'jarvis-male'
-              ? settingsRef.current.maleVoiceURI || 'elevenlabs:KWuQEGxZQtpWhRutt6g6'
-              : settingsRef.current.femaleVoiceURI || 'elevenlabs:RDWdsTU6N02BFftbIEAp';
+              ? settingsRef.current.maleVoiceURI || DEFAULT_BOY_VOICE_URI
+              : settingsRef.current.femaleVoiceURI || DEFAULT_GIRL_VOICE_URI;
           const updated: UserSettings = {
             ...settingsRef.current,
             activeCharacter: nextChar,
@@ -2897,20 +3023,8 @@ export default function App() {
           setSettings(updated);
           saveSettings(updated, activeAccountUidRef.current);
           void syncSettingsToCloud(updated);
-          const switchedLabel =
-            nextUri === 'gemini:Charon'
-              ? 'Arjun'
-              : nextUri === 'gemini:Fenrir'
-              ? 'Kabir'
-              : nextUri === 'gemini:Kore'
-              ? 'Ananya'
-              : nextChar === 'jarvis-male'
-              ? 'Samar'
-              : 'Tara';
-          const confirmText =
-            nextChar === 'jarvis-male'
-              ? `Haan, ab ${switchedLabel} ki awaaz active hai. Boliye!`
-              : `Haan, ab ${switchedLabel} ki awaaz active hai. Boliye!`;
+          const switchedLabel = getStudioVoiceShortName(nextChar, nextUri);
+          const confirmText = `Haan, ab ${switchedLabel} ki awaaz active hai. Boliye!`;
           play(
             confirmText,
             `voice_switch_${Date.now()}`,
@@ -2923,6 +3037,41 @@ export default function App() {
             updated.voiceTone || 'nova-studio',
             true,
             nextChar
+          );
+        }}
+        onCycleVoice={() => {
+          stop();
+          const curChar = activeCharacter;
+          const curUri =
+            curChar === 'jarvis-male'
+              ? settingsRef.current.maleVoiceURI || DEFAULT_BOY_VOICE_URI
+              : settingsRef.current.femaleVoiceURI || DEFAULT_GIRL_VOICE_URI;
+          const nextUri = getNextStudioVoiceURI(curChar, curUri);
+          const updated: UserSettings = {
+            ...settingsRef.current,
+            voiceURI: nextUri,
+            selectedVoiceId: nextUri,
+            ...(curChar === 'jarvis-male'
+              ? { maleVoiceURI: nextUri }
+              : { femaleVoiceURI: nextUri }),
+          };
+          settingsRef.current = updated;
+          setSettings(updated);
+          saveSettings(updated, activeAccountUidRef.current);
+          void syncSettingsToCloud(updated);
+          const nextLabel = getStudioVoiceShortName(curChar, nextUri);
+          play(
+            `Namaste! Main ${nextLabel} hoon, ab aap is awaaz mein baat kar sakte hain.`,
+            `voice_cycle_${Date.now()}`,
+            () => {
+              if (sphereModeOpenRef.current && !userMutedMicRef.current) {
+                scheduleAutoMicListen(260);
+              }
+            },
+            nextUri,
+            updated.voiceTone || 'nova-studio',
+            true,
+            curChar
           );
         }}
         emotion={characterEmotion}

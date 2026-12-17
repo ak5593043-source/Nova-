@@ -148,3 +148,51 @@ test('cloudDocToConversation and mergeCloudAndLocalConversations preserve produc
   assert.equal(merged[0].messages[1].followUps?.length, 2);
   assert.equal(merged[0].messages[1].generatedImages?.length, 1);
 });
+
+test('mergeCloudAndLocalConversations and mergeCloudAndLocalMemories never resurrect deleted IDs', async () => {
+  const {
+    mergeCloudAndLocalMemories,
+    buildCloudUserProfileFields,
+  } = await import('./cloudSync.ts');
+  const { normalizeSmartMemories } = await import('./smartMemory.ts');
+  const { DEFAULT_SETTINGS } = await import('../types/chat.ts');
+
+  const deletedConvIds = new Set(['c_deleted']);
+  const localConvs: Conversation[] = [
+    { id: 'c_keep', title: 'Keep', createdAt: 1, updatedAt: 100, messages: [] },
+  ];
+  const staleCloudConvs: Conversation[] = [
+    { id: 'c_keep', title: 'Keep', createdAt: 1, updatedAt: 100, messages: [] },
+    { id: 'c_deleted', title: 'Zombie Deleted Chat', createdAt: 2, updatedAt: 999, messages: [] },
+  ];
+  const mergedConvs = mergeCloudAndLocalConversations(staleCloudConvs, localConvs, deletedConvIds);
+  assert.equal(mergedConvs.length, 1);
+  assert.equal(mergedConvs[0].id, 'c_keep');
+
+  const deletedMemIds = new Set(['m_deleted']);
+  const staleCloudMems = [
+    { id: 'm_keep', content: 'Keep memory', category: 'fact' as const, pinned: false, autoExtracted: false, createdAt: 1, updatedAt: 100 },
+    { id: 'm_deleted', content: 'Zombie deleted memory', category: 'fact' as const, pinned: false, autoExtracted: false, createdAt: 2, updatedAt: 999 },
+  ];
+  const mergedMems = mergeCloudAndLocalMemories(staleCloudMems, [], deletedMemIds);
+  assert.equal(mergedMems.length, 1);
+  assert.equal(mergedMems[0].id, 'm_keep');
+
+  // normalizeSmartMemories must NOT resurrect stale legacy strings when smartMemories is [] (after user clears all)
+  const afterClear = normalizeSmartMemories([], ['Zombie legacy string']);
+  assert.equal(afterClear.length, 0);
+
+  // buildCloudUserProfileFields must serialize memories: [] and customInstructions: '' cleanly when cleared
+  const clearedProfile = buildCloudUserProfileFields(
+    { uid: 'u1', email: 'u1@example.com' },
+    {
+      ...DEFAULT_SETTINGS,
+      customInstructions: '',
+      smartMemories: [],
+      memories: ['Stale legacy entry'],
+    }
+  );
+  assert.equal(clearedProfile.customInstructions, '');
+  assert.deepEqual(clearedProfile.memories, []);
+});
+

@@ -6,18 +6,15 @@ import {
   detectSpeechLanguage,
   selectEdgeVoiceForLanguage,
   resolveVoiceTonePreset,
-  resolveElevenLabsVoice,
+  resolveCharacterVoicePreset,
+  resolveGeminiStudioVoice,
   splitSpeechIntoChunks,
+  classifyGeminiTtsError,
+  GEMINI_STUDIO_TTS_MODELS,
+  ensureWavBuffer,
   NOVA_VOICE_PRESET,
-  ELEVENLABS_SAMAR_VOICE_ID,
-  ELEVENLABS_SAMAR_VOICE_URI,
-  ELEVENLABS_GUDDU_VOICE_ID,
-  ELEVENLABS_GUDDU_VOICE_URI,
-  ELEVENLABS_TARA_VOICE_ID,
-  ELEVENLABS_TARA_VOICE_URI,
-  ELEVENLABS_JESSICA_VOICE_ID,
-  ELEVENLABS_JESSICA_VOICE_URI,
-} from './ttsHelper';
+  JARVIS_MALE_VOICE_PRESET,
+} from './ttsHelper.ts';
 
 test('cleanTextForSpeech strips markdown, code blocks, ACTION tags, and PDF tags cleanly', () => {
   const input =
@@ -51,24 +48,27 @@ test('splitSpeechIntoChunks splits long responses into compact <= 280 char sente
 });
 
 test('detectSpeechLanguage accurately identifies Hindi, Hinglish, and English', () => {
-  assert.equal(detectSpeechLanguage('नमस्ते जगजीत, मैं नोवा हूँ।'), 'hi');
+  assert.equal(detectSpeechLanguage('नमस्ते जगजीत, मैं ज़ेनॉश हूँ।'), 'hi');
   assert.equal(detectSpeechLanguage('Tum kaise ho aur kya kar rahe ho?'), 'hinglish');
   assert.equal(detectSpeechLanguage('Good morning, how is the weather today?'), 'en');
 });
 
-test('NOVA_VOICE_PRESET uses authentic Indian female neural voices (Swara / Neerja) across presets', () => {
-  assert.equal(NOVA_VOICE_PRESET.voiceName, 'hi-IN-SwaraNeural');
-  assert.equal(NOVA_VOICE_PRESET.englishVoiceName, 'en-IN-NeerjaNeural');
-  assert.equal(NOVA_VOICE_PRESET.geminiVoiceName, 'Kore');
-  assert.equal(NOVA_VOICE_PRESET.pitch, '+3Hz');
-  assert.equal(NOVA_VOICE_PRESET.warmEq, true);
-  assert.equal(selectEdgeVoiceForLanguage('hi'), 'hi-IN-SwaraNeural');
-  assert.equal(selectEdgeVoiceForLanguage('en'), 'en-IN-NeerjaNeural');
-  assert.equal(resolveVoiceTonePreset('nova-expressive').voiceName, 'hi-IN-SwaraNeural');
-  assert.equal(resolveVoiceTonePreset('nova-expressive').englishVoiceName, 'en-US-JennyNeural');
-  assert.equal(resolveVoiceTonePreset('nova-expressive').geminiVoiceName, 'Zephyr');
-  assert.equal(resolveVoiceTonePreset('nova-calm').englishVoiceName, 'en-IN-NeerjaNeural');
-  assert.equal(resolveVoiceTonePreset('nova-calm').rate, '-4%');
+test('NOVA_VOICE_PRESET and JARVIS_MALE_VOICE_PRESET use smooth Multilingual Neural backup voices (never robotic Indian IVR voices)', () => {
+  assert.equal(NOVA_VOICE_PRESET.voiceName, 'en-US-AvaMultilingualNeural');
+  assert.equal(NOVA_VOICE_PRESET.englishVoiceName, 'en-US-AvaMultilingualNeural');
+  assert.equal(NOVA_VOICE_PRESET.geminiVoiceName, 'Aoede');
+  assert.equal(JARVIS_MALE_VOICE_PRESET.voiceName, 'en-US-BrianMultilingualNeural');
+  assert.equal(JARVIS_MALE_VOICE_PRESET.englishVoiceName, 'en-US-BrianMultilingualNeural');
+  assert.equal(JARVIS_MALE_VOICE_PRESET.geminiVoiceName, 'Charon');
+
+  assert.equal(selectEdgeVoiceForLanguage('hi'), 'en-US-AvaMultilingualNeural');
+  assert.equal(selectEdgeVoiceForLanguage('en'), 'en-US-AvaMultilingualNeural');
+  assert.equal(resolveVoiceTonePreset('nova-expressive').voiceName, 'en-US-AvaMultilingualNeural');
+  assert.equal(resolveVoiceTonePreset('nova-expressive').englishVoiceName, 'en-US-AvaMultilingualNeural');
+  assert.equal(resolveVoiceTonePreset('nova-expressive').geminiVoiceName, 'Aoede');
+  assert.equal(resolveVoiceTonePreset('nova-calm').voiceName, 'en-US-EmmaMultilingualNeural');
+  assert.equal(resolveVoiceTonePreset('nova-calm').englishVoiceName, 'en-US-EmmaMultilingualNeural');
+  assert.equal(resolveVoiceTonePreset('nova-calm').rate, '-3%');
 });
 
 test('cleanTextForSpeech converts LaTeX formulas into natural spoken phrases', () => {
@@ -79,43 +79,107 @@ test('cleanTextForSpeech converts LaTeX formulas into natural spoken phrases', (
   assert.equal(cleaned.includes('\\frac'), false);
 });
 
-test('resolveElevenLabsVoice resolves Tara for Girl voice, Samar for Boy voice, and blocks cross-gender or untrusted IDs', () => {
-  // Female Xenosh defaults to Tara
-  const femaleTara = resolveElevenLabsVoice('jarvis-female', ELEVENLABS_TARA_VOICE_URI);
-  assert.equal(femaleTara?.voiceId, ELEVENLABS_TARA_VOICE_ID);
-  assert.equal(femaleTara?.voiceLabel, 'Xenosh · Tara (ElevenLabs)');
+test('resolveGeminiStudioVoice maps all 10 Boy/Girl studio voices cleanly, enforces strict gender lock, and upgrades legacy URIs', () => {
+  // Boy voices
+  const arjun = resolveGeminiStudioVoice('jarvis-male', 'gemini:Charon', 'nova-studio');
+  assert.equal(arjun.voiceName, 'Charon');
+  assert.equal(arjun.displayLabel, 'Xenosh · Arjun (Boy)');
+  assert.equal(arjun.gender, 'male');
 
-  const femaleDefault = resolveElevenLabsVoice('jarvis-female', '');
-  assert.equal(femaleDefault?.voiceId, ELEVENLABS_TARA_VOICE_ID);
+  const rohan = resolveGeminiStudioVoice('jarvis-male', 'gemini:Orus', 'nova-studio');
+  assert.equal(rohan.voiceName, 'Orus');
+  assert.equal(rohan.displayLabel, 'Xenosh · Rohan (Boy)');
 
-  // Jessica remains allowlisted for Female Xenosh
-  const femaleJessica = resolveElevenLabsVoice('jarvis-female', ELEVENLABS_JESSICA_VOICE_URI);
-  assert.equal(femaleJessica?.voiceId, ELEVENLABS_JESSICA_VOICE_ID);
+  const vikram = resolveGeminiStudioVoice('jarvis-male', 'gemini:Alnilam', 'nova-studio');
+  assert.equal(vikram.voiceName, 'Alnilam');
+  assert.equal(vikram.displayLabel, 'Xenosh · Vikram (Boy)');
 
-  // Boy Xenosh defaults to Samar (KWuQEGxZQtpWhRutt6g6)
-  const maleSamar = resolveElevenLabsVoice('jarvis-male', ELEVENLABS_SAMAR_VOICE_URI);
-  assert.equal(maleSamar?.voiceId, ELEVENLABS_SAMAR_VOICE_ID);
-  assert.equal(maleSamar?.voiceLabel, 'Xenosh · Samar (ElevenLabs)');
+  const aarav = resolveGeminiStudioVoice('jarvis-male', 'gemini:Puck', 'nova-expressive');
+  assert.equal(aarav.voiceName, 'Puck');
+  assert.equal(aarav.displayLabel, 'Xenosh · Aarav (Boy)');
+  assert.ok(aarav.style.includes('lively'));
 
-  const maleDefault = resolveElevenLabsVoice('jarvis-male', '');
-  assert.equal(maleDefault?.voiceId, ELEVENLABS_SAMAR_VOICE_ID);
+  const kabir = resolveGeminiStudioVoice('jarvis-male', 'gemini:Fenrir', 'nova-calm');
+  assert.equal(kabir.voiceName, 'Fenrir');
+  assert.equal(kabir.displayLabel, 'Xenosh · Kabir (Boy)');
+  assert.ok(kabir.style.includes('soothing'));
 
-  // Guddu remains allowlisted as alternate male voice
-  const maleGuddu = resolveElevenLabsVoice('jarvis-male', ELEVENLABS_GUDDU_VOICE_URI);
-  assert.equal(maleGuddu?.voiceId, ELEVENLABS_GUDDU_VOICE_ID);
+  // Girl voices
+  const meera = resolveGeminiStudioVoice('jarvis-female', 'gemini:Aoede', 'nova-studio');
+  assert.equal(meera.voiceName, 'Aoede');
+  assert.equal(meera.displayLabel, 'Xenosh · Meera (Girl)');
+  assert.equal(meera.gender, 'female');
 
-  // Strict cross-gender blocking
-  assert.equal(resolveElevenLabsVoice('jarvis-male', ELEVENLABS_TARA_VOICE_URI), null);
-  assert.equal(resolveElevenLabsVoice('jarvis-male', ELEVENLABS_JESSICA_VOICE_URI), null);
-  assert.equal(resolveElevenLabsVoice('jarvis-female', ELEVENLABS_SAMAR_VOICE_URI), null);
-  assert.equal(resolveElevenLabsVoice('jarvis-female', ELEVENLABS_GUDDU_VOICE_URI), null);
-  assert.equal(resolveElevenLabsVoice('jarvis-female', 'hi-IN-MadhurNeural'), null);
+  const tara = resolveGeminiStudioVoice('jarvis-female', 'gemini:Sulafat', 'nova-calm');
+  assert.equal(tara.voiceName, 'Sulafat');
+  assert.equal(tara.displayLabel, 'Xenosh · Tara (Girl)');
 
-  // Legacy Edge selections upgrade cleanly to Tara (Female) / Samar (Male)
-  assert.equal(resolveElevenLabsVoice('jarvis-female', 'hi-IN-SwaraNeural')?.voiceId, ELEVENLABS_TARA_VOICE_ID);
-  assert.equal(resolveElevenLabsVoice('jarvis-male', 'hi-IN-MadhurNeural')?.voiceId, ELEVENLABS_SAMAR_VOICE_ID);
+  const diya = resolveGeminiStudioVoice('jarvis-female', 'gemini:Leda', 'nova-expressive');
+  assert.equal(diya.voiceName, 'Leda');
+  assert.equal(diya.displayLabel, 'Xenosh · Diya (Girl)');
 
-  // Arbitrary/path-traversal voice IDs are strictly rejected
-  assert.equal(resolveElevenLabsVoice('jarvis-female', '../../admin'), null);
-  assert.equal(resolveElevenLabsVoice('jarvis-male', 'elevenlabs:unknownVoice123'), null);
+  const zoya = resolveGeminiStudioVoice('jarvis-female', 'gemini:Zephyr', 'nova-studio');
+  assert.equal(zoya.voiceName, 'Zephyr');
+  assert.equal(zoya.displayLabel, 'Xenosh · Zoya (Girl)');
+
+  const ananya = resolveGeminiStudioVoice('jarvis-female', 'gemini:Kore', 'nova-studio');
+  assert.equal(ananya.voiceName, 'Kore');
+  assert.equal(ananya.displayLabel, 'Xenosh · Ananya (Girl)');
+
+  // Strict gender lock: cross-gender URIs automatically fall back to the active character's default
+  assert.equal(resolveGeminiStudioVoice('jarvis-male', 'gemini:Aoede').voiceName, 'Charon');
+  assert.equal(resolveGeminiStudioVoice('jarvis-male', 'gemini:Zephyr').voiceName, 'Charon');
+  assert.equal(resolveGeminiStudioVoice('jarvis-female', 'gemini:Charon').voiceName, 'Aoede');
+  assert.equal(resolveGeminiStudioVoice('jarvis-female', 'gemini:Orus').voiceName, 'Aoede');
+
+  // Legacy / invalid URIs seamlessly upgrade to clean Studio defaults
+  assert.equal(resolveGeminiStudioVoice('jarvis-male', 'elevenlabs:KWuQEGxZQtpWhRutt6g6').voiceName, 'Charon');
+  assert.equal(resolveGeminiStudioVoice('jarvis-female', 'elevenlabs:RDWdsTU6N02BFftbIEAp').voiceName, 'Aoede');
+  assert.equal(resolveGeminiStudioVoice('jarvis-female', '../../admin').voiceName, 'Aoede');
+  assert.equal(resolveGeminiStudioVoice('jarvis-male', '').voiceName, 'Charon');
 });
+
+test('GEMINI_STUDIO_TTS_MODELS defines multi-model failover and ensureWavBuffer wraps raw PCM L16 cleanly', () => {
+  assert.ok(GEMINI_STUDIO_TTS_MODELS.length >= 3);
+  assert.equal(GEMINI_STUDIO_TTS_MODELS[0].model, 'gemini-3.8-flash-tts');
+  assert.equal(GEMINI_STUDIO_TTS_MODELS[0].supportsSpeechMetadata, true);
+  assert.equal(GEMINI_STUDIO_TTS_MODELS[2].supportsSpeechMetadata, false);
+
+  const rawPcm = Buffer.from([1, 2, 3, 4, 5, 6, 7, 8]);
+  const wav = ensureWavBuffer(rawPcm, 'audio/l16; rate=24000; channels=1');
+  assert.equal(wav.length, 44 + rawPcm.length);
+  assert.equal(wav.subarray(0, 4).toString('ascii'), 'RIFF');
+  assert.equal(wav.subarray(8, 12).toString('ascii'), 'WAVE');
+  assert.equal(wav.readUInt32LE(24), 24000);
+  assert.equal(wav.readUInt16LE(22), 1);
+
+  // Already-WAV buffers pass through untouched
+  assert.equal(ensureWavBuffer(wav, 'audio/wav'), wav);
+});
+
+test('resolveCharacterVoicePreset enforces strict gender separation and excludes Swara/Neerja/Madhur/Prabhat', () => {
+  const boyPreset = resolveCharacterVoicePreset('jarvis-male', 'nova-studio', 'en-US-AvaMultilingualNeural');
+  assert.equal(boyPreset.voiceName, 'en-US-BrianMultilingualNeural');
+
+  const girlPreset = resolveCharacterVoicePreset('jarvis-female', 'nova-studio', 'en-US-BrianMultilingualNeural');
+  assert.equal(girlPreset.voiceName, 'en-US-AvaMultilingualNeural');
+});
+
+test('classifyGeminiTtsError parses short retryDelay and cools down longer 429 quota errors cleanly', () => {
+  const rateErr = classifyGeminiTtsError(
+    new Error('{"error":{"code":429,"message":"You exceeded your current quota. Please retry in 3.62s.","status":"RESOURCE_EXHAUSTED","retryDelay":"3s"}}')
+  );
+  assert.equal(rateErr.isRateLimit, true);
+  assert.equal(rateErr.retryable, false);
+  assert.ok(rateErr.parsedRetryMs >= 3500 && rateErr.parsedRetryMs <= 4500);
+  assert.ok(rateErr.cooldownMs >= 18_000 && rateErr.cooldownMs <= 60_000);
+
+  const clientErr = classifyGeminiTtsError(new Error('{"error":{"code":400,"status":"INVALID_ARGUMENT"}}'));
+  assert.equal(clientErr.isRateLimit, false);
+  assert.equal(clientErr.retryable, false);
+
+  const timeoutErr = classifyGeminiTtsError(new Error('Gemini TTS timeout'));
+  assert.equal(timeoutErr.isRateLimit, false);
+  assert.equal(timeoutErr.retryable, true);
+});
+

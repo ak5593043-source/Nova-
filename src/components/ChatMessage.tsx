@@ -26,7 +26,7 @@ import {
   Globe,
   ExternalLink,
 } from 'lucide-react';
-import { Message, AttachedFile, SearchSource } from '../types/chat.ts';
+import { Message, AttachedFile, SearchSource, TextEmphasisMode } from '../types/chat.ts';
 import { PlaybackState } from '../hooks/useSpeech.ts';
 import {
   extractPdfPayload,
@@ -38,7 +38,13 @@ import {
   extractDailyActionsPayload,
   DailyActionPayload,
 } from '../utils/dailyActionParser.ts';
+import {
+  extractPromptBoxesPayload,
+  PromptBoxPayload,
+} from '../utils/promptBoxParser.ts';
 import { DailyActionCard } from './DailyActionCard.tsx';
+import { PromptCopyCard } from './PromptCopyCard.tsx';
+import { enhanceConversationBoldMarkdown } from '../utils/boldMarkdownEnhancer.ts';
 import {
   normalizeMathMarkdown,
   shouldAllowPlainTextCodeBlock,
@@ -134,17 +140,32 @@ const HEADING_TONE_CLASS: Record<TopicTone, string> = {
 
 const STRONG_TONE_CLASS: Record<TopicTone, string> = {
   formula:
-    'font-semibold text-violet-700 dark:text-violet-300 bg-violet-500/[0.09] dark:bg-violet-400/[0.14] rounded-md px-1.5 py-0.5',
+    'font-bold text-violet-700 dark:text-violet-300 bg-violet-500/[0.10] dark:bg-violet-400/[0.15] rounded-md px-1.5 py-0.5',
   important:
-    'font-semibold text-amber-800 dark:text-amber-300 bg-amber-500/[0.13] dark:bg-amber-400/[0.15] rounded-md px-1.5 py-0.5',
+    'font-bold text-amber-800 dark:text-amber-300 bg-amber-500/[0.14] dark:bg-amber-400/[0.16] rounded-md px-1.5 py-0.5',
   concept:
-    'font-semibold text-sky-700 dark:text-sky-300 bg-sky-500/[0.09] dark:bg-sky-400/[0.14] rounded-md px-1.5 py-0.5',
+    'font-bold text-sky-700 dark:text-sky-300 bg-sky-500/[0.10] dark:bg-sky-400/[0.15] rounded-md px-1.5 py-0.5',
   example:
-    'font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-500/[0.10] dark:bg-emerald-400/[0.14] rounded-md px-1.5 py-0.5',
+    'font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-500/[0.11] dark:bg-emerald-400/[0.15] rounded-md px-1.5 py-0.5',
   warning:
-    'font-semibold text-rose-700 dark:text-rose-300 bg-rose-500/[0.10] dark:bg-rose-400/[0.14] rounded-md px-1.5 py-0.5',
-  topic: 'font-semibold text-teal-700 dark:text-teal-300',
-  neutral: 'font-semibold text-[#18181B] dark:text-white',
+    'font-bold text-rose-700 dark:text-rose-300 bg-rose-500/[0.11] dark:bg-rose-400/[0.15] rounded-md px-1.5 py-0.5',
+  topic: 'font-bold text-teal-700 dark:text-teal-300',
+  neutral: 'font-bold text-[#111317] dark:text-white',
+};
+
+const STRONG_HIGHLIGHT_BOOST_CLASS: Record<TopicTone, string> = {
+  formula:
+    'font-bold text-violet-800 dark:text-violet-200 bg-violet-500/[0.16] dark:bg-violet-400/[0.22] rounded-md px-1.5 py-0.5',
+  important:
+    'font-bold text-amber-900 dark:text-amber-200 bg-amber-500/[0.22] dark:bg-amber-400/[0.24] rounded-md px-1.5 py-0.5',
+  concept:
+    'font-bold text-sky-800 dark:text-sky-200 bg-sky-500/[0.16] dark:bg-sky-400/[0.22] rounded-md px-1.5 py-0.5',
+  example:
+    'font-bold text-emerald-800 dark:text-emerald-200 bg-emerald-500/[0.16] dark:bg-emerald-400/[0.22] rounded-md px-1.5 py-0.5',
+  warning:
+    'font-bold text-rose-800 dark:text-rose-200 bg-rose-500/[0.16] dark:bg-rose-400/[0.22] rounded-md px-1.5 py-0.5',
+  topic: 'font-bold text-teal-800 dark:text-teal-200 bg-teal-500/[0.10] dark:bg-teal-400/[0.15] rounded-md px-1 py-0.5',
+  neutral: 'font-bold text-[#09090B] dark:text-white',
 };
 
 const BLOCKQUOTE_TONE_CLASS: Record<TopicTone, string> = {
@@ -204,6 +225,8 @@ interface ChatMessageProps {
   isLatestAssistant?: boolean;
   onSelectFollowUp?: (suggestion: string) => void;
   disableFollowUps?: boolean;
+  textEmphasisMode?: TextEmphasisMode;
+  onPasteToChat?: (text: string) => void;
 }
 
 const COUNCIL_ACTIVE_STAGES = new Set([
@@ -467,6 +490,8 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({
   isLatestAssistant = false,
   onSelectFollowUp,
   disableFollowUps = false,
+  textEmphasisMode = 'auto',
+  onPasteToChat,
 }) => {
   const [copied, setCopied] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
@@ -497,45 +522,64 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({
     [previousUserPrompt]
   );
 
-  const { fullCleanText, resolvedPdf, parsedFollowUps, resolvedDailyActions } = useMemo(() => {
-    if (isUser) {
+  const { fullCleanText, resolvedPdf, parsedFollowUps, resolvedDailyActions, resolvedPromptBoxes } =
+    useMemo(() => {
+      if (isUser) {
+        return {
+          fullCleanText: message.content,
+          resolvedPdf: null as PdfPayload | null,
+          parsedFollowUps: [] as string[],
+          resolvedDailyActions: [] as DailyActionPayload[],
+          resolvedPromptBoxes: [] as PromptBoxPayload[],
+        };
+      }
+      const { cleanText: withoutFollowUps, followUps } = extractFollowUpsPayload(
+        message.content || ''
+      );
+      const { cleanText: withoutActions, actions: dailyActions } =
+        extractDailyActionsPayload(withoutFollowUps);
+      const { cleanText: withoutPromptBoxes, promptBoxes } =
+        extractPromptBoxesPayload(withoutActions);
+      const { cleanText: rawCleanText, pdf } = extractPdfPayload(withoutPromptBoxes);
+      const cleanText =
+        !allowRichVisualDiagrams && !allowSvgCodeDisplay
+          ? stripUnsolicitedDiagramFences(rawCleanText)
+          : rawCleanText;
+      let finalPdf: PdfPayload | null = pdf;
+      if (
+        !finalPdf &&
+        !isStreaming &&
+        cleanText.trim().length > 40 &&
+        isPdfRequestPrompt(previousUserPrompt)
+      ) {
+        const firstHeading = cleanText.match(/^#{1,3}\s+(.+)$/m)?.[1]?.trim();
+        const title = firstHeading || 'Xenosh Document';
+        const safeName = title
+          .replace(/[^a-zA-Z0-9_\-\s]/g, '')
+          .trim()
+          .replace(/\s+/g, '-')
+          .toLowerCase();
+        finalPdf = {
+          title,
+          filename: `${safeName || 'xenosh-document'}.pdf`,
+          content: cleanText,
+        };
+      }
       return {
-        fullCleanText: message.content,
-        resolvedPdf: null as PdfPayload | null,
-        parsedFollowUps: [] as string[],
-        resolvedDailyActions: [] as DailyActionPayload[],
+        fullCleanText: cleanText,
+        resolvedPdf: finalPdf,
+        parsedFollowUps: followUps,
+        resolvedDailyActions: dailyActions,
+        resolvedPromptBoxes: promptBoxes,
       };
-    }
-    const { cleanText: withoutFollowUps, followUps } = extractFollowUpsPayload(message.content || '');
-    const { cleanText: withoutActions, actions: dailyActions } =
-      extractDailyActionsPayload(withoutFollowUps);
-    const { cleanText: rawCleanText, pdf } = extractPdfPayload(withoutActions);
-    const cleanText =
-      !allowRichVisualDiagrams && !allowSvgCodeDisplay
-        ? stripUnsolicitedDiagramFences(rawCleanText)
-        : rawCleanText;
-    let finalPdf: PdfPayload | null = pdf;
-    if (!finalPdf && !isStreaming && cleanText.trim().length > 40 && isPdfRequestPrompt(previousUserPrompt)) {
-      const firstHeading = cleanText.match(/^#{1,3}\s+(.+)$/m)?.[1]?.trim();
-      const title = firstHeading || 'Xenosh Document';
-      const safeName = title
-        .replace(/[^a-zA-Z0-9_\-\s]/g, '')
-        .trim()
-        .replace(/\s+/g, '-')
-        .toLowerCase();
-      finalPdf = {
-        title,
-        filename: `${safeName || 'xenosh-document'}.pdf`,
-        content: cleanText,
-      };
-    }
-    return {
-      fullCleanText: cleanText,
-      resolvedPdf: finalPdf,
-      parsedFollowUps: followUps,
-      resolvedDailyActions: dailyActions,
-    };
-  }, [isUser, message.content, isStreaming, previousUserPrompt, allowRichVisualDiagrams, allowSvgCodeDisplay]);
+    }, [
+      isUser,
+      message.content,
+      isStreaming,
+      previousUserPrompt,
+      allowRichVisualDiagrams,
+      allowSvgCodeDisplay,
+    ]);
 
   const resolvedFollowUps =
     message.followUps && message.followUps.length > 0 ? message.followUps : parsedFollowUps;
@@ -563,16 +607,18 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({
 
   const displayContent = useMemo(() => {
     if (isUser) return fullCleanText;
-    return normalizeMathMarkdown(repairLatexControlChars(visibleText), isActivelyWriting, {
+    const normalized = normalizeMathMarkdown(repairLatexControlChars(visibleText), isActivelyWriting, {
       allowPlainTextCodeBlocks,
     });
+    return enhanceConversationBoldMarkdown(normalized);
   }, [isUser, fullCleanText, visibleText, isActivelyWriting, allowPlainTextCodeBlocks]);
 
   const fullDisplayContent = useMemo(() => {
     if (isUser || isActivelyWriting) return fullCleanText;
-    return normalizeMathMarkdown(repairLatexControlChars(fullCleanText), false, {
+    const normalized = normalizeMathMarkdown(repairLatexControlChars(fullCleanText), false, {
       allowPlainTextCodeBlocks,
     });
+    return enhanceConversationBoldMarkdown(normalized);
   }, [isUser, isActivelyWriting, fullCleanText, allowPlainTextCodeBlocks]);
 
   const markdownRehypePlugins = useMemo(() => {
@@ -854,19 +900,25 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({
                     ),
                     strong: ({ children }) => {
                       const plain = extractPlainText(children);
-                      const tone = plain.length <= 64 ? classifyTopicTone(plain, true) : 'neutral';
-                      return <strong className={STRONG_TONE_CLASS[tone]}>{children}</strong>;
+                      const tone = plain.length <= 72 ? classifyTopicTone(plain, true) : 'neutral';
+                      const cls =
+                        textEmphasisMode === 'minimal'
+                          ? 'font-bold text-[#09090B] dark:text-white'
+                          : textEmphasisMode === 'bold-highlights'
+                          ? STRONG_HIGHLIGHT_BOOST_CLASS[tone]
+                          : STRONG_TONE_CLASS[tone];
+                      return <strong className={cls}>{children}</strong>;
                     },
                     hr: () => <hr className="my-4 border-t border-[#E7E5E4]/80 dark:border-white/10" />,
                     h1: ({ children }) => {
                       const tone = classifyTopicTone(extractPlainText(children));
                       const colorCls =
                         tone === 'neutral'
-                          ? 'text-sky-700 dark:text-sky-300'
+                          ? 'text-[#09090B] dark:text-white'
                           : HEADING_TONE_CLASS[tone];
                       return (
                         <h1
-                          className={`text-[19px] font-semibold mt-5 first:mt-0 mb-2.5 pb-1.5 border-b border-black/[0.07] dark:border-white/[0.09] tracking-tight ${colorCls}`}
+                          className={`text-[20px] font-extrabold mt-5 first:mt-0 mb-2.5 pb-1.5 border-b border-black/[0.09] dark:border-white/[0.11] tracking-tight leading-snug ${colorCls}`}
                         >
                           {children}
                         </h1>
@@ -874,9 +926,13 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({
                     },
                     h2: ({ children }) => {
                       const tone = classifyTopicTone(extractPlainText(children));
+                      const colorCls =
+                        tone === 'neutral'
+                          ? 'text-[#09090B] dark:text-white'
+                          : HEADING_TONE_CLASS[tone];
                       return (
                         <h2
-                          className={`text-[17px] font-semibold mt-4 first:mt-0 mb-1.5 tracking-tight ${HEADING_TONE_CLASS[tone]}`}
+                          className={`text-[18px] font-extrabold mt-4 first:mt-0 mb-2 tracking-tight leading-snug ${colorCls}`}
                         >
                           {children}
                         </h2>
@@ -886,10 +942,10 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({
                       const tone = classifyTopicTone(extractPlainText(children));
                       const colorCls =
                         tone === 'neutral'
-                          ? 'text-teal-700 dark:text-teal-300'
+                          ? 'text-[#111317] dark:text-[#F8FAFC]'
                           : HEADING_TONE_CLASS[tone];
                       return (
-                        <h3 className={`text-[15.5px] font-semibold mt-3.5 first:mt-0 mb-1 ${colorCls}`}>
+                        <h3 className={`text-[16.5px] font-bold mt-3.5 first:mt-0 mb-1.5 tracking-tight leading-snug ${colorCls}`}>
                           {children}
                         </h3>
                       );
@@ -1011,6 +1067,19 @@ const ChatMessageInner: React.FC<ChatMessageProps> = ({
                 </div>
               )}
           </>
+        )}
+
+        {/* Interactive Copy / Paste / Customize Prompt Cards */}
+        {resolvedPromptBoxes.length > 0 && !isActivelyWriting && (
+          <div className="space-y-3">
+            {resolvedPromptBoxes.map((pb, idx) => (
+              <PromptCopyCard
+                key={`prompt-box-${message.id}-${idx}`}
+                promptBox={pb}
+                onPasteToChat={onPasteToChat}
+              />
+            ))}
+          </div>
         )}
 
         {/* 1-Tap Daily Life Action Cards (Calendar, WhatsApp, Email, Maps, YouTube, Spotify) */}
@@ -1264,6 +1333,7 @@ export const ChatMessage = React.memo(ChatMessageInner, (prev, next) => {
   if (prev.isLatestAssistant !== next.isLatestAssistant) return false;
   if (prev.disableFollowUps !== next.disableFollowUps) return false;
   if (prev.previousUserPrompt !== next.previousUserPrompt) return false;
+  if (prev.textEmphasisMode !== next.textEmphasisMode) return false;
   const prevSpeaking = prev.activeSpeakingId === prev.message.id;
   const nextSpeaking = next.activeSpeakingId === next.message.id;
   if (prevSpeaking !== nextSpeaking) return false;

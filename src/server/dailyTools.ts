@@ -1,13 +1,8 @@
-import { lookupElevenLabsVoices } from './elevenLabsTts.ts';
-
 export interface DailyToolExecutionResult {
   toolName: string;
   statusLabel: string;
   contextBlock: string;
 }
-
-const ELEVENLABS_LOOKUP_RE =
-  /\b(eleven\s*labs?|11\s*labs?)\b[\s\S]{0,80}\b(voice\s*id|voice|id|samar|tara|guddu|hindi|indian|male|female|dhundh|dhoondh|dundh|find|search|nikal|bata|list|library)\b|\b(voice\s*id)\b[\s\S]{0,60}\b(eleven\s*labs?|samar|tara|hindi|male|female|dhundh|dhoondh|dundh|find|nikal|bata|kya)\b/i;
 
 const WEATHER_QUERY_RE =
   /\b(weather|mausam|temperature|temp\b|forecast|barish|baarish|rain|humidity|aqi|thand|garmi)\b|मौसम|तापमान|बारिश/i;
@@ -83,71 +78,6 @@ function normalizeCurrencyCode(raw?: string): string | null {
   if (s === 'npr') return 'NPR';
   if (s === 'bdt') return 'BDT';
   return null;
-}
-
-function extractElevenLabsVoiceSearchTerm(query: string): string {
-  const cleaned = query
-    .replace(/\b(eleven\s*labs?|11\s*labs?|voice\s*id|voice|id|ki|ka|ke|ko|se|par|pe|me|mein|wala|wali|dhundh(?:o|ke|ne|na|kar)?|dhoondh(?:o|ke|ne|na|kar)?|dundh(?:o|ke|ne|na|kar)?|find|search|lookup|look\s*up|nikal(?:o|ke)?|bata(?:o|iye)?|do|de\s*do|mujhe|please|plz|kya\s*hai|chahiye|boy|girl|male|female)\b/gi, ' ')
-    .replace(/[?!.,:;'"]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (cleaned.length >= 2) return cleaned.slice(0, 48);
-  if (/\b(male|boy|ladka)\b/i.test(query)) return 'hindi male';
-  if (/\b(female|girl|ladki)\b/i.test(query)) return 'hindi female';
-  return 'hindi';
-}
-
-async function runElevenLabsVoiceLookup(query: string): Promise<DailyToolExecutionResult | null> {
-  if (!ELEVENLABS_LOOKUP_RE.test(query)) return null;
-  const searchTerm = extractElevenLabsVoiceSearchTerm(query);
-
-  try {
-    const res = await Promise.race([
-      lookupElevenLabsVoices(searchTerm),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 2600)),
-    ]);
-    if (!res || !res.configured) return null;
-
-    const lines: string[] = [];
-    if (res.accountVoices.length > 0) {
-      lines.push('Found in connected ElevenLabs Account Voices:');
-      for (const v of res.accountVoices.slice(0, 8)) {
-        lines.push(`- **${v.name}** → Voice ID: \`${v.voice_id}\`${v.category ? ` (${v.category})` : ''}`);
-      }
-    }
-    if (res.sharedVoices.length > 0) {
-      lines.push('Found in ElevenLabs Public Shared Voice Library:');
-      for (const v of res.sharedVoices.slice(0, 8)) {
-        const meta = [v.gender, v.accent, v.language].filter(Boolean).join(', ');
-        lines.push(`- **${v.name}** → Voice ID: \`${v.voice_id}\`${meta ? ` (${meta})` : ''}`);
-      }
-    }
-
-    if (lines.length === 0) {
-      return {
-        toolName: 'elevenlabs_lookup',
-        statusLabel: 'Checked ElevenLabs Voice Library...',
-        contextBlock: `=== LIVE ELEVENLABS VOICE LIBRARY CHECK (query: "${searchTerm}") ===
-You ALREADY queried the live ElevenLabs API directly for "${searchTerm}", and zero exact matches were returned in the API response.
-- Combine this with any live web search results below if available.
-- Tell the user honestly what you checked yourself first instead of lecturing them with generic steps before trying.
-=== END LIVE ELEVENLABS CHECK ===`,
-      };
-    }
-
-    return {
-      toolName: 'elevenlabs_lookup',
-      statusLabel: 'Found live ElevenLabs voice IDs...',
-      contextBlock: `=== LIVE VERIFIED ELEVENLABS VOICE LOOKUP (query: "${searchTerm}") ===
-You ALREADY queried the live ElevenLabs Voice Library API directly and found these EXACT verified voice IDs:
-${lines.join('\n')}
-- Present the matching Voice ID(s) directly right at the top of your reply in backticks so the user can copy them immediately.
-- Do NOT tell the user to go open ElevenLabs and search manually — you already found it for them!
-=== END LIVE ELEVENLABS LOOKUP ===`,
-    };
-  } catch {
-    return null;
-  }
 }
 
 function describeWeatherCode(code: number): string {
@@ -513,7 +443,6 @@ export async function runDailyToolsForQuery(query: string): Promise<DailyToolExe
   const dateTime = runLiveDateTimeContext(q);
   const calc = runDeterministicDailyCalculator(q);
   const asyncChecks = await Promise.all([
-    runElevenLabsVoiceLookup(q),
     runLiveWeatherLookup(q),
     runLiveCurrencyLookup(q),
   ]);

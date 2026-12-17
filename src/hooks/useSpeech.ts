@@ -3,6 +3,12 @@ import { classifySpeechError, combineSpeechTranscript } from '../utils/inputHelp
 import { getAuthHeaders } from '../firebase.ts';
 import { apiUrl } from '../utils/apiBase.ts';
 import { CharacterId, LipSyncFrame, SILENT_LIP_SYNC } from '../types/character.ts';
+import {
+  STUDIO_BOY_VOICES,
+  STUDIO_GIRL_VOICES,
+  getStudioVoiceDisplayLabel,
+  normalizeStudioVoiceURIForCharacter,
+} from '../utils/studioVoices.ts';
 
 export type PlaybackState = 'idle' | 'loading' | 'playing' | 'paused';
 
@@ -12,7 +18,7 @@ export interface VerifiedVoice {
   lang: string;
   isFemale: boolean;
   isNeural: boolean;
-  provider: 'gemini' | 'browser' | 'edge' | 'elevenlabs';
+  provider: 'gemini' | 'browser' | 'edge';
   voiceURI?: string;
 }
 
@@ -56,40 +62,30 @@ function blobToBase64(blob: Blob): Promise<string> {
   });
 }
 
-export function getVoiceDisplayLabel(characterId?: CharacterId, voiceURI?: string): string {
-  const uri = (voiceURI || '').trim();
-  if (uri === 'gemini:Charon') return 'Xenosh · Arjun (Boy)';
-  if (uri === 'gemini:Fenrir') return 'Xenosh · Kabir (Boy)';
-  if (uri === 'gemini:Puck') return 'Xenosh · Aarav (Boy)';
-  if (uri === 'gemini:Kore') return 'Xenosh · Ananya (Girl)';
-  if (characterId === 'jarvis-male' || uri === 'elevenlabs:KWuQEGxZQtpWhRutt6g6') {
-    return 'Xenosh · Samar (Boy)';
+function base64ToObjectUrl(base64: string, mimeType: string): { url: string; isObjectUrl: boolean } {
+  try {
+    if (typeof atob === 'function' && typeof Blob !== 'undefined' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      const binary = atob(base64);
+      const len = binary.length;
+      const bytes = new Uint8Array(len);
+      for (let i = 0; i < len; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      const blob = new Blob([bytes], { type: mimeType || 'audio/wav' });
+      return { url: URL.createObjectURL(blob), isObjectUrl: true };
+    }
+  } catch {
+    // Fallback to inline data URI if Blob decoding is unavailable
   }
-  return 'Xenosh · Tara (Girl)';
+  return { url: `data:${mimeType || 'audio/wav'};base64,${base64}`, isObjectUrl: false };
+}
+
+export function getVoiceDisplayLabel(characterId?: CharacterId, voiceURI?: string): string {
+  return getStudioVoiceDisplayLabel(characterId, voiceURI);
 }
 
 function resolveRequestedVoiceURI(characterId: CharacterId, requestedURI?: string): string {
-  const clean = (requestedURI || '').trim();
-  const isMale = characterId === 'jarvis-male';
-  if (isMale) {
-    if (
-      clean === 'gemini:Charon' ||
-      clean === 'gemini:Fenrir' ||
-      clean === 'gemini:Puck' ||
-      clean === 'elevenlabs:KWuQEGxZQtpWhRutt6g6'
-    ) {
-      return clean;
-    }
-    return 'elevenlabs:KWuQEGxZQtpWhRutt6g6';
-  }
-  if (
-    clean === 'gemini:Kore' ||
-    clean === 'elevenlabs:RDWdsTU6N02BFftbIEAp' ||
-    clean === 'elevenlabs:cgSgspJ2msm6clMCkdW9'
-  ) {
-    return clean;
-  }
-  return 'elevenlabs:RDWdsTU6N02BFftbIEAp';
+  return normalizeStudioVoiceURIForCharacter(characterId, requestedURI);
 }
 
 function isServerTtsGenderMismatch(characterId: CharacterId, data: any): boolean {
@@ -100,10 +96,10 @@ function isServerTtsGenderMismatch(characterId: CharacterId, data: any): boolean
     if (serverGender === 'female') return true;
     const voiceLabel = String(data?.voice || '').trim();
     if (!voiceLabel) return true;
-    if (/\b(nova|sweet|tara|ananya|swara|neerja|girl|female|kore|zephyr)\b/i.test(voiceLabel)) {
+    if (/\b(nova|sweet|meera|tara|diya|zoya|ananya|swara|neerja|girl|female|aoede|sulafat|leda|kore|zephyr)\b/i.test(voiceLabel)) {
       return true;
     }
-    const confirmedMale = /\b(samar|arjun|kabir|aarav|boy|male|madhur|prabhat|charon|fenrir|puck|jarvis)\b/i.test(
+    const confirmedMale = /\b(samar|arjun|rohan|vikram|kabir|aarav|boy|male|madhur|prabhat|charon|orus|alnilam|fenrir|puck|jarvis)\b/i.test(
       voiceLabel
     );
     return !confirmedMale;
@@ -185,22 +181,25 @@ export function useSpeech(options?: {
 
   // Streaming sentence-by-sentence TTS queue refs (parallel lookahead pre-fetching for near-instant voice replies!)
   type PreparedAudioResult =
-    | { kind: 'audio'; src: string; voice: string }
+    | { kind: 'audio'; src: string; isObjectUrl: boolean; voice: string }
     | { kind: 'browser'; text: string; lang: 'hi' | 'hinglish' | 'en' }
     | { kind: 'skip' };
 
   interface SpeechQueueItem {
     text: string;
-    promise: Promise<PreparedAudioResult>;
+    promise: Promise<PreparedAudioResult> | null;
   }
 
   const speechGenRef = useRef<number>(0);
   const activeTtsControllersRef = useRef<Set<AbortController>>(new Set());
+  const managedBlobUrlsRef = useRef<Set<string>>(new Set());
   const speechQueueRef = useRef<SpeechQueueItem[]>([]);
   const streamActiveRef = useRef<boolean>(false);
   const streamEndedRef = useRef<boolean>(false);
   const streamPlayingRef = useRef<boolean>(false);
   const streamOnDoneRef = useRef<(() => void) | null>(null);
+  const ttsInFlightRef = useRef<boolean>(false);
+  const streamBackupOnlyRef = useRef<boolean>(false);
 
   const rate = options?.rate ?? 1.0;
   const pitch = options?.pitch ?? 1.0;
@@ -277,51 +276,24 @@ export function useSpeech(options?: {
 
     const updateVerifiedVoices = () => {
       const voiceList: VerifiedVoice[] = [
-        {
-          id: 'elevenlabs:KWuQEGxZQtpWhRutt6g6',
-          name: 'Samar (Boy · Hindi/Hinglish)',
+        ...STUDIO_BOY_VOICES.map((v) => ({
+          id: v.uri,
+          name: v.settingsListName,
           lang: 'multilingual',
           isFemale: false,
           isNeural: true,
-          provider: 'edge',
-          voiceURI: 'elevenlabs:KWuQEGxZQtpWhRutt6g6',
-        },
-        {
-          id: 'gemini:Charon',
-          name: 'Arjun (Boy · Deep Studio)',
-          lang: 'multilingual',
-          isFemale: false,
-          isNeural: true,
-          provider: 'gemini',
-          voiceURI: 'gemini:Charon',
-        },
-        {
-          id: 'gemini:Fenrir',
-          name: 'Kabir (Boy · Expressive)',
-          lang: 'multilingual',
-          isFemale: false,
-          isNeural: true,
-          provider: 'gemini',
-          voiceURI: 'gemini:Fenrir',
-        },
-        {
-          id: 'elevenlabs:RDWdsTU6N02BFftbIEAp',
-          name: 'Tara (Girl · Hindi/Hinglish)',
+          provider: 'gemini' as const,
+          voiceURI: v.uri,
+        })),
+        ...STUDIO_GIRL_VOICES.map((v) => ({
+          id: v.uri,
+          name: v.settingsListName,
           lang: 'multilingual',
           isFemale: true,
           isNeural: true,
-          provider: 'edge',
-          voiceURI: 'elevenlabs:RDWdsTU6N02BFftbIEAp',
-        },
-        {
-          id: 'gemini:Kore',
-          name: 'Ananya (Girl · Studio)',
-          lang: 'multilingual',
-          isFemale: true,
-          isNeural: true,
-          provider: 'gemini',
-          voiceURI: 'gemini:Kore',
-        },
+          provider: 'gemini' as const,
+          voiceURI: v.uri,
+        })),
       ];
 
       if (hasTTS) {
@@ -329,7 +301,7 @@ export function useSpeech(options?: {
         for (const v of browserVoices) {
           const lowerName = v.name.toLowerCase();
           const isExplicitMale =
-            /\b(male|man|madhur|prabhat|ravi|hemant|david|mark|george|daniel|alex|arthur|guy|andrew|ryan|james|matthew|chris|brian)\b/i.test(
+            /\b(male|man|ravi|hemant|david|mark|george|daniel|alex|arthur|guy|andrew|ryan|james|matthew|chris|brian)\b/i.test(
               lowerName
             );
           const isFemale =
@@ -341,15 +313,10 @@ export function useSpeech(options?: {
               lowerName.includes('karen') ||
               lowerName.includes('moira') ||
               lowerName.includes('tessa') ||
-              lowerName.includes('veena') ||
-              lowerName.includes('swara') ||
-              lowerName.includes('heera') ||
-              lowerName.includes('leena') ||
-              lowerName.includes('neerja') ||
+              lowerName.includes('emma') ||
               lowerName.includes('jenny') ||
               lowerName.includes('aria') ||
               lowerName.includes('ava') ||
-              lowerName.includes('kalpana') ||
               lowerName.includes('susan') ||
               lowerName.includes('hazel'));
 
@@ -429,6 +396,12 @@ export function useSpeech(options?: {
         audioRef.current.pause();
         audioRef.current.src = '';
       }
+      for (const blobUrl of managedBlobUrlsRef.current) {
+        try {
+          URL.revokeObjectURL(blobUrl);
+        } catch {}
+      }
+      managedBlobUrlsRef.current.clear();
       if (audioCtxRef.current) {
         try {
           audioCtxRef.current.close();
@@ -626,7 +599,7 @@ export function useSpeech(options?: {
         const bridge = (window as any).NovaAndroidBridge;
         if (bridge && typeof bridge.speakOffline === 'function') {
           try {
-            const langTag = targetLang === 'en' ? 'en-IN' : 'hi-IN';
+            const langTag = targetLang === 'en' ? 'en-US' : 'hi-IN';
             (window as any).__onNovaNativeTtsStart = () => {
               setPlaybackState('playing');
             };
@@ -662,12 +635,16 @@ export function useSpeech(options?: {
       window.speechSynthesis.cancel();
       const allVoices = window.speechSynthesis.getVoices();
       const maleMatcher = (v: SpeechSynthesisVoice) =>
-        /\b(male|man|madhur|prabhat|ravi|hemant|david|mark|george|daniel|alex|guy|andrew|ryan|james|matthew|chris|brian)\b/i.test(
+        /\b(male|man|ravi|hemant|david|mark|george|daniel|alex|guy|andrew|ryan|james|matthew|chris|brian)\b/i.test(
           v.name
         );
+      const isHarshIndianIvr = (v: SpeechSynthesisVoice) =>
+        /\b(swara|neerja|heera|kalpana|veena|leena|lekha)\b/i.test(v.name) ||
+        /hi-in|en-in/i.test(v.lang);
       const femaleMatcher = (v: SpeechSynthesisVoice) =>
         !maleMatcher(v) &&
-        /\b(female|woman|swara|neerja|heera|kalpana|veena|jenny|aria|ava|samantha|zira|victoria|karen|moira|tessa|susan|hazel|leena)\b/i.test(
+        !isHarshIndianIvr(v) &&
+        /\b(female|woman|ava|emma|jenny|aria|samantha|zira|victoria|karen|moira|tessa|susan|hazel)\b/i.test(
           v.name
         );
 
@@ -679,26 +656,23 @@ export function useSpeech(options?: {
         if (candidate) {
           const wrongGender =
             (isMale && femaleMatcher(candidate)) || (!isMale && maleMatcher(candidate));
-          if (!wrongGender) {
+          if (!wrongGender && !isHarshIndianIvr(candidate)) {
             chosenVoice = candidate;
           }
         }
       }
 
       if (!chosenVoice) {
-        if (targetLang === 'hi' || targetLang === 'hinglish') {
-          chosenVoice =
-            allVoices.find((v) => v.lang.startsWith('hi') && (isMale ? maleMatcher(v) : femaleMatcher(v))) ||
-            allVoices.find((v) => v.lang.startsWith('en-IN') && (isMale ? maleMatcher(v) : femaleMatcher(v))) ||
-            allVoices.find((v) => v.lang.startsWith('hi')) ||
-            allVoices.find((v) => v.name.toLowerCase().includes('hindi'));
-        }
-
-        if (!chosenVoice) {
-          chosenVoice =
-            allVoices.find((v) => v.lang.startsWith('en') && (isMale ? maleMatcher(v) : femaleMatcher(v))) ||
-            allVoices.find((v) => v.lang.startsWith('en'));
-        }
+        chosenVoice =
+          allVoices.find(
+            (v) =>
+              /multilingual|natural/i.test(v.name) &&
+              (isMale ? maleMatcher(v) : femaleMatcher(v))
+          ) ||
+          allVoices.find((v) => v.lang.startsWith('en') && (isMale ? maleMatcher(v) : femaleMatcher(v))) ||
+          allVoices.find((v) => !isHarshIndianIvr(v) && (isMale ? maleMatcher(v) : femaleMatcher(v))) ||
+          allVoices.find((v) => v.lang.startsWith('en') && !isHarshIndianIvr(v)) ||
+          allVoices.find((v) => v.lang.startsWith('en'));
       }
 
       const matchedExplicitGender = chosenVoice
@@ -743,7 +717,7 @@ export function useSpeech(options?: {
 
         const chunk = sentences[idx++];
         const utterance = new SpeechSynthesisUtterance(chunk);
-        utterance.lang = targetLang === 'en' ? 'en-IN' : 'hi-IN';
+        utterance.lang = chosenVoice?.lang || (targetLang === 'hi' && /[\u0900-\u097F]/.test(chunk) ? 'hi-IN' : 'en-US');
         utterance.rate = rate;
         utterance.volume = volume;
         utterance.pitch = resolvedPitch;
@@ -790,6 +764,8 @@ export function useSpeech(options?: {
 
   const sanitizeForVoiceChunk = useCallback((rawText: string): string => {
     const strippedActions = rawText
+      .replace(/\[PROMPT_BOX:\s*\{[\s\S]*?\}\s*\]/gi, '')
+      .replace(/\[PROMPT_BOX:\s*\{[\s\S]*$/gi, '')
       .replace(/\[DAILY_ACTION:\s*\{[\s\S]*?\}\s*\]/gi, '')
       .replace(/\[DAILY_ACTION:\s*\{[\s\S]*$/gi, '')
       .replace(/\[ACTION:\s*\{[\s\S]*?\}\s*\]/gi, '');
@@ -806,6 +782,110 @@ export function useSpeech(options?: {
       .trim();
   }, []);
 
+  const revokeBlobUrl = useCallback((url?: string) => {
+    if (!url || !managedBlobUrlsRef.current.has(url)) return;
+    managedBlobUrlsRef.current.delete(url);
+    try {
+      URL.revokeObjectURL(url);
+    } catch {}
+  }, []);
+
+  const revokeAllBlobUrls = useCallback(() => {
+    for (const blobUrl of managedBlobUrlsRef.current) {
+      try {
+        URL.revokeObjectURL(blobUrl);
+      } catch {}
+    }
+    managedBlobUrlsRef.current.clear();
+  }, []);
+
+  const playAudioElementReliably = useCallback(
+    async (audio: HTMLAudioElement, src: string, playbackRate: number, vol: number): Promise<void> => {
+      audio.muted = false;
+      audio.src = src;
+      audio.playbackRate = playbackRate;
+      audio.volume = vol;
+      try {
+        await audio.play();
+      } catch (firstErr: any) {
+        if (firstErr?.name === 'AbortError') throw firstErr;
+        // Brief AudioContext resume + single retry fixes mobile Chrome / Android WebView intermittent play() drops
+        try {
+          if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
+            await audioCtxRef.current.resume().catch(() => {});
+          }
+        } catch {}
+        await new Promise((r) => setTimeout(r, 80));
+        await audio.play();
+      }
+    },
+    []
+  );
+
+  const fetchServerTtsAudioWithRetry = useCallback(
+    async (
+      payload: {
+        text: string;
+        characterId: CharacterId;
+        voiceName: string;
+        voiceTone: string;
+        emotion: string;
+        fast: boolean;
+        preferBackupOnly?: boolean;
+      },
+      gen: number
+    ): Promise<{ src: string; isObjectUrl: boolean; voice: string; provider?: string } | null> => {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (gen !== speechGenRef.current) return null;
+        const ctrl = new AbortController();
+        activeTtsControllersRef.current.add(ctrl);
+        try {
+          const res = await fetch(apiUrl('/api/tts'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: ctrl.signal,
+            body: JSON.stringify(payload),
+          });
+
+          if (gen !== speechGenRef.current) return null;
+
+          if (res.ok) {
+            const data = await res.json();
+            if (gen !== speechGenRef.current) return null;
+            if (data.success && data.audioBase64 && !isServerTtsGenderMismatch(payload.characterId, data)) {
+              const format = data.format || 'audio/wav';
+              const { url, isObjectUrl } = base64ToObjectUrl(data.audioBase64, format);
+              if (isObjectUrl) {
+                managedBlobUrlsRef.current.add(url);
+              }
+              return {
+                src: url,
+                isObjectUrl,
+                voice: data.voice || getVoiceDisplayLabel(payload.characterId, payload.voiceName),
+                provider: data.provider,
+              };
+            }
+            if (data.fallbackToBrowser) {
+              return null;
+            }
+          }
+        } catch (err: any) {
+          if (err?.name === 'AbortError' || gen !== speechGenRef.current) {
+            return null;
+          }
+        } finally {
+          activeTtsControllersRef.current.delete(ctrl);
+        }
+
+        if (attempt === 0 && gen === speechGenRef.current) {
+          await new Promise((r) => setTimeout(r, 240));
+        }
+      }
+      return null;
+    },
+    []
+  );
+
   const abortAllPendingTts = useCallback(() => {
     speechGenRef.current += 1;
     for (const ctrl of activeTtsControllersRef.current) {
@@ -814,12 +894,15 @@ export function useSpeech(options?: {
       } catch {}
     }
     activeTtsControllersRef.current.clear();
+    revokeAllBlobUrls();
     speechQueueRef.current = [];
     streamActiveRef.current = false;
     streamEndedRef.current = false;
     streamPlayingRef.current = false;
     streamOnDoneRef.current = null;
-  }, []);
+    ttsInFlightRef.current = false;
+    streamBackupOnlyRef.current = false;
+  }, [revokeAllBlobUrls]);
 
   const fetchPreparedChunkAudio = useCallback(
     async (cleanText: string, gen: number, fast: boolean): Promise<PreparedAudioResult> => {
@@ -835,59 +918,58 @@ export function useSpeech(options?: {
         return { kind: 'browser', text: cleanText, lang: detectedLang };
       }
 
-      const ctrl = new AbortController();
-      activeTtsControllersRef.current.add(ctrl);
-      try {
-        const activeChar = characterIdRef.current;
-        const safeVoiceName = resolveRequestedVoiceURI(activeChar, voiceURIRef.current);
+      const activeChar = characterIdRef.current;
+      const safeVoiceName = resolveRequestedVoiceURI(activeChar, voiceURIRef.current);
 
-        const res = await fetch(apiUrl('/api/tts'), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: ctrl.signal,
-          body: JSON.stringify({
-            text: cleanText,
-            characterId: activeChar,
-            voiceName: safeVoiceName,
-            voiceTone: voiceToneRef.current || 'nova-studio',
-            emotion: resolveCurrentEmotion(),
-            fast,
-          }),
-        });
-
-        if (gen !== speechGenRef.current) {
-          return { kind: 'skip' };
-        }
-
-        if (res.ok) {
-          const data = await res.json();
-          if (gen !== speechGenRef.current) {
-            return { kind: 'skip' };
-          }
-          if (data.success && data.audioBase64 && !isServerTtsGenderMismatch(activeChar, data)) {
-            const format = data.format || 'audio/mpeg';
-            return {
-              kind: 'audio',
-              src: `data:${format};base64,${data.audioBase64}`,
-              voice:
-                data.voice || getVoiceDisplayLabel(activeChar, safeVoiceName),
-            };
-          }
-        }
-      } catch (err: any) {
-        if (err?.name === 'AbortError' || gen !== speechGenRef.current) {
-          return { kind: 'skip' };
-        }
-      } finally {
-        activeTtsControllersRef.current.delete(ctrl);
-      }
+      const audioResult = await fetchServerTtsAudioWithRetry(
+        {
+          text: cleanText,
+          characterId: activeChar,
+          voiceName: safeVoiceName,
+          voiceTone: voiceToneRef.current || 'nova-studio',
+          emotion: resolveCurrentEmotion(),
+          fast,
+          ...(streamBackupOnlyRef.current ? { preferBackupOnly: true } : {}),
+        },
+        gen
+      );
 
       if (gen !== speechGenRef.current) {
+        if (audioResult?.isObjectUrl) revokeBlobUrl(audioResult.src);
         return { kind: 'skip' };
       }
+
+      if (audioResult) {
+        if (audioResult.provider === 'edge-neural') {
+          streamBackupOnlyRef.current = true;
+        }
+        return {
+          kind: 'audio',
+          src: audioResult.src,
+          isObjectUrl: audioResult.isObjectUrl,
+          voice: audioResult.voice,
+        };
+      }
+
       return { kind: 'browser', text: cleanText, lang: detectedLang };
     },
-    []
+    [fetchServerTtsAudioWithRetry, revokeBlobUrl]
+  );
+
+  const scheduleNextQueuePrefetch = useCallback(
+    (gen: number) => {
+      if (ttsInFlightRef.current || gen !== speechGenRef.current) return;
+      const nextPending = speechQueueRef.current.find((item) => item.promise === null);
+      if (!nextPending) return;
+      ttsInFlightRef.current = true;
+      nextPending.promise = fetchPreparedChunkAudio(nextPending.text, gen, true).finally(() => {
+        if (gen === speechGenRef.current) {
+          ttsInFlightRef.current = false;
+          scheduleNextQueuePrefetch(gen);
+        }
+      });
+    },
+    [fetchPreparedChunkAudio]
   );
 
   const drainSpeechQueue = useCallback(
@@ -897,37 +979,48 @@ export function useSpeech(options?: {
 
       try {
         while (gen === speechGenRef.current && speechQueueRef.current.length > 0) {
+          scheduleNextQueuePrefetch(gen);
           const nextItem = speechQueueRef.current.shift()!;
-          const prepared = await nextItem.promise;
-          if (gen !== speechGenRef.current) return;
+          const chunkPromise =
+            nextItem.promise || fetchPreparedChunkAudio(nextItem.text, gen, true);
+          const prepared = await chunkPromise;
+          // Immediately prefetch chunk N+1 in background while chunk N plays
+          scheduleNextQueuePrefetch(gen);
+          if (gen !== speechGenRef.current) {
+            if (prepared.kind === 'audio' && prepared.isObjectUrl) {
+              revokeBlobUrl(prepared.src);
+            }
+            return;
+          }
           if (prepared.kind === 'skip') continue;
 
           if (prepared.kind === 'audio' && audioRef.current) {
             await ensureAudioAnalyser();
-            if (gen !== speechGenRef.current) return;
+            if (gen !== speechGenRef.current || !audioRef.current) {
+              if (prepared.isObjectUrl) revokeBlobUrl(prepared.src);
+              return;
+            }
+            const audioEl = audioRef.current;
             await new Promise<void>((resolve) => {
-              if (gen !== speechGenRef.current || !audioRef.current) {
-                resolve();
-                return;
-              }
-              currentEndCallbackRef.current = () => {
+              const finishChunk = () => {
+                if (prepared.isObjectUrl) revokeBlobUrl(prepared.src);
                 resolve();
               };
-              audioRef.current.muted = false;
-              audioRef.current.src = prepared.src;
-              audioRef.current.playbackRate = rateRef.current;
-              audioRef.current.volume = volumeRef.current;
+              if (gen !== speechGenRef.current) {
+                finishChunk();
+                return;
+              }
+              currentEndCallbackRef.current = finishChunk;
               setActiveVoiceName(prepared.voice);
-              audioRef.current
-                .play()
+              playAudioElementReliably(audioEl, prepared.src, rateRef.current, volumeRef.current)
                 .then(() => {
                   if (gen === speechGenRef.current) {
                     setPlaybackState('playing');
                   }
                 })
                 .catch(() => {
-                  // Mobile autoplay blocked or codec rejected -> immediately speak via native browser voice so voice mode NEVER stays silent!
                   currentEndCallbackRef.current = null;
+                  if (prepared.isObjectUrl) revokeBlobUrl(prepared.src);
                   if (gen === speechGenRef.current) {
                     speakWithBrowserNative(nextItem.text, detectLanguage(nextItem.text), () => resolve());
                   } else {
@@ -953,6 +1046,7 @@ export function useSpeech(options?: {
           } else if (streamEndedRef.current) {
             streamActiveRef.current = false;
             streamEndedRef.current = false;
+            streamBackupOnlyRef.current = false;
             setPlaybackState('idle');
             setActiveMessageId(null);
             const doneCb = streamOnDoneRef.current;
@@ -962,7 +1056,7 @@ export function useSpeech(options?: {
         }
       }
     },
-    [ensureAudioAnalyser, speakWithBrowserNative]
+    [ensureAudioAnalyser, fetchPreparedChunkAudio, playAudioElementReliably, revokeBlobUrl, scheduleNextQueuePrefetch, speakWithBrowserNative]
   );
 
   const beginSpeechStream = useCallback(
@@ -979,6 +1073,8 @@ export function useSpeech(options?: {
       streamActiveRef.current = true;
       streamEndedRef.current = false;
       streamPlayingRef.current = false;
+      streamBackupOnlyRef.current = false;
+      ttsInFlightRef.current = false;
       streamOnDoneRef.current = onAllDone || null;
 
       setPlaybackState('loading');
@@ -996,15 +1092,14 @@ export function useSpeech(options?: {
       if (!clean) return;
 
       const gen = speechGenRef.current;
-      // Immediately kick off TTS synthesis in parallel (lookahead prefetch!)
-      const promise = fetchPreparedChunkAudio(clean, gen, true);
-      speechQueueRef.current.push({ text: clean, promise });
+      speechQueueRef.current.push({ text: clean, promise: null });
+      scheduleNextQueuePrefetch(gen);
 
       if (!streamPlayingRef.current) {
         void drainSpeechQueue(gen);
       }
     },
-    [sanitizeForVoiceChunk, fetchPreparedChunkAudio, drainSpeechQueue]
+    [sanitizeForVoiceChunk, scheduleNextQueuePrefetch, drainSpeechQueue]
   );
 
   const endSpeechStream = useCallback(() => {
@@ -1072,63 +1167,51 @@ export function useSpeech(options?: {
         effectiveChar,
         customVoiceURI || voiceURIRef.current
       );
-      const isBrowserExplicit = false;
 
-      if (preferNeural && online && !isBrowserExplicit) {
-        const ctrl = new AbortController();
-        activeTtsControllersRef.current.add(ctrl);
-        try {
-          const res = await fetch(apiUrl('/api/tts'), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            signal: ctrl.signal,
-            body: JSON.stringify({
-              text: cleanText,
-              characterId: effectiveChar,
-              voiceName: resolvedVoiceURI,
-              voiceTone: customVoiceTone || options?.voiceTone || 'nova-studio',
-              emotion: resolveCurrentEmotion(),
-              fast,
-            }),
-          });
+      if (preferNeural && online) {
+        const audioResult = await fetchServerTtsAudioWithRetry(
+          {
+            text: cleanText,
+            characterId: effectiveChar,
+            voiceName: resolvedVoiceURI,
+            voiceTone: customVoiceTone || options?.voiceTone || 'nova-studio',
+            emotion: resolveCurrentEmotion(),
+            fast,
+          },
+          gen
+        );
 
-          if (gen !== speechGenRef.current) return;
+        if (gen !== speechGenRef.current) {
+          if (audioResult?.isObjectUrl) revokeBlobUrl(audioResult.src);
+          return;
+        }
 
-          if (res.ok) {
-            const data = await res.json();
-            if (gen !== speechGenRef.current) return;
-            if (data.success && data.audioBase64 && !isServerTtsGenderMismatch(effectiveChar, data)) {
-              const format = data.format || 'audio/mpeg';
-              const audioSrc = `data:${format};base64,${data.audioBase64}`;
-              if (audioRef.current) {
-                await ensureAudioAnalyser();
-                if (gen !== speechGenRef.current || !audioRef.current) return;
-                audioRef.current.muted = false;
-                audioRef.current.src = audioSrc;
-                audioRef.current.playbackRate = rate;
-                audioRef.current.volume = volume;
-                setActiveVoiceName(
-                  data.voice || getVoiceDisplayLabel(effectiveChar, resolvedVoiceURI)
-                );
-                await audioRef.current.play();
-                if (gen !== speechGenRef.current) {
-                  audioRef.current.pause();
-                  return;
-                }
-                setPlaybackState('playing');
-                return;
-              }
-            } else if (data.fallbackToBrowser || isServerTtsGenderMismatch(effectiveChar, data)) {
-              currentEndCallbackRef.current = null;
-              speakWithBrowserNative(cleanText, detectedLang, onEnd, effectiveChar, resolvedVoiceURI);
+        if (audioResult && audioRef.current) {
+          try {
+            await ensureAudioAnalyser();
+            if (gen !== speechGenRef.current || !audioRef.current) {
+              if (audioResult.isObjectUrl) revokeBlobUrl(audioResult.src);
               return;
             }
+            const prevEndCb = currentEndCallbackRef.current;
+            currentEndCallbackRef.current = () => {
+              if (audioResult.isObjectUrl) revokeBlobUrl(audioResult.src);
+              if (prevEndCb) prevEndCb();
+            };
+            setActiveVoiceName(audioResult.voice);
+            await playAudioElementReliably(audioRef.current, audioResult.src, rate, volume);
+            if (gen !== speechGenRef.current) {
+              audioRef.current.pause();
+              if (audioResult.isObjectUrl) revokeBlobUrl(audioResult.src);
+              return;
+            }
+            setPlaybackState('playing');
+            return;
+          } catch (err: any) {
+            if (audioResult.isObjectUrl) revokeBlobUrl(audioResult.src);
+            if (err?.name === 'AbortError' || gen !== speechGenRef.current) return;
+            // Fall back cleanly to device native voice if browser blocked playback
           }
-        } catch (err: any) {
-          if (err?.name === 'AbortError' || gen !== speechGenRef.current) return;
-          // Seamlessly fall back to browser native voice
-        } finally {
-          activeTtsControllersRef.current.delete(ctrl);
         }
       }
 
@@ -1142,9 +1225,11 @@ export function useSpeech(options?: {
       preferNeural,
       rate,
       volume,
-      options?.voiceURI,
       options?.voiceTone,
+      fetchServerTtsAudioWithRetry,
       ensureAudioAnalyser,
+      playAudioElementReliably,
+      revokeBlobUrl,
       speakWithBrowserNative,
     ]
   );
@@ -1430,10 +1515,10 @@ export function useSpeech(options?: {
       const mimeType = selectSupportedRecorderMime();
       let recorder: MediaRecorder;
       try {
-        // High-clarity 96kbps voice capture so Whisper Large v3 catches Hindi/Hinglish consonants accurately
+        // Crisp 64kbps Opus voice capture: 33% smaller upload for faster STT with full Hindi/Hinglish clarity
         recorder = mimeType
-          ? new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 96000 })
-          : new MediaRecorder(stream, { audioBitsPerSecond: 96000 });
+          ? new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 64000 })
+          : new MediaRecorder(stream, { audioBitsPerSecond: 64000 });
       } catch {
         recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
       }
@@ -1511,8 +1596,8 @@ export function useSpeech(options?: {
             const now = Date.now();
             const elapsedMs = now - captureStartedAtRef.current;
 
-            // Calibrate room noise floor over first 280ms so noisy rooms & quiet mics both work cleanly
-            if (elapsedMs < 280) {
+            // Fast 200ms room noise calibration so both noisy and quiet environments trigger quickly
+            if (elapsedMs < 200) {
               noiseFloorRef.current = Math.min(
                 0.022,
                 noiseFloorRef.current * 0.72 + rms * 0.28
@@ -1523,7 +1608,7 @@ export function useSpeech(options?: {
             const speechThreshold = Math.max(0.0065, Math.min(0.026, noiseFloorRef.current * 2.2));
             if (rms > speechThreshold) {
               speechFramesRef.current += 1;
-              if (speechFramesRef.current >= 4) {
+              if (speechFramesRef.current >= 3) {
                 speechDetectedRef.current = true;
               }
               lastSpeechAtRef.current = now;
@@ -1534,8 +1619,8 @@ export function useSpeech(options?: {
                 // Keep listening cleanly without dropping hands-free conversation
                 captureStartedAtRef.current = now;
               }
-            } else if (now - lastSpeechAtRef.current >= 1150) {
-              // Wait 1.15s of clear silence after user finishes speaking, then automatically transcribe & reply!
+            } else if (now - lastSpeechAtRef.current >= 780) {
+              // Fast 780ms silence endpointing for snappy ChatGPT-like Voice Mode turnaround!
               stopListening();
             }
           }, 40);

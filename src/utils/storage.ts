@@ -1,7 +1,18 @@
-import { Conversation, UserSettings, DEFAULT_SETTINGS } from '../types/chat.ts';
+import { type Conversation, type UserSettings, DEFAULT_SETTINGS } from '../types/chat.ts';
 import { resolveAccentColor } from './accentThemes.ts';
 import { normalizeSmartMemories } from './smartMemory.ts';
 import { extractInstantTopicTitle } from './chatTopicTitle.ts';
+import {
+  DEFAULT_BOY_VOICE_URI,
+  DEFAULT_GIRL_VOICE_URI,
+  isValidFemaleStudioVoiceURI,
+  isValidMaleStudioVoiceURI,
+  isValidStudioVoiceURI,
+} from './studioVoices.ts';
+import {
+  getDeletedConversationIds,
+  isMemoryDeleted,
+} from './deletionTombstones.ts';
 
 const CONVERSATIONS_KEY = 'jarvis_conversations_v1';
 const ACTIVE_CONV_KEY = 'jarvis_active_conv_v1';
@@ -22,9 +33,14 @@ export function loadConversations(accountId?: string | null): Conversation[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    // Never keep empty 0-message "New Conversation" shells in history
+    const deletedIds = getDeletedConversationIds(accountId);
+    // Never keep empty 0-message "New Conversation" shells or deleted chats in history
     return parsed.filter(
-      (c: Conversation) => c && Array.isArray(c.messages) && c.messages.length > 0
+      (c: Conversation) =>
+        c &&
+        Array.isArray(c.messages) &&
+        c.messages.length > 0 &&
+        !deletedIds.has(c.id)
     );
   } catch (err) {
     console.error('Failed to load conversations from localStorage:', err);
@@ -123,18 +139,26 @@ export function loadSettings(accountId?: string | null): UserSettings {
       merged.autoVoicePrecision = true;
     }
 
-    // Normalize & migrate legacy string[] memories into Smart Memory 2.0 items
-    merged.smartMemories = normalizeSmartMemories(merged.smartMemories, merged.memories);
+    // Normalize & migrate legacy string[] memories ONLY if smartMemories array doesn't exist yet,
+    // and strip any tombstoned/deleted memories.
+    const rawSmartMemories = Array.isArray(parsed.smartMemories)
+      ? merged.smartMemories
+      : undefined;
+    merged.smartMemories = normalizeSmartMemories(rawSmartMemories, merged.memories).filter(
+      (m) => !isMemoryDeleted(m.id, accountId, m.updatedAt)
+    );
     merged.memories = merged.smartMemories.map((m) => m.content).slice(0, 200);
 
-    // Normalize active living character and separate Male (Guddu) / Female (Tara) ElevenLabs voices
+    // Normalize active living character and separate Boy (Arjun) / Girl (Meera) Studio voices
     if (merged.activeCharacter !== 'jarvis-male' && merged.activeCharacter !== 'jarvis-female') {
       merged.activeCharacter = DEFAULT_SETTINGS.activeCharacter;
     }
-    const voiceMigKey = scopedKey('xenosh_samar_tara_voice_v4', accountId);
+    const voiceMigKey = scopedKey('xenosh_studio_meera_v6', accountId);
     if (!localStorage.getItem(voiceMigKey)) {
-      merged.maleVoiceURI = 'elevenlabs:KWuQEGxZQtpWhRutt6g6';
-      merged.femaleVoiceURI = 'elevenlabs:RDWdsTU6N02BFftbIEAp';
+      if (!isValidMaleStudioVoiceURI(merged.maleVoiceURI)) {
+        merged.maleVoiceURI = DEFAULT_BOY_VOICE_URI;
+      }
+      merged.femaleVoiceURI = DEFAULT_GIRL_VOICE_URI;
       merged.voiceURI =
         merged.activeCharacter === 'jarvis-male'
           ? merged.maleVoiceURI
@@ -144,10 +168,10 @@ export function loadSettings(accountId?: string | null): UserSettings {
         localStorage.setItem(voiceMigKey, '1');
       } catch {}
     }
-    if (!merged.maleVoiceURI) {
+    if (!isValidMaleStudioVoiceURI(merged.maleVoiceURI)) {
       merged.maleVoiceURI = DEFAULT_SETTINGS.maleVoiceURI;
     }
-    if (!merged.femaleVoiceURI) {
+    if (!isValidFemaleStudioVoiceURI(merged.femaleVoiceURI)) {
       merged.femaleVoiceURI = DEFAULT_SETTINGS.femaleVoiceURI;
     }
     if (merged.addressUserAs !== 'sir' && merged.addressUserAs !== 'name') {
@@ -160,12 +184,13 @@ export function loadSettings(accountId?: string | null): UserSettings {
       merged.voicePitch = 1.0;
     }
 
-    if (!merged.voiceURI) {
-      merged.voiceURI =
-        merged.activeCharacter === 'jarvis-male'
-          ? merged.maleVoiceURI || DEFAULT_SETTINGS.maleVoiceURI!
-          : merged.femaleVoiceURI || DEFAULT_SETTINGS.femaleVoiceURI!;
-      merged.selectedVoiceId = merged.voiceURI;
+    const activeValidUri =
+      merged.activeCharacter === 'jarvis-male'
+        ? merged.maleVoiceURI || DEFAULT_SETTINGS.maleVoiceURI!
+        : merged.femaleVoiceURI || DEFAULT_SETTINGS.femaleVoiceURI!;
+    if (!isValidStudioVoiceURI(merged.voiceURI)) {
+      merged.voiceURI = activeValidUri;
+      merged.selectedVoiceId = activeValidUri;
     }
 
     return merged;

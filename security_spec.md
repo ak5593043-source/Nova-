@@ -7,7 +7,8 @@
 3. **Strict Identity & Immutability**: `uid` (on `UserProfile`), `userId` and `id` (on `CloudConversation`), and `createdAt` are immutable after creation and must match `request.auth.uid` and the path variables.
 4. **Verified Auth & Server Timestamps**: All writes require `request.auth != null && request.auth.token.email_verified == true`. `createdAt` must equal `request.time` on create; `updatedAt` must equal `request.time` on create and update.
 5. **Volumetric & Structural Guards**: All document IDs match `^[a-zA-Z0-9_\-]+$` (`<= 128` chars), every string enforces explicit `maxLength`, `memories` is bounded to `<= 50` strings, `messages` is bounded to `<= 200` maps, and strict `hasOnly()` / `affectedKeys().hasOnly()` prevents shadow or ghost fields.
-6. **Secure List Queries**: Listing `/users/{userId}/conversations` enforces `isOwner(userId) && resource.data.userId == request.auth.uid` directly in the rule with zero `get()`/`exists()` calls inside `allow list`.
+6. **Secure List Queries**: Listing `/users/{userId}/conversations`, `/users/{userId}/memories`, and `/users/{userId}/projects` enforces `isOwner(userId) && resource.data.userId == request.auth.uid` directly in the rule with zero `get()`/`exists()` calls inside `allow list`.
+7. **Project Subcollection Isolation & Bounds**: Every `/users/{userId}/projects/{projectId}` document enforces parent user existence, verified owner-only writes, immutable `id`/`userId`/`createdAt`, strict `hasOnly`/`affectedKeys().hasOnly`, `tasks.size() <= 50`, `milestones.size() <= 25`, `name.size() <= 120`, and `notes.size() <= 12000`.
 
 ## 2. The "Dirty Dozen" Adversarial Payloads
 
@@ -25,3 +26,5 @@
 | 10 | Path ID Poisoning | `/users/alice/conversations/bad$id..` | `create` with invalid characters or >128 char ID | `PERMISSION_DENIED` |
 | 11 | Volumetric / Array Exhaustion | `/users/alice/conversations/c1` | `create` with `messages.length == 201` or `title.length > 160` | `PERMISSION_DENIED` |
 | 12 | Cross-User Conversation List | `/users/alice/conversations` | `list` by `bob` | `PERMISSION_DENIED` |
+| 13 | Cross-User Project Access | `/users/alice/projects/p1` | `get`/`list`/`create` by `bob` | `PERMISSION_DENIED` |
+| 14 | Project Volumetric Exhaustion | `/users/alice/projects/p1` | `create` with `tasks.length == 51` or `milestones.length == 26` | `PERMISSION_DENIED` |
