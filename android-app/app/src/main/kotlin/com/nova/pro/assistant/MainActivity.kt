@@ -61,7 +61,6 @@ import androidx.credentials.GetCredentialRequest
 import androidx.credentials.GetCredentialResponse
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
-import androidx.credentials.exceptions.GetCredentialUnsupportedException
 import androidx.credentials.exceptions.NoCredentialException
 import androidx.lifecycle.lifecycleScope
 import androidx.webkit.WebViewAssetLoader
@@ -104,6 +103,7 @@ class MainActivity : AppCompatActivity() {
     private var isBackgroundSpeakActive = false
     private var hasTriggeredInitialKeyboard = false
     private var pendingInitialKeyboard = false
+    private var isWebViewDestroyed = false
 
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -355,7 +355,7 @@ class MainActivity : AppCompatActivity() {
         statusTopCssPx: Int = lastStatusTopCssPx
     ) {
         runOnUiThread {
-            if (::webView.isInitialized && hasPageLoaded) {
+            if (::webView.isInitialized && !isWebViewDestroyed && hasPageLoaded) {
                 webView.evaluateJavascript(
                     "(function(){var r=document.documentElement.style;r.setProperty('--nova-nav-bar-bottom','${navBottomCssPx}px');r.setProperty('--nova-status-bar-top','${statusTopCssPx}px');if(window.__onNovaKeyboardState){window.__onNovaKeyboardState(${imeVisible},${navBottomCssPx});}else if(window.__onNovaKeyboardHeight){window.__onNovaKeyboardHeight(${imeCssPx});}})();",
                     null
@@ -470,14 +470,18 @@ class MainActivity : AppCompatActivity() {
                 view: WebView,
                 detail: RenderProcessGoneDetail
             ): Boolean {
-                // Recover gracefully from Chromium renderer OOM/crash instead of crashing the APK
+                // Recover gracefully from Chromium renderer OOM/crash instead of crashing the APK.
+                // Per Android WebView contract, a WebView whose renderer died cannot be reused.
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed) {
+                        isWebViewDestroyed = true
                         try {
-                            view.loadUrl(LOCAL_APP_URL)
+                            (view.parent as? ViewGroup)?.removeView(view)
+                            view.destroy()
                         } catch (_: Exception) {
-                            recreate()
+                            // Ignore cleanup errors on dead renderer
                         }
+                        recreate()
                     }
                 }
                 return true
@@ -651,7 +655,7 @@ class MainActivity : AppCompatActivity() {
         val token = pendingGoogleIdToken ?: return
         val quoted = JSONObject.quote(token)
         runOnUiThread {
-            if (!::webView.isInitialized) return@runOnUiThread
+            if (!::webView.isInitialized || isWebViewDestroyed) return@runOnUiThread
             webView.evaluateJavascript(
                 "(function(){ if (typeof window.__onNovaGoogleIdToken === 'function') { window.__onNovaGoogleIdToken($quoted); return 'consumed'; } return 'missing'; })();"
             ) { result ->
@@ -674,7 +678,7 @@ class MainActivity : AppCompatActivity() {
         val message = pendingGoogleAuthError ?: return
         val quoted = JSONObject.quote(message)
         runOnUiThread {
-            if (!::webView.isInitialized) return@runOnUiThread
+            if (!::webView.isInitialized || isWebViewDestroyed) return@runOnUiThread
             webView.evaluateJavascript(
                 "(function(){ if (typeof window.__onNovaGoogleAuthError === 'function') { window.__onNovaGoogleAuthError($quoted); return 'consumed'; } return 'missing'; })();"
             ) { result ->
@@ -807,7 +811,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun notifyWebNetworkState(online: Boolean) {
         runOnUiThread {
-            if (::webView.isInitialized) {
+            if (::webView.isInitialized && !isWebViewDestroyed) {
                 webView.evaluateJavascript(
                     "window.__onNovaNetworkChange && window.__onNovaNetworkChange($online);",
                     null
@@ -948,7 +952,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
-        if (::webView.isInitialized && !isBackgroundSpeakActive) {
+        if (::webView.isInitialized && !isWebViewDestroyed && !isBackgroundSpeakActive) {
             webView.onPause()
             webView.pauseTimers()
         }
@@ -961,7 +965,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (::webView.isInitialized) {
+        if (::webView.isInitialized && !isWebViewDestroyed) {
             webView.onResume()
             webView.resumeTimers()
         }
@@ -985,7 +989,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        if (::webView.isInitialized) {
+        if (::webView.isInitialized && !isWebViewDestroyed) {
             webView.saveState(outState)
         }
     }
