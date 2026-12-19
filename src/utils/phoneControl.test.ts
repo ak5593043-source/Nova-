@@ -85,54 +85,34 @@ test('parsePhoneCommand parses study reminders, WhatsApp messages, alarms, timer
   assert.equal(parsePhoneCommand('Photosynthesis kya hota hai explain karo', fixedNow), null);
 });
 
-test('parsePhoneCommand parses accessibility permission, power-button assistant setup, and global system actions', () => {
+test('parsePhoneCommand keeps power-button Digital Assistant setup and gracefully explains Accessibility removal for Play Protect compliance', () => {
   const fixedNow = new Date('2026-12-19T10:00:00');
 
   const acc = parsePhoneCommand('accessibility permission on karo', fixedNow);
   assert.ok(acc);
   assert.equal(acc.type, 'accessibility_setup');
+  assert.equal(acc.needsFollowUp, true);
+  assert.ok(acc.replyText.toLowerCase().includes('play protect'));
 
   const accTypo = parsePhoneCommand('acsebility parmession chalu karo', fixedNow);
   assert.ok(accTypo);
   assert.equal(accTypo.type, 'accessibility_setup');
+  assert.equal(accTypo.needsFollowUp, true);
 
   const assist = parsePhoneCommand('power button setup karo', fixedNow);
   assert.ok(assist);
   assert.equal(assist.type, 'assistant_setup');
 
-  const shot = parsePhoneCommand('screenshot lo', fixedNow);
-  assert.ok(shot);
-  assert.equal(shot.type, 'system_action');
-  assert.equal(shot.systemActionKey, 'screenshot');
-
-  const back = parsePhoneCommand('back karo', fixedNow);
-  assert.ok(back);
-  assert.equal(back.type, 'system_action');
-  assert.equal(back.systemActionKey, 'back');
-
-  const home = parsePhoneCommand('home jao', fixedNow);
-  assert.ok(home);
-  assert.equal(home.type, 'system_action');
-  assert.equal(home.systemActionKey, 'home');
-
-  const recents = parsePhoneCommand('recent apps dikhao', fixedNow);
-  assert.ok(recents);
-  assert.equal(recents.type, 'system_action');
-  assert.equal(recents.systemActionKey, 'recents');
-
-  const notif = parsePhoneCommand('notifications kholo', fixedNow);
-  assert.ok(notif);
-  assert.equal(notif.type, 'system_action');
-  assert.equal(notif.systemActionKey, 'notifications');
-
+  // Removed Accessibility global actions should no longer be intercepted as native system actions
+  assert.equal(parsePhoneCommand('screenshot lo', fixedNow), null);
+  assert.equal(parsePhoneCommand('back karo', fixedNow), null);
+  assert.equal(parsePhoneCommand('home jao', fixedNow), null);
+  assert.equal(parsePhoneCommand('recent apps dikhao', fixedNow), null);
+  assert.equal(parsePhoneCommand('notifications kholo', fixedNow), null);
   const quick = parsePhoneCommand('quick settings kholo', fixedNow);
   assert.ok(quick);
-  assert.equal(quick.type, 'system_action');
-  assert.equal(quick.systemActionKey, 'quick_settings');
-
-  const lock = parsePhoneCommand('lock screen', fixedNow);
-  assert.ok(lock);
-  assert.equal(lock.type, 'system_action');
-  assert.equal(lock.systemActionKey, 'lock_screen');
+  assert.equal(quick.type, 'open_app');
+  assert.equal(quick.appKey, 'settings');
+  assert.equal(parsePhoneCommand('lock screen', fixedNow), null);
 });
 

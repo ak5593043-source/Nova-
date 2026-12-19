@@ -29,10 +29,7 @@ class NovaWebBridge(
     private val onSetFlashlight: (Boolean) -> Boolean,
     private val onAdjustVolume: (String) -> Boolean,
     private val onOpenSystemSettings: (String) -> Boolean,
-    private val onIsAccessibilityEnabled: () -> Boolean,
-    private val onOpenAccessibilitySettings: () -> Boolean,
     private val onOpenAssistantSettings: () -> Boolean,
-    private val onPerformSystemAction: (String) -> Boolean,
 ) {
     @JavascriptInterface
     fun startGoogleSignIn() {
@@ -150,23 +147,8 @@ class NovaWebBridge(
     }
 
     @JavascriptInterface
-    fun isAccessibilityEnabled(): Boolean {
-        return onIsAccessibilityEnabled()
-    }
-
-    @JavascriptInterface
-    fun openAccessibilitySettings(): Boolean {
-        return onOpenAccessibilitySettings()
-    }
-
-    @JavascriptInterface
     fun openAssistantSettings(): Boolean {
         return onOpenAssistantSettings()
-    }
-
-    @JavascriptInterface
-    fun performSystemAction(actionKey: String): Boolean {
-        return onPerformSystemAction(actionKey)
     }
 
     @JavascriptInterface

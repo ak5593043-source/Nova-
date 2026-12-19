@@ -263,8 +263,9 @@ export function parsePhoneCommand(rawText: string, now = new Date()): ParsedPhon
   ) {
     return {
       type: 'accessibility_setup',
+      needsFollowUp: true,
       replyText:
-        'Accessibility settings khol raha hoon. Wahan "Xenosh" ko On kar dijiye — phir Back, Home, Screenshot, Lock Screen aur dono Volume button dabakar voice mode turant start ho jayega!',
+        'Google Play Protect aur Play Store security ke liye Xenosh se Accessibility service hata di gayi hai (taaki phone isse block na kare). Power button long-press se Xenosh chalane ke liye "power button setup karo" bolo — aur WhatsApp, reminders, alarms, timers, calls, flashlight, volume aur apps bilkul safe chalenge!',
     };
   }
 
@@ -280,50 +281,8 @@ export function parsePhoneCommand(rawText: string, now = new Date()): ParsedPhon
     };
   }
 
-  // 1d. Accessibility global phone navigation actions
-  if (/\b(screenshot|screen\s*shot)\s*(lo|le\s*lo|capture|take|karo|kheencho)?\b|स्क्रीनशॉट/i.test(lower)) {
-    return {
-      type: 'system_action',
-      systemActionKey: 'screenshot',
-      replyText: 'Screenshot le liya hai!',
-    };
-  }
-  if (/\b(lock\s*screen|screen\s*lock|phone\s*lock\s*karo)\b|स्क्रीन\s*लॉक/i.test(lower)) {
-    return {
-      type: 'system_action',
-      systemActionKey: 'lock_screen',
-      replyText: 'Screen lock kar raha hoon.',
-    };
-  }
-  if (/\b(quick\s*settings?|control\s*center|notification\s*panel|notifications?)\s*(kholo|open|dikhao|niche\s*karo)\b/i.test(lower)) {
-    const isQuick = /quick|control/i.test(lower);
-    return {
-      type: 'system_action',
-      systemActionKey: isQuick ? 'quick_settings' : 'notifications',
-      replyText: isQuick ? 'Quick settings khol raha hoon.' : 'Notifications khol raha hoon.',
-    };
-  }
-  if (/^(?:go\s+)?(?:back|peeche|piche)(?:\s+karo|\s+jao)?$/i.test(lower.trim())) {
-    return {
-      type: 'system_action',
-      systemActionKey: 'back',
-      replyText: 'Back kar diya.',
-    };
-  }
-  if (/^(?:go\s+)?home(?:\s+screen|\s+jao|\s+karo|\s+pe\s+jao)?$/i.test(lower.trim())) {
-    return {
-      type: 'system_action',
-      systemActionKey: 'home',
-      replyText: 'Home screen par aa gaya.',
-    };
-  }
-  if (/\b(recent\s*apps?|recents?)\s*(dikhao|kholo|open|karo)?\b/i.test(lower)) {
-    return {
-      type: 'system_action',
-      systemActionKey: 'recents',
-      replyText: 'Recent apps khol raha hoon.',
-    };
-  }
+  // 1d. Note: Global Accessibility actions (screenshot/lock/back/home/recents/notifications) are
+  // intentionally disabled so Xenosh passes Google Play Protect & Play Store policies cleanly.
 
   // 2. Flashlight / Torch
   if (/\b(flashlight|flash\s*light|torch)\b|टॉर्च|फ्लैशलाइट/i.test(lower)) {
@@ -636,14 +595,10 @@ export function executePhoneCommand(
     }
 
     case 'accessibility_setup': {
-      if (bridge && typeof bridge.openAccessibilitySettings === 'function') {
-        const ok = Boolean(bridge.openAccessibilitySettings());
-        if (ok) return { executed: true };
-      }
       return {
         executed: false,
         detail:
-          'Accessibility permission Xenosh Android APK mein milti hai. APK mein bolkar "accessibility on karo" kaho.',
+          'Play Protect aur Play Store security ke liye Accessibility service hata di gayi hai. Power button long-press ke liye "power button setup karo" use karein.',
       };
     }
 
@@ -660,21 +615,10 @@ export function executePhoneCommand(
     }
 
     case 'system_action': {
-      if (bridge && typeof bridge.performSystemAction === 'function' && cmd.systemActionKey) {
-        const ok = Boolean(bridge.performSystemAction(cmd.systemActionKey));
-        if (ok) return { executed: true };
-        if (typeof bridge.isAccessibilityEnabled === 'function' && !bridge.isAccessibilityEnabled()) {
-          bridge.openAccessibilitySettings?.();
-          return {
-            executed: false,
-            detail:
-              'Yeh action karne ke liye pehle Accessibility settings mein Xenosh ko On kar dijiye. Maine settings khol di hain!',
-          };
-        }
-      }
       return {
         executed: false,
-        detail: 'Yeh phone control action Xenosh Android APK mein Accessibility on karne ke baad kaam karta hai.',
+        detail:
+          'Play Protect aur Play Store compliance ke liye global Accessibility actions hata diye gaye hain.',
       };
     }
 

@@ -10,11 +10,9 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.VIBRATE" />
 
-    <!-- Optional: Phone control (alarms, timers, local reminder notifications, torch) -->
+    <!-- Optional: Phone control (alarms, timers, local reminder notifications) -->
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
-    <uses-permission android:name="android.permission.FLASHLIGHT" />
 
     <uses-feature
         android:name="android.hardware.microphone"
@@ -84,20 +82,6 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
-
-        <!-- Accessibility service for global phone actions (Back, Home, Recents, Screenshot, Lock Screen) & shortcut wake -->
-        <service
-            android:name=".XenoshAccessibilityService"
-            android:exported="false"
-            android:label="@string/app_name"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/xenosh_accessibility_service" />
-        </service>
 
         <!-- High-priority receiver for reminders scheduled by Xenosh voice/chat -->
         <receiver

@@ -465,10 +465,7 @@ class MainActivity : AppCompatActivity() {
             onSetFlashlight = { enabled -> toggleNativeFlashlight(enabled) },
             onAdjustVolume = { action -> adjustNativeVolume(action) },
             onOpenSystemSettings = { settingKey -> openNativeSettings(settingKey) },
-            onIsAccessibilityEnabled = { XenoshAccessibilityService.isEnabled() },
-            onOpenAccessibilitySettings = { openNativeAccessibilitySettings() },
             onOpenAssistantSettings = { openNativeAssistantSettings() },
-            onPerformSystemAction = { actionKey -> XenoshAccessibilityService.performSystemAction(actionKey) },
         )
         wv.addJavascriptInterface(bridge, "NovaAndroidBridge")
 
@@ -1487,15 +1484,7 @@ class MainActivity : AppCompatActivity() {
             )
             val safeTrigger = maxOf(triggerAtMs, System.currentTimeMillis() + 3000L)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                try {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !am.canScheduleExactAlarms()) {
-                        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, safeTrigger, pending)
-                    } else {
-                        am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, safeTrigger, pending)
-                    }
-                } catch (_: SecurityException) {
-                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, safeTrigger, pending)
-                }
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, safeTrigger, pending)
             } else {
                 am.set(AlarmManager.RTC_WAKEUP, safeTrigger, pending)
             }
@@ -1590,18 +1579,6 @@ class MainActivity : AppCompatActivity() {
         }
         return try {
             startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            true
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    private fun openNativeAccessibilitySettings(): Boolean {
-        return try {
-            startActivity(
-                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
             true
         } catch (_: Exception) {
             false
