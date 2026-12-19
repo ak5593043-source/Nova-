@@ -9,6 +9,7 @@ import {
   getStudioVoiceDisplayLabel,
   normalizeStudioVoiceURIForCharacter,
 } from '../utils/studioVoices.ts';
+import { splitTextForSpeech } from '../utils/speechChunker.ts';
 
 export type PlaybackState = 'idle' | 'loading' | 'playing' | 'paused';
 
@@ -198,8 +199,17 @@ export function useSpeech(options?: {
   const streamEndedRef = useRef<boolean>(false);
   const streamPlayingRef = useRef<boolean>(false);
   const streamOnDoneRef = useRef<(() => void) | null>(null);
+  const streamOverrideRef = useRef<{
+    characterId?: CharacterId;
+    voiceURI?: string;
+    voiceTone?: string;
+  } | null>(null);
   const ttsInFlightRef = useRef<boolean>(false);
   const streamBackupOnlyRef = useRef<boolean>(false);
+  const isPausedRef = useRef<boolean>(false);
+  const resumeQueueWaiterRef = useRef<(() => void) | null>(null);
+  const activeUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
+  const nativeTtsSessionRef = useRef<number>(0);
 
   const rate = options?.rate ?? 1.0;
   const pitch = options?.pitch ?? 1.0;
@@ -594,27 +604,68 @@ export function useSpeech(options?: {
       const activeChar = overrideCharacterId || characterIdRef.current;
       const isMale = activeChar === 'jarvis-male';
 
-      // Priority A (Android APK): Use native Android offline TextToSpeech engine directly (works 100% offline even when WebView speechSynthesis is silent!)
+      // Priority A (Android APK): Chain safe chunks through native Android offline TextToSpeech
+      // so replies longer than TextToSpeech.getMaxSpeechInputLength() (~4000 chars) never clip.
       if (typeof window !== 'undefined') {
         const bridge = (window as any).NovaAndroidBridge;
         if (bridge && typeof bridge.speakOffline === 'function') {
           try {
             const langTag = targetLang === 'en' ? 'en-US' : 'hi-IN';
+            const nativeChunks = splitTextForSpeech(text, {
+              firstChunkMaxChars: 900,
+              maxChunkChars: 1400,
+            });
+            const chunksToSpeak = nativeChunks.length > 0 ? nativeChunks : [text];
+            const nativeSessionId = ++nativeTtsSessionRef.current;
+            const genAtStart = speechGenRef.current;
+            let nativeIdx = 0;
+
+            const finishNative = () => {
+              if (nativeSessionId !== nativeTtsSessionRef.current || genAtStart !== speechGenRef.current) {
+                return;
+              }
+              setPlaybackState('idle');
+              setActiveMessageId(null);
+              if (onEnd) onEnd();
+            };
+
+            const speakNextNativeChunk = (): boolean => {
+              if (nativeSessionId !== nativeTtsSessionRef.current || genAtStart !== speechGenRef.current) {
+                return false;
+              }
+              if (nativeIdx >= chunksToSpeak.length) {
+                finishNative();
+                return true;
+              }
+              const chunk = chunksToSpeak[nativeIdx++];
+              return Boolean(bridge.speakOffline(chunk, langTag, rate, pitch, !isMale));
+            };
+
             (window as any).__onNovaNativeTtsStart = () => {
+              if (nativeSessionId !== nativeTtsSessionRef.current || genAtStart !== speechGenRef.current) return;
               setPlaybackState('playing');
             };
             (window as any).__onNovaNativeTtsEnd = () => {
-              setPlaybackState('idle');
-              setActiveMessageId(null);
-              if (onEnd) onEnd();
+              if (nativeSessionId !== nativeTtsSessionRef.current || genAtStart !== speechGenRef.current) return;
+              if (nativeIdx < chunksToSpeak.length) {
+                const ok = speakNextNativeChunk();
+                if (!ok) finishNative();
+                return;
+              }
+              finishNative();
             };
             (window as any).__onNovaNativeTtsError = () => {
-              setPlaybackState('idle');
-              setActiveMessageId(null);
-              if (onEnd) onEnd();
+              if (nativeSessionId !== nativeTtsSessionRef.current || genAtStart !== speechGenRef.current) return;
+              if (nativeIdx < chunksToSpeak.length) {
+                const ok = speakNextNativeChunk();
+                if (!ok) finishNative();
+                return;
+              }
+              finishNative();
             };
+
             setActiveVoiceName(getVoiceDisplayLabel(activeChar, overrideVoiceURI || voiceURIRef.current));
-            const started = bridge.speakOffline(text, langTag, rate, pitch, !isMale);
+            const started = speakNextNativeChunk();
             if (started) {
               setPlaybackState('playing');
               return;
@@ -697,26 +748,30 @@ export function useSpeech(options?: {
           : 'Xenosh · Device Voice'
       );
 
-      // Split long text into clean sentence chunks so Chrome/Android speechSynthesis never cuts off mid-paragraph
-      const sentences =
-        text.length > 180
-          ? (text.match(/[^.!?।\n]+[.!?।\n]*/g) || [text]).map((s) => s.trim()).filter(Boolean)
-          : [text];
+      // Split long text into strict <= 165-char sentence/clause/word chunks so Chrome's ~15s
+      // speechSynthesis utterance cutoff bug never clips long paragraphs or punctuation-free text.
+      const sentences = splitTextForSpeech(text, {
+        firstChunkMaxChars: 140,
+        maxChunkChars: 165,
+      });
+      const browserChunks = sentences.length > 0 ? sentences : [text.trim()].filter(Boolean);
 
       let idx = 0;
       const genAtStart = speechGenRef.current;
 
       const speakNext = () => {
         if (genAtStart !== speechGenRef.current) return;
-        if (idx >= sentences.length) {
+        if (idx >= browserChunks.length) {
+          activeUtteranceRef.current = null;
           setPlaybackState('idle');
           setActiveMessageId(null);
           if (onEnd) onEnd();
           return;
         }
 
-        const chunk = sentences[idx++];
+        const chunk = browserChunks[idx++];
         const utterance = new SpeechSynthesisUtterance(chunk);
+        activeUtteranceRef.current = utterance;
         utterance.lang = chosenVoice?.lang || (targetLang === 'hi' && /[\u0900-\u097F]/.test(chunk) ? 'hi-IN' : 'en-US');
         utterance.rate = rate;
         utterance.volume = volume;
@@ -724,6 +779,7 @@ export function useSpeech(options?: {
         if (chosenVoice) utterance.voice = chosenVoice;
 
         utterance.onstart = () => {
+          if (genAtStart !== speechGenRef.current) return;
           setPlaybackState('playing');
         };
 
@@ -741,12 +797,15 @@ export function useSpeech(options?: {
         };
 
         utterance.onend = () => {
+          if (genAtStart !== speechGenRef.current) return;
           speakNext();
         };
 
         utterance.onerror = (e) => {
+          if (genAtStart !== speechGenRef.current) return;
           console.warn('Browser TTS error:', e);
           if (e.error === 'interrupted' || e.error === 'canceled') {
+            activeUtteranceRef.current = null;
             setPlaybackState('idle');
             setActiveMessageId(null);
             return;
@@ -761,26 +820,6 @@ export function useSpeech(options?: {
     },
     [options?.voiceURI, rate, pitch, volume]
   );
-
-  const sanitizeForVoiceChunk = useCallback((rawText: string): string => {
-    const strippedActions = rawText
-      .replace(/\[PROMPT_BOX:\s*\{[\s\S]*?\}\s*\]/gi, '')
-      .replace(/\[PROMPT_BOX:\s*\{[\s\S]*$/gi, '')
-      .replace(/\[DAILY_ACTION:\s*\{[\s\S]*?\}\s*\]/gi, '')
-      .replace(/\[DAILY_ACTION:\s*\{[\s\S]*$/gi, '')
-      .replace(/\[ACTION:\s*\{[\s\S]*?\}\s*\]/gi, '');
-    return strippedActions
-      .replace(/\[FOLLOWUPS:\s*\[[\s\S]*$/gi, '')
-      .replace(/\[PDF:\s*\{[\s\S]*$/gi, '')
-      .replace(/```[\s\S]*?```/g, ' code snippet ')
-      .replace(/`([^`]+)`/g, '$1')
-      .replace(/\$\$[\s\S]*?\$\$/g, ' formula ')
-      .replace(/\$([^$]+)\$/g, '$1')
-      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-      .replace(/[*#_~>]/g, '')
-      .replace(/\s+/g, ' ')
-      .trim();
-  }, []);
 
   const revokeBlobUrl = useCallback((url?: string) => {
     if (!url || !managedBlobUrlsRef.current.has(url)) return;
@@ -835,10 +874,16 @@ export function useSpeech(options?: {
       },
       gen: number
     ): Promise<{ src: string; isObjectUrl: boolean; voice: string; provider?: string } | null> => {
-      for (let attempt = 0; attempt < 2; attempt++) {
+      const maxAttempts = payload.fast ? 1 : 2;
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
         if (gen !== speechGenRef.current) return null;
         const ctrl = new AbortController();
         activeTtsControllersRef.current.add(ctrl);
+        const timeoutId = setTimeout(() => {
+          try {
+            ctrl.abort();
+          } catch {}
+        }, payload.fast ? 9500 : 18000);
         try {
           const res = await fetch(apiUrl('/api/tts'), {
             method: 'POST',
@@ -870,15 +915,19 @@ export function useSpeech(options?: {
             }
           }
         } catch (err: any) {
-          if (err?.name === 'AbortError' || gen !== speechGenRef.current) {
+          if (gen !== speechGenRef.current) {
+            return null;
+          }
+          if (err?.name === 'AbortError' && payload.fast) {
             return null;
           }
         } finally {
+          clearTimeout(timeoutId);
           activeTtsControllersRef.current.delete(ctrl);
         }
 
-        if (attempt === 0 && gen === speechGenRef.current) {
-          await new Promise((r) => setTimeout(r, 240));
+        if (attempt + 1 < maxAttempts && gen === speechGenRef.current) {
+          await new Promise((r) => setTimeout(r, 180));
         }
       }
       return null;
@@ -888,6 +937,14 @@ export function useSpeech(options?: {
 
   const abortAllPendingTts = useCallback(() => {
     speechGenRef.current += 1;
+    nativeTtsSessionRef.current += 1;
+    activeUtteranceRef.current = null;
+    isPausedRef.current = false;
+    if (resumeQueueWaiterRef.current) {
+      const wake = resumeQueueWaiterRef.current;
+      resumeQueueWaiterRef.current = null;
+      wake();
+    }
     for (const ctrl of activeTtsControllersRef.current) {
       try {
         ctrl.abort();
@@ -900,6 +957,7 @@ export function useSpeech(options?: {
     streamEndedRef.current = false;
     streamPlayingRef.current = false;
     streamOnDoneRef.current = null;
+    streamOverrideRef.current = null;
     ttsInFlightRef.current = false;
     streamBackupOnlyRef.current = false;
   }, [revokeAllBlobUrls]);
@@ -918,15 +976,19 @@ export function useSpeech(options?: {
         return { kind: 'browser', text: cleanText, lang: detectedLang };
       }
 
-      const activeChar = characterIdRef.current;
-      const safeVoiceName = resolveRequestedVoiceURI(activeChar, voiceURIRef.current);
+      const override = streamOverrideRef.current;
+      const activeChar = override?.characterId || characterIdRef.current;
+      const safeVoiceName = resolveRequestedVoiceURI(
+        activeChar,
+        override?.voiceURI || voiceURIRef.current
+      );
 
       const audioResult = await fetchServerTtsAudioWithRetry(
         {
           text: cleanText,
           characterId: activeChar,
           voiceName: safeVoiceName,
-          voiceTone: voiceToneRef.current || 'nova-studio',
+          voiceTone: override?.voiceTone || voiceToneRef.current || 'nova-studio',
           emotion: resolveCurrentEmotion(),
           fast,
           ...(streamBackupOnlyRef.current ? { preferBackupOnly: true } : {}),
@@ -979,6 +1041,12 @@ export function useSpeech(options?: {
 
       try {
         while (gen === speechGenRef.current && speechQueueRef.current.length > 0) {
+          if (isPausedRef.current) {
+            await new Promise<void>((resolve) => {
+              resumeQueueWaiterRef.current = resolve;
+            });
+            if (gen !== speechGenRef.current) return;
+          }
           scheduleNextQueuePrefetch(gen);
           const nextItem = speechQueueRef.current.shift()!;
           const chunkPromise =
@@ -992,6 +1060,17 @@ export function useSpeech(options?: {
             }
             return;
           }
+          if (isPausedRef.current) {
+            await new Promise<void>((resolve) => {
+              resumeQueueWaiterRef.current = resolve;
+            });
+            if (gen !== speechGenRef.current) {
+              if (prepared.kind === 'audio' && prepared.isObjectUrl) {
+                revokeBlobUrl(prepared.src);
+              }
+              return;
+            }
+          }
           if (prepared.kind === 'skip') continue;
 
           if (prepared.kind === 'audio' && audioRef.current) {
@@ -1001,6 +1080,7 @@ export function useSpeech(options?: {
               return;
             }
             const audioEl = audioRef.current;
+            const override = streamOverrideRef.current;
             await new Promise<void>((resolve) => {
               const finishChunk = () => {
                 if (prepared.isObjectUrl) revokeBlobUrl(prepared.src);
@@ -1014,7 +1094,7 @@ export function useSpeech(options?: {
               setActiveVoiceName(prepared.voice);
               playAudioElementReliably(audioEl, prepared.src, rateRef.current, volumeRef.current)
                 .then(() => {
-                  if (gen === speechGenRef.current) {
+                  if (gen === speechGenRef.current && !isPausedRef.current) {
                     setPlaybackState('playing');
                   }
                 })
@@ -1022,19 +1102,32 @@ export function useSpeech(options?: {
                   currentEndCallbackRef.current = null;
                   if (prepared.isObjectUrl) revokeBlobUrl(prepared.src);
                   if (gen === speechGenRef.current) {
-                    speakWithBrowserNative(nextItem.text, detectLanguage(nextItem.text), () => resolve());
+                    speakWithBrowserNative(
+                      nextItem.text,
+                      detectLanguage(nextItem.text),
+                      () => resolve(),
+                      override?.characterId,
+                      override?.voiceURI
+                    );
                   } else {
                     resolve();
                   }
                 });
             });
           } else if (prepared.kind === 'browser') {
+            const override = streamOverrideRef.current;
             await new Promise<void>((resolve) => {
               if (gen !== speechGenRef.current) {
                 resolve();
                 return;
               }
-              speakWithBrowserNative(prepared.text, prepared.lang, () => resolve());
+              speakWithBrowserNative(
+                prepared.text,
+                prepared.lang,
+                () => resolve(),
+                override?.characterId,
+                override?.voiceURI
+              );
             });
           }
         }
@@ -1088,18 +1181,23 @@ export function useSpeech(options?: {
   const enqueueSpeechChunk = useCallback(
     (rawChunk: string) => {
       if (!streamActiveRef.current) return;
-      const clean = sanitizeForVoiceChunk(rawChunk);
-      if (!clean) return;
+      const subChunks = splitTextForSpeech(rawChunk, {
+        firstChunkMaxChars: 340,
+        maxChunkChars: 420,
+      });
+      if (subChunks.length === 0) return;
 
       const gen = speechGenRef.current;
-      speechQueueRef.current.push({ text: clean, promise: null });
+      for (const chunk of subChunks) {
+        speechQueueRef.current.push({ text: chunk, promise: null });
+      }
       scheduleNextQueuePrefetch(gen);
 
       if (!streamPlayingRef.current) {
         void drainSpeechQueue(gen);
       }
     },
-    [sanitizeForVoiceChunk, scheduleNextQueuePrefetch, drainSpeechQueue]
+    [scheduleNextQueuePrefetch, drainSpeechQueue]
   );
 
   const endSpeechStream = useCallback(() => {
@@ -1130,14 +1228,67 @@ export function useSpeech(options?: {
       fast = false,
       customCharacterId?: CharacterId
     ) => {
-      const cleanText = sanitizeForVoiceChunk(text);
-      if (!cleanText) {
+      const chunks = splitTextForSpeech(text, {
+        firstChunkMaxChars: 340,
+        maxChunkChars: 420,
+      });
+      if (chunks.length === 0) {
         if (onEnd) onEnd();
         return;
       }
 
-      const detectedLang = detectLanguage(cleanText);
       const effectiveChar = customCharacterId || characterIdRef.current;
+      const resolvedVoiceURI = resolveRequestedVoiceURI(
+        effectiveChar,
+        customVoiceURI || voiceURIRef.current
+      );
+      const resolvedVoiceTone = customVoiceTone || options?.voiceTone || 'nova-studio';
+
+      // Long reply path: use sentence-by-sentence lookahead-prefetched streaming queue so
+      // chunk 1 starts fast and the ENTIRE reply plays end-to-end with zero truncation or timeouts.
+      if (chunks.length > 1) {
+        abortAllPendingTts();
+        if (audioRef.current) {
+          audioRef.current.pause();
+        }
+        if (typeof window !== 'undefined') {
+          try {
+            (window as any).NovaAndroidBridge?.stopOfflineSpeech?.();
+          } catch {}
+          if (window.speechSynthesis) {
+            window.speechSynthesis.cancel();
+          }
+        }
+        currentEndCallbackRef.current = null;
+        streamOverrideRef.current = {
+          characterId: effectiveChar,
+          voiceURI: resolvedVoiceURI,
+          voiceTone: resolvedVoiceTone,
+        };
+        streamActiveRef.current = true;
+        streamEndedRef.current = true;
+        streamPlayingRef.current = false;
+        streamBackupOnlyRef.current = false;
+        ttsInFlightRef.current = false;
+        streamOnDoneRef.current = onEnd || null;
+
+        setPlaybackState('loading');
+        if (messageId) {
+          setActiveMessageId(messageId);
+        }
+
+        const gen = speechGenRef.current;
+        for (const chunk of chunks) {
+          speechQueueRef.current.push({ text: chunk, promise: null });
+        }
+        scheduleNextQueuePrefetch(gen);
+        void drainSpeechQueue(gen);
+        return;
+      }
+
+      // Fast single-request path for short replies
+      const cleanText = chunks[0];
+      const detectedLang = detectLanguage(cleanText);
 
       abortAllPendingTts();
       const gen = speechGenRef.current;
@@ -1145,8 +1296,13 @@ export function useSpeech(options?: {
       if (audioRef.current) {
         audioRef.current.pause();
       }
-      if (typeof window !== 'undefined' && window.speechSynthesis) {
-        window.speechSynthesis.cancel();
+      if (typeof window !== 'undefined') {
+        try {
+          (window as any).NovaAndroidBridge?.stopOfflineSpeech?.();
+        } catch {}
+        if (window.speechSynthesis) {
+          window.speechSynthesis.cancel();
+        }
       }
 
       setPlaybackState('loading');
@@ -1163,18 +1319,13 @@ export function useSpeech(options?: {
         (isOnlineOptionRef.current ?? true) &&
         (typeof navigator === 'undefined' || navigator.onLine);
 
-      const resolvedVoiceURI = resolveRequestedVoiceURI(
-        effectiveChar,
-        customVoiceURI || voiceURIRef.current
-      );
-
       if (preferNeural && online) {
         const audioResult = await fetchServerTtsAudioWithRetry(
           {
             text: cleanText,
             characterId: effectiveChar,
             voiceName: resolvedVoiceURI,
-            voiceTone: customVoiceTone || options?.voiceTone || 'nova-studio',
+            voiceTone: resolvedVoiceTone,
             emotion: resolveCurrentEmotion(),
             fast,
           },
@@ -1220,7 +1371,6 @@ export function useSpeech(options?: {
       speakWithBrowserNative(cleanText, detectedLang, onEnd, effectiveChar, resolvedVoiceURI);
     },
     [
-      sanitizeForVoiceChunk,
       abortAllPendingTts,
       preferNeural,
       rate,
@@ -1230,11 +1380,14 @@ export function useSpeech(options?: {
       ensureAudioAnalyser,
       playAudioElementReliably,
       revokeBlobUrl,
+      scheduleNextQueuePrefetch,
+      drainSpeechQueue,
       speakWithBrowserNative,
     ]
   );
 
   const pause = useCallback(() => {
+    isPausedRef.current = true;
     if (audioRef.current && !audioRef.current.paused) {
       audioRef.current.pause();
       setPlaybackState('paused');
@@ -1247,6 +1400,12 @@ export function useSpeech(options?: {
   }, []);
 
   const resume = useCallback(() => {
+    isPausedRef.current = false;
+    if (resumeQueueWaiterRef.current) {
+      const wake = resumeQueueWaiterRef.current;
+      resumeQueueWaiterRef.current = null;
+      wake();
+    }
     if (audioRef.current && audioRef.current.paused && audioRef.current.src) {
       audioRef.current
         .play()

@@ -67,14 +67,15 @@ export const JARVIS_MALE_VOICE_PRESET: TtsVoicePreset = {
   geminiStyle:
     'Deep, charismatic, warm young male voice speaking smooth, effortless Hindi, Hinglish, and English with crisp clarity',
   voiceLabel: 'Xenosh · Arjun (Boy)',
-  pitch: '-2Hz',
-  rate: '+0%',
+  pitch: '+0Hz',
+  rate: '+2%',
   volume: '+0%',
   warmEq: true,
 };
 
 const MALE_EDGE_NEURAL_VOICES = new Set([
   'en-US-BrianMultilingualNeural',
+  'en-US-AndrewMultilingualNeural',
   'en-US-GuyNeural',
   'en-AU-WilliamMultilingualNeural',
 ]);
@@ -169,7 +170,7 @@ export function resolveCharacterVoicePreset(
 ): TtsVoicePreset {
   const isExplicitMaleVoice =
     typeof customVoiceName === 'string' &&
-    /(Brian|William|Guy|Charon|Orus|Alnilam|Puck|Fenrir|Arjun|Rohan|Vikram|Aarav|Kabir|Male)/i.test(
+    /(Brian|Andrew|William|Guy|Charon|Orus|Alnilam|Puck|Fenrir|Arjun|Rohan|Vikram|Aarav|Kabir|Male)/i.test(
       customVoiceName
     );
   const isExplicitFemaleVoice =
@@ -253,11 +254,16 @@ export function cleanTextForSpeech(rawText: string): string {
   if (!rawText || typeof rawText !== 'string') return '';
 
   return rawText
-    .replace(/\[PROMPT_BOX:\s*\{[\s\S]*?\}\s*\]/gi, '')
-    .replace(/\[PROMPT_BOX:\s*\{[\s\S]*$/gi, '')
-    .replace(/\[DAILY_ACTION:[\s\S]*?\]/g, '')
-    .replace(/\[ACTION:[\s\S]*?\]/g, '')
-    .replace(/\[PDF:[\s\S]*?\]/g, '')
+    .replace(/\[PROMPT_BOX:\s*\{[\s\S]*?\}\s*\]/gi, ' ')
+    .replace(/\[DAILY_ACTION:\s*\{[\s\S]*?\}\s*\]/gi, ' ')
+    .replace(/\[ACTION:\s*\{[\s\S]*?\}\s*\]/gi, ' ')
+    .replace(/\[PDF:\s*\{[\s\S]*?\}\s*\]/gi, ' ')
+    .replace(/\[FOLLOWUPS:\s*\[[\s\S]*?\]\s*\]/gi, ' ')
+    .replace(/\[PROMPT_BOX:\s*\{[\s\S]*$/gi, ' ')
+    .replace(/\[DAILY_ACTION:\s*\{[\s\S]*$/gi, ' ')
+    .replace(/\[ACTION:\s*\{[\s\S]*$/gi, ' ')
+    .replace(/\[PDF:\s*\{[\s\S]*$/gi, ' ')
+    .replace(/\[FOLLOWUPS:\s*\[[\s\S]*$/gi, ' ')
     .replace(/```[\s\S]*?```/g, ' code snippet ')
     .replace(/`([^`]+)`/g, '$1')
     .replace(/\$\$([\s\S]*?)\$\$/g, (_m, expr) => {
@@ -266,10 +272,15 @@ export function cleanTextForSpeech(rawText: string): string {
     })
     .replace(/\$([^$]+)\$/g, (_m, expr) => ` ${speakableLatex(expr)} `)
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/https?:\/\/\S+/gi, ' ')
     .replace(/[*#_~>|]/g, ' ')
+    .replace(/\r\n/g, '\n')
     .replace(/\n{2,}/g, '. ')
+    .replace(/\n+\s*[-•]\s+/g, '. ')
     .replace(/\n+/g, ', ')
+    .replace(/([.!?।])\s*\./g, '$1')
     .replace(/\s+/g, ' ')
+    .replace(/\s+([,.;!?।])/g, '$1')
     .trim();
 }
 
@@ -291,13 +302,13 @@ export function escapeForEdgeTts(text: string): string {
 }
 
 /**
- * Splits cleaned speech text into natural sentence-bounded chunks so Edge Neural backup
- * synthesizes each chunk quickly without timing out on long AI responses.
+ * Splits cleaned speech text into natural sentence-bounded chunks so neural TTS
+ * synthesizes long responses completely without cutting off or timing out.
  */
 export function splitSpeechIntoChunks(
   text: string,
   maxChunkChars = 280,
-  maxTotalChars = 2400
+  maxTotalChars = 24000
 ): string[] {
   const safe = escapeForEdgeTts(text);
   if (!safe) return [];
@@ -557,5 +568,92 @@ export function ensureWavBuffer(rawBuf: Buffer, mimeType?: string): Buffer {
 
   return Buffer.concat([header, rawBuf]);
 }
+
+function extractWavPcmInfo(buf: Buffer): {
+  sampleRate: number;
+  channels: number;
+  bitsPerSample: number;
+  pcm: Buffer;
+} | null {
+  if (buf.length < 44) return null;
+  if (buf.subarray(0, 4).toString('ascii') !== 'RIFF' || buf.subarray(8, 12).toString('ascii') !== 'WAVE') {
+    return null;
+  }
+
+  let sampleRate = 24000;
+  let channels = 1;
+  let bitsPerSample = 16;
+  let pcm: Buffer | null = null;
+  let offset = 12;
+
+  while (offset + 8 <= buf.length) {
+    const chunkId = buf.subarray(offset, offset + 4).toString('ascii');
+    const chunkSize = buf.readUInt32LE(offset + 4);
+    const dataStart = offset + 8;
+    const dataEnd = Math.min(buf.length, dataStart + chunkSize);
+
+    if (chunkId === 'fmt ' && chunkSize >= 16 && dataStart + 16 <= buf.length) {
+      channels = buf.readUInt16LE(dataStart + 2) || 1;
+      sampleRate = buf.readUInt32LE(dataStart + 4) || 24000;
+      bitsPerSample = buf.readUInt16LE(dataStart + 14) || 16;
+    } else if (chunkId === 'data') {
+      pcm = buf.subarray(dataStart, dataEnd);
+      break;
+    }
+
+    offset = dataStart + chunkSize + (chunkSize % 2);
+  }
+
+  if (!pcm || pcm.length === 0) return null;
+  return { sampleRate, channels, bitsPerSample, pcm };
+}
+
+/**
+ * Merges multiple RIFF/WAVE audio buffers into a single valid WAV buffer so
+ * multi-chunk Gemini Studio TTS responses play seamlessly with zero clipping.
+ */
+export function concatWavBuffers(buffers: Buffer[]): Buffer {
+  const valid = buffers.filter((b) => b && b.length > 44);
+  if (valid.length === 0) return Buffer.alloc(0);
+  if (valid.length === 1) return valid[0];
+
+  const firstInfo = extractWavPcmInfo(valid[0]);
+  if (!firstInfo) return valid[0];
+
+  const pcmParts: Buffer[] = [firstInfo.pcm];
+  for (let i = 1; i < valid.length; i++) {
+    const info = extractWavPcmInfo(valid[i]);
+    if (
+      info &&
+      info.sampleRate === firstInfo.sampleRate &&
+      info.channels === firstInfo.channels &&
+      info.bitsPerSample === firstInfo.bitsPerSample
+    ) {
+      pcmParts.push(info.pcm);
+    }
+  }
+
+  const combinedPcm = Buffer.concat(pcmParts);
+  const byteRate = firstInfo.sampleRate * firstInfo.channels * (firstInfo.bitsPerSample / 8);
+  const blockAlign = firstInfo.channels * (firstInfo.bitsPerSample / 8);
+
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0, 'ascii');
+  header.writeUInt32LE(36 + combinedPcm.length, 4);
+  header.write('WAVE', 8, 'ascii');
+  header.write('fmt ', 12, 'ascii');
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(firstInfo.channels, 22);
+  header.writeUInt32LE(firstInfo.sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(firstInfo.bitsPerSample, 34);
+  header.write('data', 36, 'ascii');
+  header.writeUInt32LE(combinedPcm.length, 40);
+
+  return Buffer.concat([header, combinedPcm]);
+}
+
 
 

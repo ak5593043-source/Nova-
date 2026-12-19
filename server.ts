@@ -77,6 +77,7 @@ import {
   applyStudioVocalWarmth,
   classifyGeminiTtsError,
   ensureWavBuffer,
+  concatWavBuffers,
   GEMINI_STUDIO_TTS_MODELS,
   NOVA_VOICE_PRESET,
   type GeminiPrebuiltVoiceName,
@@ -971,6 +972,7 @@ const ttsAi = process.env.GEMINI_API_KEY?.trim()
   : null;
 
 const geminiModelCooldowns = new Map<string, number>();
+let lastWorkingGeminiModel: string | null = null;
 
 function hasAvailableGeminiTtsModel(now = Date.now()): boolean {
   return GEMINI_STUDIO_TTS_MODELS.some(
@@ -988,28 +990,37 @@ function getNextGeminiRecoveryMs(now = Date.now()): number {
   return Number.isFinite(minRemaining) ? minRemaining : 0;
 }
 
-async function generateGeminiTtsAudio(
-  text: string,
+async function synthesizeSingleGeminiChunk(
+  chunkText: string,
   voiceName: GeminiPrebuiltVoiceName,
   style: string,
+  attemptTimeoutMs: number,
+  preferredModel?: string,
   fastMode = false
 ): Promise<{ audio: Buffer; modelUsed: string } | null> {
   if (!ttsAi) return null;
-  const clipped = text.slice(0, fastMode ? 520 : 1400).trim();
-  if (!clipped) return null;
+  const trimmed = chunkText.trim();
+  if (!trimmed) return null;
 
-  const attemptTimeoutMs = fastMode ? 9000 : 14000;
+  const firstChoice = preferredModel || lastWorkingGeminiModel;
+  const modelOrder = firstChoice
+    ? [
+        ...GEMINI_STUDIO_TTS_MODELS.filter((m) => m.model === firstChoice),
+        ...GEMINI_STUDIO_TTS_MODELS.filter((m) => m.model !== firstChoice),
+      ]
+    : GEMINI_STUDIO_TTS_MODELS;
+  const maxAttempts = fastMode ? 1 : 2;
 
-  for (const cfg of GEMINI_STUDIO_TTS_MODELS) {
+  for (const cfg of modelOrder) {
     if (Date.now() < (geminiModelCooldowns.get(cfg.model) || 0)) {
       continue;
     }
 
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
       try {
         const partPayload = cfg.supportsSpeechMetadata
-          ? ({ text: clipped, speechMetadata: { style } } as any)
-          : { text: clipped };
+          ? ({ text: trimmed, speechMetadata: { style } } as any)
+          : { text: trimmed };
 
         const response = await Promise.race([
           ttsAi.models.generateContent({
@@ -1037,6 +1048,7 @@ async function generateGeminiTtsAudio(
         if (inlineData?.data) {
           const rawBuf = Buffer.from(inlineData.data, 'base64');
           if (rawBuf.length > 500) {
+            lastWorkingGeminiModel = cfg.model;
             return {
               audio: ensureWavBuffer(rawBuf, inlineData.mimeType),
               modelUsed: cfg.model,
@@ -1046,7 +1058,7 @@ async function generateGeminiTtsAudio(
       } catch (err: any) {
         const classified = classifyGeminiTtsError(err);
         if (classified.isRateLimit) {
-          if (attempt === 0 && classified.parsedRetryMs > 0 && classified.parsedRetryMs <= 3000) {
+          if (attempt + 1 < maxAttempts && classified.parsedRetryMs > 0 && classified.parsedRetryMs <= 3000) {
             await new Promise((r) => setTimeout(r, classified.parsedRetryMs));
             continue;
           }
@@ -1054,19 +1066,75 @@ async function generateGeminiTtsAudio(
             cfg.model,
             Math.max(geminiModelCooldowns.get(cfg.model) || 0, Date.now() + classified.cooldownMs)
           );
+          if (lastWorkingGeminiModel === cfg.model) lastWorkingGeminiModel = null;
           break; // Jump immediately to next Studio TTS model in pool
+        }
+        if (/timeout/i.test(String(err?.message || ''))) {
+          geminiModelCooldowns.set(
+            cfg.model,
+            Math.max(geminiModelCooldowns.get(cfg.model) || 0, Date.now() + (fastMode ? 25_000 : 12_000))
+          );
+          if (lastWorkingGeminiModel === cfg.model) lastWorkingGeminiModel = null;
+          break;
         }
         if (!classified.retryable) {
           break; // Try next model in pool
         }
-        if (attempt === 0) {
-          await new Promise((r) => setTimeout(r, 240));
+        if (attempt + 1 < maxAttempts) {
+          await new Promise((r) => setTimeout(r, 200));
           continue;
         }
       }
     }
   }
   return null;
+}
+
+async function generateGeminiTtsAudio(
+  text: string,
+  voiceName: GeminiPrebuiltVoiceName,
+  style: string,
+  fastMode = false
+): Promise<{ audio: Buffer; modelUsed: string } | null> {
+  if (!ttsAi) return null;
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+
+  const chunkLimit = fastMode ? 520 : 880;
+  const attemptTimeoutMs = fastMode ? 5500 : 14000;
+
+  // Normal single-chunk path (covers all short replies and pre-chunked client requests)
+  if (trimmed.length <= chunkLimit) {
+    return synthesizeSingleGeminiChunk(trimmed, voiceName, style, attemptTimeoutMs, undefined, fastMode);
+  }
+
+  // Long direct-request path: split into cohesive chunks and merge into one valid WAV buffer
+  // so no part of a long reply is EVER silently truncated.
+  const chunks = splitSpeechIntoChunks(trimmed, chunkLimit, 24000);
+  if (chunks.length === 0) return null;
+
+  const wavParts: Buffer[] = [];
+  let modelUsed = '';
+  for (const chunk of chunks) {
+    const part = await synthesizeSingleGeminiChunk(
+      chunk,
+      voiceName,
+      style,
+      attemptTimeoutMs,
+      modelUsed || undefined,
+      fastMode
+    );
+    if (!part) {
+      // Fall back to backup neural voice for the COMPLETE reply rather than returning a partial clip
+      return null;
+    }
+    if (!modelUsed) modelUsed = part.modelUsed;
+    wavParts.push(part.audio);
+  }
+
+  const merged = concatWavBuffers(wavParts);
+  if (merged.length <= 500) return null;
+  return { audio: merged, modelUsed };
 }
 
 const TTS_AUDIO_CACHE = new Map<string, CachedTtsEntry>();
@@ -1169,7 +1237,7 @@ async function generateNovaNeuralAudio(
   volume = NOVA_VOICE_PRESET.volume,
   fastMode = false
 ): Promise<Buffer | null> {
-  const speechChunks = splitSpeechIntoChunks(text, fastMode ? 220 : 280, fastMode ? 1200 : 2400);
+  const speechChunks = splitSpeechIntoChunks(text, fastMode ? 240 : 300, 24000);
   if (speechChunks.length === 0) return null;
 
   const results: Array<Buffer | null> = new Array(speechChunks.length).fill(null);
@@ -1362,31 +1430,40 @@ app.post('/api/tts', async (req: Request, res: Response) => {
       }
     }
 
-    // STAGE 2 (BACKUP): Smooth Multilingual Neural Voices (Ava/Emma for Girl, Brian for Boy — zero robotic Indian IVR voices)
+    // STAGE 2 (BACKUP): Smooth Multilingual Neural Voices (Ava/Emma for Girl, Brian/Andrew for Boy — zero robotic Indian IVR voices)
     const effectiveBackupVoice = isMaleVoice
       ? 'en-US-BrianMultilingualNeural'
       : studioVoice.voiceName === 'Kore'
       ? 'en-US-EmmaMultilingualNeural'
       : 'en-US-AvaMultilingualNeural';
 
+    const secondaryBackupVoice = isMaleVoice
+      ? 'en-US-AndrewMultilingualNeural'
+      : effectiveBackupVoice === 'en-US-AvaMultilingualNeural'
+      ? 'en-US-EmmaMultilingualNeural'
+      : 'en-US-AvaMultilingualNeural';
+
     const effectivePitch =
-      pitch || (isMaleVoice ? '-2Hz' : emotionalProsody.pitch);
+      pitch || (isMaleVoice ? '+0Hz' : emotionalProsody.pitch);
+
+    const effectiveRate =
+      rate || (isMaleVoice ? '+2%' : emotionalProsody.rate);
 
     let neuralAudioBuf = await generateNovaNeuralAudio(
       cleanedText,
       effectiveBackupVoice,
       effectivePitch,
-      rate || emotionalProsody.rate,
+      effectiveRate,
       volume || preset.volume,
       isFastMode
     );
 
-    if ((!neuralAudioBuf || neuralAudioBuf.length === 0) && effectiveBackupVoice !== preset.voiceName) {
+    if (!neuralAudioBuf || neuralAudioBuf.length === 0) {
       neuralAudioBuf = await generateNovaNeuralAudio(
         cleanedText,
-        preset.voiceName,
+        secondaryBackupVoice,
         effectivePitch,
-        emotionalProsody.rate,
+        effectiveRate,
         preset.volume,
         isFastMode
       );

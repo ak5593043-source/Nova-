@@ -12,6 +12,7 @@ import {
   classifyGeminiTtsError,
   GEMINI_STUDIO_TTS_MODELS,
   ensureWavBuffer,
+  concatWavBuffers,
   NOVA_VOICE_PRESET,
   JARVIS_MALE_VOICE_PRESET,
 } from './ttsHelper.ts';
@@ -182,4 +183,52 @@ test('classifyGeminiTtsError parses short retryDelay and cools down longer 429 q
   assert.equal(timeoutErr.isRateLimit, false);
   assert.equal(timeoutErr.retryable, true);
 });
+
+test('splitSpeechIntoChunks preserves long replies well past 2400 chars without truncating the end', () => {
+  const parts = Array.from(
+    { length: 60 },
+    (_, i) => `Section ${i + 1}: This is a detailed long explanation sentence for Xenosh voice output.`
+  );
+  parts.push('Final ending sentence guaranteed spoken.');
+  const longText = parts.join(' ');
+  assert.ok(longText.length > 4800);
+
+  const chunks = splitSpeechIntoChunks(longText, 280);
+  assert.ok(chunks.length >= 16);
+  for (const c of chunks) {
+    assert.ok(c.length <= 280, `Chunk exceeded 280 chars: ${c.length}`);
+  }
+  const combined = chunks.join(' ');
+  assert.ok(combined.includes('Section 1:'));
+  assert.ok(combined.includes('Final ending sentence guaranteed spoken.'));
+});
+
+test('concatWavBuffers merges multiple RIFF/WAVE buffers cleanly including non-44-byte metadata chunks', () => {
+  const pcm1 = Buffer.from([1, 2, 3, 4, 5, 6, 7, 8]);
+  const pcm2 = Buffer.from([9, 10, 11, 12, 13, 14, 15, 16]);
+  const wav1 = ensureWavBuffer(pcm1, 'audio/l16; rate=24000; channels=1');
+  const wav2 = ensureWavBuffer(pcm2, 'audio/l16; rate=24000; channels=1');
+
+  // Insert an extra LIST metadata chunk into wav2 before data
+  const listData = Buffer.from('INFO');
+  const listHeader = Buffer.alloc(8);
+  listHeader.write('LIST', 0, 'ascii');
+  listHeader.writeUInt32LE(listData.length, 4);
+  const wav2WithList = Buffer.concat([
+    wav2.subarray(0, 36),
+    listHeader,
+    listData,
+    wav2.subarray(36),
+  ]);
+  wav2WithList.writeUInt32LE(wav2WithList.length - 8, 4);
+
+  const merged = concatWavBuffers([wav1, wav2WithList]);
+  assert.equal(merged.subarray(0, 4).toString('ascii'), 'RIFF');
+  assert.equal(merged.subarray(8, 12).toString('ascii'), 'WAVE');
+  assert.equal(merged.readUInt32LE(24), 24000);
+  assert.equal(merged.readUInt16LE(22), 1);
+  assert.equal(merged.readUInt32LE(40), pcm1.length + pcm2.length);
+  assert.deepEqual(merged.subarray(44), Buffer.concat([pcm1, pcm2]));
+});
+
 

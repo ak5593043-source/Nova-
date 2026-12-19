@@ -2,12 +2,15 @@ package com.nova.pro.assistant
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.AlarmManager
+import android.app.PendingIntent
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Rect
+import android.hardware.camera2.CameraManager
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -20,7 +23,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.SystemClock
+import android.provider.AlarmClock
 import android.provider.MediaStore
+import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Base64
@@ -79,6 +84,7 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val LOCAL_APP_HOST = "appassets.androidplatform.net"
         private const val LOCAL_APP_ENTRY_URL = "https://$LOCAL_APP_HOST/index.html"
+        const val ACTION_XENOSH_VOICE_ASSIST = "com.nova.pro.assistant.ACTION_VOICE_ASSIST"
     }
 
     private lateinit var rootContainer: FrameLayout
@@ -103,6 +109,7 @@ class MainActivity : AppCompatActivity() {
     private var isBackgroundSpeakActive = false
     private var hasTriggeredInitialKeyboard = false
     private var pendingInitialKeyboard = false
+    private var pendingAssistAutoListen = false
     private var isWebViewDestroyed = false
 
     private val fileChooserLauncher = registerForActivityResult(
@@ -216,6 +223,42 @@ class MainActivity : AppCompatActivity() {
         } else {
             // Load locally bundled frontend immediately — zero internet required!
             webView.loadUrl(LOCAL_APP_ENTRY_URL)
+        }
+
+        handleAssistIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleAssistIntent(intent)
+    }
+
+    private fun handleAssistIntent(incoming: Intent?) {
+        val action = incoming?.action ?: return
+        if (action == Intent.ACTION_ASSIST ||
+            action == Intent.ACTION_VOICE_COMMAND ||
+            action == ACTION_XENOSH_VOICE_ASSIST
+        ) {
+            pendingAssistAutoListen = true
+            pendingInitialKeyboard = false
+            hasTriggeredInitialKeyboard = true
+            flushPendingAssistLaunch()
+        }
+    }
+
+    private fun flushPendingAssistLaunch() {
+        if (!pendingAssistAutoListen || !hasPageLoaded || isWebViewDestroyed || !::webView.isInitialized) {
+            return
+        }
+        pendingAssistAutoListen = false
+        runOnUiThread {
+            if (!isWebViewDestroyed && ::webView.isInitialized) {
+                webView.evaluateJavascript(
+                    "window.__onNovaAssistLaunch && window.__onNovaAssistLaunch();",
+                    null
+                )
+            }
         }
     }
 
@@ -411,6 +454,21 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             },
+            onOpenApp = { appKey -> openNativeApp(appKey) },
+            onOpenWhatsApp = { phone, message -> openNativeWhatsApp(phone, message) },
+            onSetAlarm = { hour, minute, label -> setNativeAlarm(hour, minute, label) },
+            onSetTimer = { seconds, label -> setNativeTimer(seconds, label) },
+            onScheduleReminder = { id, title, triggerAtMs -> scheduleNativeReminder(id, title, triggerAtMs) },
+            onCancelReminder = { id -> cancelNativeReminder(id) },
+            onDialPhone = { phone -> openNativeDialer(phone) },
+            onSendSms = { phone, message -> openNativeSms(phone, message) },
+            onSetFlashlight = { enabled -> toggleNativeFlashlight(enabled) },
+            onAdjustVolume = { action -> adjustNativeVolume(action) },
+            onOpenSystemSettings = { settingKey -> openNativeSettings(settingKey) },
+            onIsAccessibilityEnabled = { XenoshAccessibilityService.isEnabled() },
+            onOpenAccessibilitySettings = { openNativeAccessibilitySettings() },
+            onOpenAssistantSettings = { openNativeAssistantSettings() },
+            onPerformSystemAction = { actionKey -> XenoshAccessibilityService.performSystemAction(actionKey) },
         )
         wv.addJavascriptInterface(bridge, "NovaAndroidBridge")
 
@@ -450,7 +508,9 @@ class MainActivity : AppCompatActivity() {
                 injectRuntimeConfig(view)
                 flushPendingGoogleAuthToWeb()
                 notifyWebKeyboardState(lastImeVisible, lastNavBottomCssPx, lastImeBottomCssPx, lastStatusTopCssPx)
-                if (!hasTriggeredInitialKeyboard) {
+                if (pendingAssistAutoListen) {
+                    flushPendingAssistLaunch()
+                } else if (!hasTriggeredInitialKeyboard) {
                     scheduleInitialKeyboardOpen()
                 }
             }
@@ -1270,5 +1330,298 @@ class MainActivity : AppCompatActivity() {
         }
         CookieManager.getInstance().flush()
         super.onDestroy()
+    }
+
+    private fun openNativeApp(appKey: String): Boolean {
+        val key = appKey.trim().lowercase(Locale.ROOT)
+        val pkgMap = mapOf(
+            "whatsapp" to "com.whatsapp",
+            "youtube" to "com.google.android.youtube",
+            "instagram" to "com.instagram.android",
+            "spotify" to "com.spotify.music",
+            "maps" to "com.google.android.apps.maps",
+            "telegram" to "org.telegram.messenger",
+            "chrome" to "com.android.chrome",
+            "calendar" to "com.google.android.calendar",
+            "calculator" to "com.google.android.calculator",
+            "playstore" to "com.android.vending",
+        )
+        return try {
+            when (key) {
+                "settings" -> {
+                    startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    true
+                }
+                "camera" -> {
+                    startActivity(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    true
+                }
+                "clock" -> {
+                    startActivity(Intent(AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    true
+                }
+                "phone" -> {
+                    startActivity(Intent(Intent.ACTION_DIAL).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    true
+                }
+                "messages" -> {
+                    startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MESSAGING).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    true
+                }
+                "gallery" -> {
+                    startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_GALLERY).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    true
+                }
+                "files" -> {
+                    startActivity(Intent(Intent.ACTION_VIEW).setType("*/*").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    true
+                }
+                else -> {
+                    val pkg = pkgMap[key] ?: return false
+                    val launch = packageManager.getLaunchIntentForPackage(pkg)
+                        ?: if (key == "whatsapp") packageManager.getLaunchIntentForPackage("com.whatsapp.w4b") else null
+                    if (launch != null) {
+                        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        startActivity(launch)
+                        true
+                    } else {
+                        false
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun openNativeWhatsApp(phone: String, message: String): Boolean {
+        val cleanPhone = phone.replace(Regex("[^0-9]"), "")
+        val encodedMsg = Uri.encode(message)
+        return try {
+            if (cleanPhone.isNotEmpty()) {
+                val waUri = Uri.parse("https://api.whatsapp.com/send?phone=$cleanPhone&text=$encodedMsg")
+                val intent = Intent(Intent.ACTION_VIEW, waUri).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    if (packageManager.getLaunchIntentForPackage("com.whatsapp") != null) {
+                        setPackage("com.whatsapp")
+                    }
+                }
+                startActivity(intent)
+                true
+            } else {
+                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, message)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    if (packageManager.getLaunchIntentForPackage("com.whatsapp") != null) {
+                        setPackage("com.whatsapp")
+                    }
+                }
+                startActivity(sendIntent)
+                true
+            }
+        } catch (_: Exception) {
+            try {
+                val fallback = Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse(if (cleanPhone.isNotEmpty()) "https://wa.me/$cleanPhone?text=$encodedMsg" else "https://wa.me/?text=$encodedMsg")
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(fallback)
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+
+    private fun setNativeAlarm(hour: Int, minute: Int, label: String): Boolean {
+        return try {
+            val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
+                putExtra(AlarmClock.EXTRA_HOUR, hour.coerceIn(0, 23))
+                putExtra(AlarmClock.EXTRA_MINUTES, minute.coerceIn(0, 59))
+                putExtra(AlarmClock.EXTRA_MESSAGE, label.ifBlank { "Xenosh Alarm" })
+                putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun setNativeTimer(seconds: Int, label: String): Boolean {
+        return try {
+            val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
+                putExtra(AlarmClock.EXTRA_LENGTH, seconds.coerceAtLeast(1))
+                putExtra(AlarmClock.EXTRA_MESSAGE, label.ifBlank { "Xenosh Timer" })
+                putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun scheduleNativeReminder(id: String, title: String, triggerAtMs: Long): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                runOnUiThread {
+                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1042)
+                }
+            }
+            val am = getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return false
+            val intent = Intent(this, NovaReminderReceiver::class.java).apply {
+                putExtra(NovaReminderReceiver.EXTRA_ID, id)
+                putExtra(NovaReminderReceiver.EXTRA_TITLE, title)
+            }
+            val pending = PendingIntent.getBroadcast(
+                this,
+                id.hashCode(),
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val safeTrigger = maxOf(triggerAtMs, System.currentTimeMillis() + 3000L)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !am.canScheduleExactAlarms()) {
+                        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, safeTrigger, pending)
+                    } else {
+                        am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, safeTrigger, pending)
+                    }
+                } catch (_: SecurityException) {
+                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, safeTrigger, pending)
+                }
+            } else {
+                am.set(AlarmManager.RTC_WAKEUP, safeTrigger, pending)
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun cancelNativeReminder(id: String): Boolean {
+        return try {
+            val am = getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return false
+            val intent = Intent(this, NovaReminderReceiver::class.java)
+            val pending = PendingIntent.getBroadcast(
+                this,
+                id.hashCode(),
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            am.cancel(pending)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun openNativeDialer(phone: String): Boolean {
+        return try {
+            val clean = phone.replace(Regex("[^0-9+]"), "")
+            val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$clean")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun openNativeSms(phone: String, message: String): Boolean {
+        return try {
+            val clean = phone.replace(Regex("[^0-9+]"), "")
+            val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$clean")).apply {
+                putExtra("sms_body", message)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun toggleNativeFlashlight(enabled: Boolean): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false
+            val cm = getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return false
+            val cameraId = cm.cameraIdList.firstOrNull() ?: return false
+            cm.setTorchMode(cameraId, enabled)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun adjustNativeVolume(action: String): Boolean {
+        return try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+            when (action.lowercase(Locale.ROOT)) {
+                "up" -> am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
+                "down" -> am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+                "mute" -> am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, AudioManager.FLAG_SHOW_UI)
+                "unmute" -> am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, AudioManager.FLAG_SHOW_UI)
+                else -> return false
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun openNativeSettings(settingKey: String): Boolean {
+        val action = when (settingKey.lowercase(Locale.ROOT)) {
+            "wifi" -> Settings.ACTION_WIFI_SETTINGS
+            "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
+            "display" -> Settings.ACTION_DISPLAY_SETTINGS
+            "sound" -> Settings.ACTION_SOUND_SETTINGS
+            "airplane" -> Settings.ACTION_AIRPLANE_MODE_SETTINGS
+            "battery" -> Settings.ACTION_BATTERY_SAVER_SETTINGS
+            "apps" -> Settings.ACTION_APPLICATION_SETTINGS
+            else -> Settings.ACTION_SETTINGS
+        }
+        return try {
+            startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun openNativeAccessibilitySettings(): Boolean {
+        return try {
+            startActivity(
+                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun openNativeAssistantSettings(): Boolean {
+        val candidates = listOf(
+            Settings.ACTION_VOICE_INPUT_SETTINGS,
+            "android.settings.MANAGE_DEFAULT_APPS_SETTINGS",
+            Settings.ACTION_SETTINGS,
+        )
+        for (action in candidates) {
+            try {
+                startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                return true
+            } catch (_: Exception) {
+                // Try next settings screen
+            }
+        }
+        return false
     }
 }

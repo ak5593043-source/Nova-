@@ -40,6 +40,18 @@ import {
   computeProjectHealth,
 } from './utils/projectIntelligence.ts';
 import { extractFollowUpsPayload } from './utils/followUpParser.ts';
+import { findSafeStreamingScanEnd, splitTextForSpeech } from './utils/speechChunker.ts';
+import {
+  parsePhoneCommand,
+  executePhoneCommand,
+  formatTimeFriendly,
+} from './utils/phoneControl.ts';
+import {
+  addReminder,
+  clearAllReminders,
+  getUpcomingReminders,
+  checkAndMarkDueReminders,
+} from './utils/reminderEngine.ts';
 import {
   loadConversations,
   saveConversations,
@@ -656,19 +668,44 @@ export default function App() {
     }
   }, [isListening, playbackState, clearSpeechError, clearMicReopenTimer, playVoiceGreetingAndListen]);
 
-  // Auto-open voice mode if launched via /?assistant=1 or /?voice=1
+  // Auto-open voice mode if launched via /?assistant=1, /?voice=1, or Android Power-button Digital Assistant
   useEffect(() => {
+    const wakeStraightIntoListening = () => {
+      unlockAudioPlaybackRef.current();
+      clearSpeechError();
+      clearMicReopenTimer();
+      userMutedMicRef.current = false;
+      setIsMicMuted(false);
+      sphereModeOpenRef.current = true;
+      setSphereModeOpen(true);
+      stop();
+      setTimeout(() => {
+        if (sphereModeOpenRef.current && !userMutedMicRef.current) {
+          void startListening();
+        }
+      }, 180);
+    };
+
+    (window as any).__onNovaAssistLaunch = wakeStraightIntoListening;
+
+    let timer: ReturnType<typeof setTimeout> | null = null;
     if (isAssistantQueryLaunch()) {
       userMutedMicRef.current = false;
       setIsMicMuted(false);
       sphereModeOpenRef.current = true;
       setSphereModeOpen(true);
-      const timer = setTimeout(() => {
+      timer = setTimeout(() => {
         playVoiceGreetingAndListen();
       }, 240);
-      return () => clearTimeout(timer);
     }
-  }, [playVoiceGreetingAndListen]);
+
+    return () => {
+      if (timer) clearTimeout(timer);
+      if ((window as any).__onNovaAssistLaunch === wakeStraightIntoListening) {
+        delete (window as any).__onNovaAssistLaunch;
+      }
+    };
+  }, [clearSpeechError, clearMicReopenTimer, stop, startListening, playVoiceGreetingAndListen]);
 
   // Persist conversations locally per active account UID (debounced during streaming to keep 60–120fps silky smooth)
   const latestConversationsRef = useRef(conversations);
@@ -700,6 +737,44 @@ export default function App() {
   useEffect(() => {
     saveActiveConversationId(activeId, cloudUser?.uid ?? null);
   }, [activeId, cloudUser?.uid]);
+
+  // Persistent background reminder checker (speaks aloud + browser notification + Android toast; zero extra UI buttons)
+  const playReminderRef = useRef(play);
+  playReminderRef.current = play;
+  useEffect(() => {
+    const checkDue = () => {
+      const due = checkAndMarkDueReminders(activeAccountUidRef.current);
+      if (due.length === 0) return;
+      for (const rem of due) {
+        const msg = `Reminder: ${rem.title}`;
+        try {
+          (window as any)?.NovaAndroidBridge?.showToast?.(msg);
+        } catch {}
+        if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+          try {
+            new Notification('Xenosh Reminder', { body: rem.title });
+          } catch {}
+        }
+        try {
+          playReminderRef.current?.(
+            `Reminder hai! ${rem.title}`,
+            `reminder_due_${rem.id}`,
+            undefined,
+            undefined,
+            undefined,
+            true
+          );
+        } catch {}
+      }
+    };
+    checkDue();
+    const interval = setInterval(checkDue, 15_000);
+    document.addEventListener('visibilitychange', checkDue);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', checkDue);
+    };
+  }, [cloudUser?.uid]);
 
   const activeConversation = isTemporaryChat
     ? tempConversation
@@ -1830,6 +1905,78 @@ export default function App() {
       return;
     }
 
+    // Instant zero-extra-button Phone Control, WhatsApp & Reminder handler (works online & offline!)
+    const phoneCmd =
+      !options?.forceImageGen && (userMessage.attachedFiles?.length || 0) === 0
+        ? parsePhoneCommand(userMessage.content)
+        : null;
+    if (phoneCmd) {
+      let finalReplyText = phoneCmd.replyText;
+      if (phoneCmd.type === 'list_reminders') {
+        const upcoming = getUpcomingReminders(activeAccountUidRef.current);
+        finalReplyText =
+          upcoming.length === 0
+            ? 'Abhi koi active reminder set nahi hai. Bol do jaise: "7 baje padhai ka reminder lagao".'
+            : `Aapke active reminders:\n${upcoming
+                .map((r, i) => `${i + 1}. **${r.title}** — ${formatTimeFriendly(r.triggerAtMs)}`)
+                .join('\n')}`;
+      } else {
+        const execResult = executePhoneCommand(
+          phoneCmd,
+          (title, triggerAtMs) => {
+            addReminder(title, triggerAtMs, activeAccountUidRef.current);
+          },
+          () => {
+            clearAllReminders(activeAccountUidRef.current);
+          }
+        );
+        if (!execResult.executed && execResult.detail && !phoneCmd.needsFollowUp) {
+          finalReplyText = execResult.detail;
+        }
+      }
+
+      const instantAssistantMsg: Message = {
+        id: assistantMsgId,
+        role: 'assistant',
+        content: finalReplyText,
+        timestamp: Date.now(),
+        isStreaming: false,
+      };
+      updateConversationById(targetConvId, (c) => ({
+        ...c,
+        title:
+          !isTempSession &&
+          !c.customTitle &&
+          (c.messages.length === 0 || isGenericConversationTitle(c.title))
+            ? generateTitleFromMessage(userMessage.content)
+            : c.title,
+        updatedAt: Date.now(),
+        messages: [...historyMessages, userMessage, instantAssistantMsg],
+      }));
+
+      const shouldSpeakPhoneCmd =
+        settingsRef.current.autoSpeak ||
+        sphereModeOpenRef.current ||
+        lastInputModeRef.current === 'voice';
+      if (shouldSpeakPhoneCmd) {
+        play(
+          finalReplyText,
+          assistantMsgId,
+          () => {
+            if (sphereModeOpenRef.current && !userMutedMicRef.current) {
+              scheduleAutoMicListen(220);
+            }
+          },
+          undefined,
+          undefined,
+          true
+        );
+      }
+      setIsStreaming(false);
+      abortControllerRef.current = null;
+      return;
+    }
+
     const initialAssistantMsg: Message = {
       id: assistantMsgId,
       role: 'assistant',
@@ -1946,34 +2093,37 @@ export default function App() {
           lastInputModeRef.current === 'voice';
         if (!shouldVocalizeNow) return;
 
-        // Never vocalize internal protocol tags ([FOLLOWUPS:...], [ACTION:...], [DAILY_ACTION:...], [PDF:...], [PROMPT_BOX:...])
-        const tagMatch = /\[(FOLLOWUPS|ACTION|DAILY_ACTION|PDF|PROMPT_BOX)\s*:/i.exec(fullText);
-        const safeUpperBound = tagMatch ? tagMatch.index : fullText.length;
-
-        // Also pause if a trailing '[' might be the start of a protocol tag during streaming
-        let scanEnd = safeUpperBound;
-        if (!flushRemainder) {
-          const openBracketIdx = fullText.lastIndexOf('[', safeUpperBound - 1);
-          if (openBracketIdx >= voiceSpokenCursor && safeUpperBound - openBracketIdx < 20) {
-            const tail = fullText.slice(openBracketIdx, safeUpperBound);
-            if (/^\[(F|FO|FOL|A|AC|ACT|D|DA|DAI|P|PD|PR|PRO)/i.test(tail)) {
-              scanEnd = openBracketIdx;
-            }
-          }
-        }
-
+        // Never vocalize unclosed trailing protocol tags, while keeping any reply text after a closed tag intact.
+        const scanEnd = findSafeStreamingScanEnd(fullText, voiceSpokenCursor, flushRemainder);
         if (scanEnd <= voiceSpokenCursor) return;
 
         let remaining = fullText.slice(voiceSpokenCursor, scanEnd);
 
-        // Stream only when a very long explanation exceeds 450 chars; otherwise synthesize the full
-        // 2-3 sentence reply in ONE Studio TTS request so voice tone stays 100% consistent and RPM-safe.
-        while (!flushRemainder && remaining.length >= 450) {
-          const cutMatch = /[.!?।\n]+(?=\s)/.exec(remaining.slice(220));
+        // Start synthesizing the VERY FIRST sentence immediately (~45+ chars) so Voice Mode
+        // starts speaking WHILE the AI is still generating sentence 2 & 3 (cuts "Preparing voice..." wait dramatically!).
+        while (!flushRemainder) {
+          if (!voiceFirstChunkSent && remaining.length >= 48) {
+            const firstMatch = /[.!?।\n]+(?=\s)/.exec(remaining.slice(32));
+            if (firstMatch) {
+              const firstCut = 32 + firstMatch.index + firstMatch[0].length;
+              const firstSegment = remaining.slice(0, firstCut).trim();
+              if (firstSegment.length >= 12) {
+                voiceSpokenCursor += firstCut;
+                remaining = remaining.slice(firstCut);
+                ensureVoiceStreamStarted();
+                voiceFirstChunkSent = true;
+                enqueueSpeechChunk(firstSegment);
+                continue;
+              }
+            }
+          }
+
+          if (remaining.length < 300) break;
+          const cutMatch = /[.!?।\n]+(?=\s)/.exec(remaining.slice(160));
           const cutIdx = cutMatch
-            ? 220 + cutMatch.index + cutMatch[0].length
-            : remaining.lastIndexOf(' ', 450) + 1;
-          if (cutIdx <= 140) break;
+            ? 160 + cutMatch.index + cutMatch[0].length
+            : remaining.lastIndexOf(' ', 320) + 1;
+          if (cutIdx <= 100) break;
           const segment = remaining.slice(0, cutIdx).trim();
           voiceSpokenCursor += cutIdx;
           remaining = remaining.slice(cutIdx);
@@ -1984,13 +2134,21 @@ export default function App() {
           }
         }
 
-        // On stream completion, speak the full remaining reply as ONE cohesive studio audio clip
+        // On stream completion, split any remaining long tail into safe sequential chunks
+        // so the entire reply speaks end-to-end with zero truncation.
         if (flushRemainder && remaining.trim().length > 0) {
-          const tailSegment = remaining.trim();
+          const tailChunks = splitTextForSpeech(remaining, {
+            firstChunkMaxChars: 240,
+            maxChunkChars: 420,
+          });
           voiceSpokenCursor = scanEnd;
-          ensureVoiceStreamStarted();
-          voiceFirstChunkSent = true;
-          enqueueSpeechChunk(tailSegment);
+          if (tailChunks.length > 0) {
+            ensureVoiceStreamStarted();
+            voiceFirstChunkSent = true;
+            for (const tailPart of tailChunks) {
+              enqueueSpeechChunk(tailPart);
+            }
+          }
         }
       };
 

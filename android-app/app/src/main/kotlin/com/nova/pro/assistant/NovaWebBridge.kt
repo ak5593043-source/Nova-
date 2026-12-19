@@ -18,6 +18,21 @@ class NovaWebBridge(
     private val onStopOfflineSpeech: () -> Unit,
     private val onSetBackgroundSpeakMode: (Boolean) -> Unit,
     private val onShowToast: (String) -> Unit,
+    private val onOpenApp: (String) -> Boolean,
+    private val onOpenWhatsApp: (String, String) -> Boolean,
+    private val onSetAlarm: (Int, Int, String) -> Boolean,
+    private val onSetTimer: (Int, String) -> Boolean,
+    private val onScheduleReminder: (String, String, Long) -> Boolean,
+    private val onCancelReminder: (String) -> Boolean,
+    private val onDialPhone: (String) -> Boolean,
+    private val onSendSms: (String, String) -> Boolean,
+    private val onSetFlashlight: (Boolean) -> Boolean,
+    private val onAdjustVolume: (String) -> Boolean,
+    private val onOpenSystemSettings: (String) -> Boolean,
+    private val onIsAccessibilityEnabled: () -> Boolean,
+    private val onOpenAccessibilitySettings: () -> Boolean,
+    private val onOpenAssistantSettings: () -> Boolean,
+    private val onPerformSystemAction: (String) -> Boolean,
 ) {
     @JavascriptInterface
     fun startGoogleSignIn() {
@@ -77,6 +92,81 @@ class NovaWebBridge(
     @JavascriptInterface
     fun showToast(message: String) {
         onShowToast(message)
+    }
+
+    @JavascriptInterface
+    fun openApp(appKey: String): Boolean {
+        return onOpenApp(appKey)
+    }
+
+    @JavascriptInterface
+    fun openWhatsApp(phone: String, message: String): Boolean {
+        return onOpenWhatsApp(phone, message)
+    }
+
+    @JavascriptInterface
+    fun setAlarm(hour: Int, minute: Int, label: String): Boolean {
+        return onSetAlarm(hour, minute, label)
+    }
+
+    @JavascriptInterface
+    fun setTimer(seconds: Int, label: String): Boolean {
+        return onSetTimer(seconds, label)
+    }
+
+    @JavascriptInterface
+    fun scheduleReminder(id: String, title: String, triggerAtMs: Long): Boolean {
+        return onScheduleReminder(id, title, triggerAtMs)
+    }
+
+    @JavascriptInterface
+    fun cancelReminder(id: String): Boolean {
+        return onCancelReminder(id)
+    }
+
+    @JavascriptInterface
+    fun dialPhone(phone: String): Boolean {
+        return onDialPhone(phone)
+    }
+
+    @JavascriptInterface
+    fun sendSms(phone: String, message: String): Boolean {
+        return onSendSms(phone, message)
+    }
+
+    @JavascriptInterface
+    fun setFlashlight(enabled: Boolean): Boolean {
+        return onSetFlashlight(enabled)
+    }
+
+    @JavascriptInterface
+    fun adjustVolume(action: String): Boolean {
+        return onAdjustVolume(action)
+    }
+
+    @JavascriptInterface
+    fun openSystemSettings(settingKey: String): Boolean {
+        return onOpenSystemSettings(settingKey)
+    }
+
+    @JavascriptInterface
+    fun isAccessibilityEnabled(): Boolean {
+        return onIsAccessibilityEnabled()
+    }
+
+    @JavascriptInterface
+    fun openAccessibilitySettings(): Boolean {
+        return onOpenAccessibilitySettings()
+    }
+
+    @JavascriptInterface
+    fun openAssistantSettings(): Boolean {
+        return onOpenAssistantSettings()
+    }
+
+    @JavascriptInterface
+    fun performSystemAction(actionKey: String): Boolean {
+        return onPerformSystemAction(actionKey)
     }
 
     @JavascriptInterface

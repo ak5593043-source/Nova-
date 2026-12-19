@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Xenosh</string>
+    <string name="accessibility_service_description">Allows Xenosh to perform voice-requested phone actions (Back, Home, Recents, Notifications, Quick Settings, Screenshot, Lock Screen) and respond to quick assist shortcuts.</string>
 </resources>
