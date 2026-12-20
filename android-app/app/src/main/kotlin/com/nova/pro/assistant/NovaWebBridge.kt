@@ -37,8 +37,10 @@ class NovaWebBridge(
     private val onSearchWeb: (String) -> Boolean,
     private val onOpenTelegram: (String, String) -> Boolean,
     private val onSetUserName: (String) -> Unit,
+    private val onSetAccentColors: (String, String, String) -> Unit,
     private val onIsAccessibilityEnabled: () -> Boolean,
     private val onOpenAccessibilitySettings: () -> Boolean,
+    private val onOpenAppInfoSettings: () -> Boolean,
     private val onStartAgentTask: (String) -> Unit,
     private val onPauseAgentTask: () -> Unit,
     private val onResumeAgentTask: () -> Unit,
@@ -202,6 +204,11 @@ class NovaWebBridge(
     }
 
     @JavascriptInterface
+    fun setAccentColors(primary: String, secondary: String, tertiary: String) {
+        onSetAccentColors(primary, secondary, tertiary)
+    }
+
+    @JavascriptInterface
     fun isAccessibilityEnabled(): Boolean {
         return onIsAccessibilityEnabled()
     }
@@ -209,6 +216,11 @@ class NovaWebBridge(
     @JavascriptInterface
     fun openAccessibilitySettings(): Boolean {
         return onOpenAccessibilitySettings()
+    }
+
+    @JavascriptInterface
+    fun openAppInfoSettings(): Boolean {
+        return onOpenAppInfoSettings()
     }
 
     @JavascriptInterface

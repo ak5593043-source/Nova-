@@ -246,6 +246,20 @@ export default function App() {
     );
   }, [effectiveAccent, resolvedTheme, settings.reducedMotion]);
 
+  // Sync active Appearance accent hex palette to native Android floating overlay
+  useEffect(() => {
+    try {
+      const bridge = (window as any)?.NovaAndroidBridge;
+      if (typeof bridge?.setAccentColors === 'function') {
+        const cs = getComputedStyle(document.documentElement);
+        const c1 = cs.getPropertyValue('--nova-accent').trim() || '#38BDF8';
+        const c2 = cs.getPropertyValue('--nova-accent-secondary').trim() || '#8B5CF6';
+        const c3 = cs.getPropertyValue('--nova-accent-tertiary').trim() || '#06B6D4';
+        bridge.setAccentColors(c1, c2, c3);
+      }
+    } catch {}
+  }, [effectiveAccent, resolvedTheme]);
+
   // Lightweight scroll-reactive slow color shift strictly for visible user bubbles
   const instaScrollRef = useRef<InstaScrollController | null>(null);
   useEffect(() => {
@@ -732,13 +746,7 @@ export default function App() {
         ? settingsRef.current.maleVoiceURI || DEFAULT_BOY_VOICE_URI
         : settingsRef.current.femaleVoiceURI || DEFAULT_GIRL_VOICE_URI;
     const callName = getPreferredCallName();
-    const hour = new Date().getHours();
-    const timeGreet =
-      hour < 12 ? 'Good morning' : hour < 17 ? 'Namaste' : hour < 21 ? 'Good evening' : 'Hello';
-    const greetingText =
-      activeChar === 'jarvis-male'
-        ? `${timeGreet} ${callName}, aaj abhi aap kaise hain? Boliye, kya kaam karun?`
-        : `${timeGreet} ${callName}, aaj abhi aap kaise hain? Boliye, kya madad karun?`;
+    const greetingText = `Hi ${callName}, kaise ho?`;
 
     setAssistReplyText(greetingText);
     setAssistSteps([]);
@@ -3498,6 +3506,17 @@ export default function App() {
         isSpeaking={playbackState === 'playing' || playbackState === 'loading'}
         isThinking={isStreaming}
         isScreenBusy={assistScreenBusy}
+        accessibilityEnabled={(() => {
+          try {
+            const bridge = (window as any)?.NovaAndroidBridge;
+            return typeof bridge?.isAccessibilityEnabled === 'function'
+              ? Boolean(bridge.isAccessibilityEnabled())
+              : undefined;
+          } catch {
+            return undefined;
+          }
+        })()}
+        accentColor={effectiveAccent}
         transcriptText={interimTranscript || transcript}
         replyText={assistReplyText}
         steps={assistSteps}
@@ -3571,6 +3590,11 @@ export default function App() {
         onOpenAccessibilitySettings={() => {
           try {
             (window as any)?.NovaAndroidBridge?.openAccessibilitySettings?.();
+          } catch {}
+        }}
+        onOpenAppInfo={() => {
+          try {
+            (window as any)?.NovaAndroidBridge?.openAppInfoSettings?.();
           } catch {}
         }}
         onMicTap={handleToggleLiveMic}

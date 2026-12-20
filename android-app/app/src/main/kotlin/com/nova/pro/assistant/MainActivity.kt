@@ -623,12 +623,33 @@ class MainActivity : AppCompatActivity() {
                         .apply()
                 }
             },
+            onSetAccentColors = { c1, c2, c3 ->
+                getSharedPreferences("xenosh_prefs", Context.MODE_PRIVATE)
+                    .edit()
+                    .putString("accent_c1", c1.trim().take(16))
+                    .putString("accent_c2", c2.trim().take(16))
+                    .putString("accent_c3", c3.trim().take(16))
+                    .apply()
+            },
             onIsAccessibilityEnabled = { XenoshAccessibilityService.isServiceEnabled() },
             onOpenAccessibilitySettings = {
                 try {
                     startActivity(
                         Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+            },
+            onOpenAppInfoSettings = {
+                try {
+                    startActivity(
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                            data = Uri.fromParts("package", packageName, null)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
                     )
                     true
                 } catch (_: Exception) {

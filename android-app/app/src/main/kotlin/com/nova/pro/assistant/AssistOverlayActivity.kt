@@ -101,6 +101,12 @@ class AssistOverlayActivity : AppCompatActivity() {
     private lateinit var dockStack: LinearLayout
     private lateinit var stepTray: LinearLayout
     private lateinit var capsuleCard: LinearLayout
+    private lateinit var rainbowRimBg: GradientDrawable
+    private lateinit var miniOrbWrap: FrameLayout
+    private lateinit var miniOrbRimBg: GradientDrawable
+    private var isMiniOrbMode = false
+    private val mutedRecognizerStreams = mutableListOf<Int>()
+    private var beepRestoreRunnable: Runnable? = null
     private lateinit var taskTrackerCard: LinearLayout
     private lateinit var taskTrackerHeader: LinearLayout
     private lateinit var taskTrackerBody: LinearLayout
@@ -244,14 +250,7 @@ class AssistOverlayActivity : AppCompatActivity() {
 
     private fun buildPersonalizedGreeting(): String {
         val name = getSavedUserName()
-        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        val timeWord = when {
-            hour < 12 -> "Good morning"
-            hour < 17 -> "Namaste"
-            hour < 21 -> "Good evening"
-            else -> "Hello"
-        }
-        return "$timeWord $name, aaj abhi aap kaise hain? Boliye, kya madad karun?"
+        return "Hi $name, kaise ho?"
     }
 
     private fun buildCapsuleUi() {
@@ -299,8 +298,8 @@ class AssistOverlayActivity : AppCompatActivity() {
         val trayBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(20).toFloat()
-            setColor(Color.parseColor("#D6080D1A"))
-            setStroke(dp(1), Color.parseColor("#5538BDF8"))
+            setColor(Color.parseColor("#D410131A"))
+            setStroke(dp(1), Color.parseColor("#44FFFFFF"))
         }
         stepTray = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -318,21 +317,61 @@ class AssistOverlayActivity : AppCompatActivity() {
         }
         dockStack.addView(stepTray)
 
-        // Sleek floating bottom Liquid Glass CAPSULE (true pill shape!)
+        // Subtle frosted quick-action bar matching Screenshot 1 (Ask about screen)
+        val quickRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(8)
+                leftMargin = dp(4)
+                rightMargin = dp(4)
+            }
+        }
+        quickRow.addView(makeTrayPill("↳ Ask about screen", "#C814161D", "#F1F5F9") {
+            requestScreenCaptureAndAnalyze("Mere display par abhi jo dikh raha hai use simple Hinglish mein batao.")
+        })
+        quickRow.addView(makeTrayPill("● Orb", "#C814161D", "#BAE6FD") {
+            toggleMiniOrbMode(true)
+        })
+        quickRow.addView(makeTrayPill("↗ Full app", "#B814161D", "#CBD5E1") {
+            openMainAppWithPrompt("")
+        })
+        dockStack.addView(quickRow)
+
+        // Outer glowing dynamic aura pill rim (adapts to Appearance + Listening + Accessibility)
+        rainbowRimBg = GradientDrawable(
+            GradientDrawable.Orientation.LEFT_RIGHT,
+            computeDynamicPalette()
+        ).apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(999).toFloat()
+        }
+        val rainbowRim = FrameLayout(this).apply {
+            background = rainbowRimBg
+            elevation = dp(18).toFloat()
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        // Sleek frosted dark blur-glass CAPSULE body
         val capsuleBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(999).toFloat()
-            setColor(Color.parseColor("#D8080D1A"))
-            setStroke(dp(1), Color.parseColor("#6638BDF8"))
+            setColor(Color.parseColor("#DE12141A"))
         }
 
         capsuleCard = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = capsuleBg
-            elevation = dp(16).toFloat()
-            setPadding(dp(12), dp(8), dp(8), dp(8))
-            layoutParams = LinearLayout.LayoutParams(
+            setPadding(dp(14), dp(10), dp(10), dp(10))
+            layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
@@ -417,13 +456,19 @@ class AssistOverlayActivity : AppCompatActivity() {
         }
         capsuleCard.addView(closeBtn)
 
-        dockStack.addView(capsuleCard)
+        rainbowRim.addView(capsuleCard)
+        dockStack.addView(rainbowRim)
         bottomDock.addView(dockStack)
         root.addView(bottomDock)
 
         // Upper-left draggable Liquid Glass Live Task Tracker (hidden when idle)
         taskTrackerCard = buildUpperLeftTaskTracker(root)
         root.addView(taskTrackerCard)
+
+        // Tiny draggable floating Dynamic Orb ("chota gola", shown when minimized)
+        miniOrbWrap = buildMiniFloatingOrb(root)
+        root.addView(miniOrbWrap)
+        applyDynamicAuraTheme()
 
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val navBottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
@@ -658,8 +703,190 @@ class AssistOverlayActivity : AppCompatActivity() {
     private fun setCapsuleStatus(label: String, processing: Boolean) {
         statusText.text = label
         auroraView.setProcessingMode(processing)
+        applyDynamicAuraTheme()
         val scale = if (isListening || isSpeaking || processing) 1.12f else 0.94f
         statusDot.animate().scaleX(scale).scaleY(scale).setDuration(200L).start()
+    }
+
+    private fun safeParseColor(hex: String?, fallback: String): Int {
+        return try {
+            if (!hex.isNullOrBlank() && hex.startsWith("#")) Color.parseColor(hex)
+            else Color.parseColor(fallback)
+        } catch (_: Exception) {
+            Color.parseColor(fallback)
+        }
+    }
+
+    private fun computeDynamicPalette(): IntArray {
+        val prefs = getSharedPreferences("xenosh_prefs", Context.MODE_PRIVATE)
+        val a1 = safeParseColor(prefs.getString("accent_c1", null), "#3B82F6")
+        val a2 = safeParseColor(prefs.getString("accent_c2", null), "#8B5CF6")
+        val a3 = safeParseColor(prefs.getString("accent_c3", null), "#06B6D4")
+        val accessOn = XenoshAccessibilityService.isServiceEnabled()
+        return when {
+            isListening -> intArrayOf(
+                Color.parseColor("#38BDF8"),
+                a3,
+                a1,
+                a2,
+                Color.parseColor("#22D3EE"),
+                Color.parseColor("#38BDF8")
+            )
+            accessOn -> intArrayOf(
+                Color.parseColor("#10B981"),
+                Color.parseColor("#22C55E"),
+                a3,
+                a1,
+                a2,
+                Color.parseColor("#10B981")
+            )
+            else -> intArrayOf(
+                Color.parseColor("#F59E0B"),
+                a1,
+                a2,
+                a3,
+                Color.parseColor("#EC4899"),
+                Color.parseColor("#F59E0B")
+            )
+        }
+    }
+
+    private fun applyDynamicAuraTheme() {
+        val palette = computeDynamicPalette()
+        if (::auroraView.isInitialized) {
+            auroraView.setDynamicPalette(palette)
+        }
+        if (::rainbowRimBg.isInitialized) {
+            rainbowRimBg.colors = palette
+        }
+        if (::miniOrbRimBg.isInitialized) {
+            miniOrbRimBg.colors = palette
+        }
+    }
+
+    private fun buildMiniFloatingOrb(root: FrameLayout): FrameLayout {
+        miniOrbRimBg = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            computeDynamicPalette()
+        ).apply { shape = GradientDrawable.OVAL }
+
+        val orb = FrameLayout(this).apply {
+            background = miniOrbRimBg
+            elevation = dp(20).toFloat()
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(
+                dp(56),
+                dp(56),
+                Gravity.BOTTOM or Gravity.END
+            ).apply {
+                rightMargin = dp(18)
+                bottomMargin = dp(96)
+            }
+        }
+        val inner = TextView(this).apply {
+            text = "✦"
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#E010131C"))
+            }
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+        orb.addView(inner)
+
+        var dX = 0f
+        var dY = 0f
+        var downX = 0f
+        var downY = 0f
+        orb.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    dX = orb.translationX - event.rawX
+                    dY = orb.translationY - event.rawY
+                    downX = event.rawX
+                    downY = event.rawY
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val maxLeft = -(root.width - orb.width - dp(24)).coerceAtLeast(0).toFloat()
+                    val maxUp = -(root.height - orb.height - dp(120)).coerceAtLeast(0).toFloat()
+                    orb.translationX = (event.rawX + dX).coerceIn(maxLeft, 0f)
+                    orb.translationY = (event.rawY + dY).coerceIn(maxUp, 0f)
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    val moved = kotlin.math.abs(event.rawX - downX) + kotlin.math.abs(event.rawY - downY)
+                    if (moved <= dp(8)) {
+                        toggleMiniOrbMode(false)
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+        return orb
+    }
+
+    private fun toggleMiniOrbMode(minimize: Boolean) {
+        isMiniOrbMode = minimize
+        if (minimize) {
+            dockStack.visibility = View.GONE
+            auroraView.visibility = View.GONE
+            miniOrbWrap.visibility = View.VISIBLE
+            applyDynamicAuraTheme()
+        } else {
+            miniOrbWrap.visibility = View.GONE
+            dockStack.visibility = View.VISIBLE
+            auroraView.visibility = View.VISIBLE
+            applyDynamicAuraTheme()
+        }
+    }
+
+    private fun muteRecognizerBeep() {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        beepRestoreRunnable?.let { handler.removeCallbacks(it) }
+        val targetStreams = intArrayOf(
+            AudioManager.STREAM_SYSTEM,
+            AudioManager.STREAM_NOTIFICATION
+        )
+        for (stream in targetStreams) {
+            try {
+                val alreadyMuted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    am.isStreamMute(stream)
+                } else {
+                    am.getStreamVolume(stream) == 0
+                }
+                if (!alreadyMuted && !mutedRecognizerStreams.contains(stream)) {
+                    am.adjustStreamVolume(stream, AudioManager.ADJUST_MUTE, 0)
+                    mutedRecognizerStreams.add(stream)
+                }
+            } catch (_: SecurityException) {
+                // DND / Android 16 policy denied muting — fail gracefully without crashing
+            } catch (_: Exception) {}
+        }
+        val restoreTask = Runnable { restoreRecognizerBeep() }
+        beepRestoreRunnable = restoreTask
+        handler.postDelayed(restoreTask, 650L)
+    }
+
+    private fun restoreRecognizerBeep() {
+        beepRestoreRunnable?.let { handler.removeCallbacks(it) }
+        beepRestoreRunnable = null
+        if (mutedRecognizerStreams.isEmpty()) return
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        val toRestore = mutedRecognizerStreams.toList()
+        mutedRecognizerStreams.clear()
+        for (stream in toRestore) {
+            try {
+                am.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, 0)
+            } catch (_: Exception) {}
+        }
     }
 
     private fun clearStepTray() {
@@ -835,12 +1062,14 @@ class AssistOverlayActivity : AppCompatActivity() {
 
     private fun cancelListening() {
         isListening = false
+        muteRecognizerBeep()
         try {
             speechRecognizer?.cancel()
             speechRecognizer?.destroy()
             speechRecognizer = null
         } catch (_: Exception) {
         }
+        handler.postDelayed({ restoreRecognizerBeep() }, 220L)
     }
 
     private fun startNativeRecognition() {
@@ -852,17 +1081,21 @@ class AssistOverlayActivity : AppCompatActivity() {
                 captionText.text = "Speech service unavailable — tap ↗ to open Xenosh."
                 return
             }
+            // Silence the annoying Android "tin-tin" mic chime around start/restart
+            muteRecognizerBeep()
             val sr = SpeechRecognizer.createSpeechRecognizer(this)
             speechRecognizer = sr
             sr.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
                     isListening = true
+                    handler.postDelayed({ restoreRecognizerBeep() }, 180L)
                     setCapsuleStatus("Live · Listening", false)
                     auroraView.setProcessingMode(false)
                 }
 
                 override fun onBeginningOfSpeech() {
                     silentRetryCount = 0
+                    restoreRecognizerBeep()
                     setCapsuleStatus("Live · Listening", false)
                 }
 
@@ -875,11 +1108,14 @@ class AssistOverlayActivity : AppCompatActivity() {
 
                 override fun onEndOfSpeech() {
                     isListening = false
+                    muteRecognizerBeep()
+                    handler.postDelayed({ restoreRecognizerBeep() }, 260L)
                     setCapsuleStatus("Understanding...", true)
                 }
 
                 override fun onError(error: Int) {
                     isListening = false
+                    restoreRecognizerBeep()
                     auroraView.setVoiceLevel(0.12f)
                     auroraView.setProcessingMode(false)
                     if (isClosing || isBusy || hasLaunchedExternalApp) return
@@ -903,6 +1139,7 @@ class AssistOverlayActivity : AppCompatActivity() {
 
                 override fun onResults(results: Bundle?) {
                     isListening = false
+                    restoreRecognizerBeep()
                     val spoken = results
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull()
@@ -1064,6 +1301,38 @@ class AssistOverlayActivity : AppCompatActivity() {
         val uiStates = steps.map { it.second to "pending" }.toMutableList()
         val confirmations = mutableListOf<String>()
 
+        fun syncTracker(activeIdx: Int, finished: Boolean) {
+            isTrackerMinimized = false
+            taskTrackerCard.visibility = View.VISIBLE
+            val doneCount = uiStates.count { it.second == "done" }
+            val pct = if (finished) 100 else ((doneCount.toFloat() / steps.size.coerceAtLeast(1)) * 90f).toInt().coerceIn(8, 92)
+            taskTrackerTitle.text = if (finished) "COMPLETED · 100%" else "EXECUTING · $pct%"
+            taskTrackerSubtitle.text = steps.firstOrNull()?.second?.take(38) ?: "Running task"
+            taskTrackerProgress.progress = pct
+            taskTrackerStepsBox.removeAllViews()
+            uiStates.forEachIndexed { idx, (label, st) ->
+                val (icon, color) = when {
+                    st == "done" -> "✓" to "#6EE7B7"
+                    idx == activeIdx && !finished -> "●" to "#38BDF8"
+                    else -> "○" to "#64748B"
+                }
+                taskTrackerStepsBox.addView(TextView(this).apply {
+                    text = "$icon Step ${idx + 1}: $label"
+                    setTextColor(Color.parseColor(color))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                    typeface = if (idx == activeIdx && !finished) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                    maxLines = 1
+                    setPadding(0, dp(2), 0, dp(2))
+                })
+            }
+            taskTrackerFooter.removeAllViews()
+            if (finished) {
+                taskTrackerFooter.addView(makeTrayPill("Close", "#26FFFFFF", "#E2E8F0") {
+                    taskTrackerCard.visibility = View.GONE
+                })
+            }
+        }
+
         fun runNext(index: Int) {
             if (isClosing) {
                 isBusy = false
@@ -1074,11 +1343,13 @@ class AssistOverlayActivity : AppCompatActivity() {
                 val reply = confirmations.distinct().joinToString(" ")
                 setCapsuleStatus("Done", false)
                 captionText.text = reply
+                syncTracker(steps.size, finished = true)
                 speakAndAutoListen(reply)
                 return
             }
             uiStates[index] = uiStates[index].first to "running"
             renderSteps(uiStates)
+            syncTracker(index, finished = false)
             setCapsuleStatus("Step ${index + 1}/${steps.size}", true)
 
             val (cmd, _) = steps[index]
@@ -1090,6 +1361,7 @@ class AssistOverlayActivity : AppCompatActivity() {
                 uiStates[index] = uiStates[index].first to "done"
             }
             renderSteps(uiStates)
+            syncTracker(index, finished = false)
 
             handler.postDelayed({ runNext(index + 1) }, 340L)
         }
@@ -1740,12 +2012,13 @@ class AssistOverlayActivity : AppCompatActivity() {
             "• Reads visible screen layout only while a task runs.",
             "• Zero background monitoring when idle; Stop notification visible.",
             "• Passwords, PINs, OTPs, banking, UPI & auth screens are blocked.",
-            "Android 16 sideloaded APK: Settings → Apps → Xenosh → ⋮ → Allow restricted settings"
+            "1. Tap App Info (⋮) → Allow restricted settings.",
+            "2. Then tap Accessibility → turn Xenosh on manually."
         )
         lines.forEachIndexed { idx, line ->
             taskTrackerStepsBox.addView(TextView(this).apply {
                 text = line
-                setTextColor(Color.parseColor(if (idx == 3) "#BAE6FD" else "#E2E8F0"))
+                setTextColor(Color.parseColor(if (idx >= 3) "#BAE6FD" else "#E2E8F0"))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
                 setPadding(0, dp(2), 0, dp(3))
             })
@@ -1755,12 +2028,22 @@ class AssistOverlayActivity : AppCompatActivity() {
         taskTrackerFooter.addView(makeTrayPill("Not now", "#26FFFFFF", "#E2E8F0") {
             taskTrackerCard.visibility = View.GONE
         })
-        taskTrackerFooter.addView(makeTrayPill("Open Settings", "#CC0EA5E9", "#FFFFFF") {
+        taskTrackerFooter.addView(makeTrayPill("App Info (⋮)", "#CC7C3AED", "#FFFFFF") {
+            try {
+                startActivity(
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                        data = Uri.fromParts("package", packageName, null)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+            } catch (_: Exception) {}
+        })
+        taskTrackerFooter.addView(makeTrayPill("Accessibility", "#CC0EA5E9", "#FFFFFF") {
             try {
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             } catch (_: Exception) {}
         })
-        captionText.text = "Task ready: ${goal.take(60)} — enable Accessibility first."
+        captionText.text = "Task ready: ${goal.take(60)} — tap App Info (⋮) then Accessibility."
     }
 
     private fun renderAgentPayload(payload: JSONObject) {
@@ -1920,6 +2203,7 @@ class AssistOverlayActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         isClosing = true
+        restoreRecognizerBeep()
         DeviceAgentController.removeListener(agentListener)
         handler.removeCallbacksAndMessages(null)
         cleanupScreenCapture()

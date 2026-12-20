@@ -63,6 +63,7 @@ interface AgentControlBarProps {
   onSendCommand?: (command: string) => void;
   onRetry?: () => void;
   onOpenAccessibilitySettings?: () => void;
+  onOpenAppInfo?: () => void;
   accessibilityEnabled?: boolean;
   showConsent?: boolean;
   onAcceptConsent?: () => void;
@@ -207,6 +208,7 @@ export const AgentControlBar: React.FC<AgentControlBarProps> = ({
   onSendCommand,
   onRetry,
   onOpenAccessibilitySettings,
+  onOpenAppInfo,
   accessibilityEnabled = true,
   showConsent = false,
   onAcceptConsent,
@@ -550,13 +552,23 @@ export const AgentControlBar: React.FC<AgentControlBarProps> = ({
                   </li>
                 </ul>
                 <div className="rounded-xl border border-sky-400/25 bg-sky-500/10 px-2.5 py-2 text-[11px] text-sky-100/95">
-                  On Android 16 (sideloaded APK), if the toggle is greyed out:
+                  On Android 16 (sideloaded APK), if Xenosh shows
+                  <span className="font-medium text-white"> “Controlled by Restricted Setting”</span>:
                   <span className="block mt-1 font-medium text-white">
-                    Settings → Apps → Xenosh → ⋮ → Allow restricted settings
+                    1. Open App Info → tap ⋮ → Allow restricted settings
                   </span>
-                  <span className="block mt-0.5 text-sky-200/80">
-                    Then return to Accessibility settings and turn Xenosh on manually.
+                  <span className="block mt-0.5 text-sky-200/85">
+                    2. Return to Accessibility → turn Xenosh on manually.
                   </span>
+                  {onOpenAppInfo && (
+                    <button
+                      type="button"
+                      onClick={onOpenAppInfo}
+                      className="mt-2 w-full min-h-[36px] rounded-lg bg-white/12 hover:bg-white/20 text-[11.5px] font-medium text-white transition-colors"
+                    >
+                      Step 1: Open Xenosh App Info (⋮)
+                    </button>
+                  )}
                 </div>
                 <div className="flex items-center gap-2 pt-0.5">
                   {onDismissConsent && (
@@ -715,8 +727,8 @@ export const AgentControlBar: React.FC<AgentControlBarProps> = ({
                 )}
 
                 {/* Error recovery options */}
-                {isError && (onRetry || onOpenAccessibilitySettings) && (
-                  <div className="flex items-center gap-2 pt-0.5">
+                {isError && (onRetry || onOpenAccessibilitySettings || onOpenAppInfo) && (
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
                     {onRetry && (
                       <button
                         type="button"
@@ -727,6 +739,16 @@ export const AgentControlBar: React.FC<AgentControlBarProps> = ({
                         <span>Retry</span>
                       </button>
                     )}
+                    {onOpenAppInfo && !accessibilityEnabled && (
+                      <button
+                        type="button"
+                        onClick={onOpenAppInfo}
+                        className="flex-1 min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-violet-500/22 hover:bg-violet-500/32 border border-violet-400/35 text-[11.5px] font-medium text-violet-100 transition-colors"
+                      >
+                        <Settings className="h-3.5 w-3.5" />
+                        <span>App Info (⋮)</span>
+                      </button>
+                    )}
                     {onOpenAccessibilitySettings && (
                       <button
                         type="button"
@@ -734,7 +756,7 @@ export const AgentControlBar: React.FC<AgentControlBarProps> = ({
                         className="flex-1 min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/30 text-[11.5px] font-medium text-sky-100 transition-colors"
                       >
                         <Settings className="h-3.5 w-3.5" />
-                        <span>Settings</span>
+                        <span>Accessibility</span>
                       </button>
                     )}
                   </div>
