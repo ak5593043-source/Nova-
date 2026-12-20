@@ -1,6 +1,7 @@
 package com.nova.pro.assistant
 
 import android.Manifest
+import android.app.Activity
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.ClipData
@@ -8,11 +9,18 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.hardware.camera2.CameraManager
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
 import android.media.AudioManager
+import android.media.ImageReader
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -25,6 +33,9 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.util.Base64
+import android.util.DisplayMetrics
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -34,75 +45,174 @@ import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Calendar
 import java.util.Locale
+import java.util.concurrent.Executors
 
 /**
- * Floating translucent Google-AI-Assistant-style bottom overlay Activity.
- * - Launched directly by Power-button long-press (ACTION_ASSIST / ACTION_VOICE_COMMAND).
- * - Floats cleanly over whatever app or home screen is currently open (zero full-app hijack!).
- * - Uses official Android Digital Assistant API (100% Google Play Protect & Play Store safe —
- *   zero BIND_ACCESSIBILITY_SERVICE and zero SYSTEM_ALERT_WINDOW needed).
- * - Supports multi-step chained Hinglish/Hindi/English commands right over the active screen
- *   (Instagram profile/search/DM, YouTube search, Maps, Spotify, Google search, Telegram,
- *   WhatsApp, reminders, alarms, timers, calls, SMS, flashlight, volume, apps, settings).
+ * Floating translucent Google-AI-Assistant-style bottom capsule Activity.
+ * - Opens as a sleek bottom pill capsule over whatever app/screen is behind it (never hijacks full app!).
+ * - Greets the user warmly by name ("Namaste Jagjit, aaj abhi aap kaise hain?") and speaks it aloud.
+ * - Runs hands-free continuous live conversation (auto-opens mic after greeting & after every reply!).
+ * - Executes multi-step chained commands step-by-step with a live progress tray above the capsule.
+ * - Supports one-shot user-approved Screen View via official Android MediaProjection (Play Protect safe).
+ * - Answers general questions & screen-analysis queries right inside the capsule via /api/chat.
  */
 class AssistOverlayActivity : AppCompatActivity() {
 
     private val handler = Handler(Looper.getMainLooper())
+    private val networkExecutor = Executors.newSingleThreadExecutor()
+
     private var speechRecognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var isTtsReady = false
     private var isListening = false
-    private var hasCompletedAction = false
+    private var isSpeaking = false
+    private var isBusy = false
+    private var isClosing = false
+    private var isManuallyPaused = false
+    private var isAwaitingSystemDialog = false
+    private var silentRetryCount = 0
+    private var pendingGreetingAfterTts = true
+    private var pendingScreenPrompt: String? = null
+    private var hasLaunchedExternalApp = false
+    private var autoListenRunnable: Runnable? = null
+
+    private var mediaProjection: MediaProjection? = null
+    private var virtualDisplay: VirtualDisplay? = null
+    private var imageReader: ImageReader? = null
 
     private lateinit var auroraView: AssistAuroraView
-    private lateinit var sheetCard: LinearLayout
+    private lateinit var dockStack: LinearLayout
+    private lateinit var stepTray: LinearLayout
+    private lateinit var capsuleCard: LinearLayout
+    private lateinit var statusDot: View
     private lateinit var statusText: TextView
-    private lateinit var transcriptText: TextView
-    private lateinit var actionRow: LinearLayout
+    private lateinit var captionText: TextView
+    private lateinit var micBtn: TextView
+    private lateinit var screenBtn: TextView
 
     private val micPermissionCode = 2048
+
+    private val agentListener: (JSONObject) -> Unit = { payload ->
+        handler.post {
+            if (!isClosing) renderAgentPayload(payload)
+        }
+    }
+
+    private val screenCaptureLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        isAwaitingSystemDialog = false
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            val prompt = pendingScreenPrompt.orEmpty()
+                .ifBlank { "Mere display par abhi jo dikh raha hai use simple Hinglish mein short me batao." }
+            pendingScreenPrompt = null
+            captureSingleScreenFrameAndAnalyze(result.resultCode, data, prompt)
+        } else {
+            pendingScreenPrompt = null
+            isBusy = false
+            setCapsuleStatus("Live · Listening", false)
+            captionText.text = "Screen share cancel ho gaya. Boliye!"
+            scheduleAutoListen(500L)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        window.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
         @Suppress("DEPRECATION")
         window.statusBarColor = Color.TRANSPARENT
         @Suppress("DEPRECATION")
         window.navigationBarColor = Color.TRANSPARENT
 
-        buildOverlayUi()
+        buildCapsuleUi()
         initQuickTts()
 
         // Smooth bottom slide-up entrance distinct from the full Voice Mode sphere
-        sheetCard.translationY = dp(120).toFloat()
-        sheetCard.alpha = 0f
-        sheetCard.animate()
+        dockStack.translationY = dp(90).toFloat()
+        dockStack.alpha = 0f
+        dockStack.animate()
             .translationY(0f)
             .alpha(1f)
-            .setDuration(260L)
+            .setDuration(240L)
             .setInterpolator(DecelerateInterpolator(2.2f))
             .start()
 
-        ensureMicAndStartListening()
+        val initialGreeting = buildPersonalizedGreeting()
+        captionText.text = initialGreeting
+        statusText.text = "Xenosh Live"
+
+        // Start greeting immediately if TTS is ready, otherwise initQuickTts listener will trigger it
+        handler.postDelayed({
+            if (pendingGreetingAfterTts && !isClosing) {
+                if (isTtsReady) {
+                    speakGreetingAndListen(initialGreeting)
+                } else {
+                    // Fallback if device TTS takes >1.4s: still open mic automatically so hands-free never blocks!
+                    pendingGreetingAfterTts = false
+                    ensureMicAndStartListening()
+                }
+            }
+        }, 1400L)
+
+        DeviceAgentController.addListener(agentListener)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        hasCompletedAction = false
-        transcriptText.text = ""
-        statusText.text = "Listening..."
-        auroraView.setProcessingMode(false)
-        ensureMicAndStartListening()
+        isClosing = false
+        isBusy = false
+        isManuallyPaused = false
+        isAwaitingSystemDialog = false
+        hasLaunchedExternalApp = false
+        silentRetryCount = 0
+        clearPendingAutoListen()
+        clearStepTray()
+        val greeting = buildPersonalizedGreeting()
+        captionText.text = greeting
+        speakGreetingAndListen(greeting)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        clearPendingAutoListen()
+        if (!isAwaitingSystemDialog && !isClosing) {
+            cancelListening()
+            if (isSpeaking) stopSpeaking()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (isClosing || isAwaitingSystemDialog) return
+        try {
+            val st = JSONObject(DeviceAgentController.getStatusJson())
+            val status = st.optString("status", "idle")
+            if (status == "running" || status == "paused" || status == "awaiting_confirmation") {
+                renderAgentPayload(st)
+                return
+            }
+        } catch (_: Exception) {}
+        if (!isManuallyPaused && !isBusy && !isSpeaking && !isListening && !pendingGreetingAfterTts && !hasLaunchedExternalApp) {
+            scheduleAutoListen(350L)
+        }
     }
 
     private fun dp(value: Int): Int = TypedValue.applyDimension(
@@ -111,13 +221,32 @@ class AssistOverlayActivity : AppCompatActivity() {
         resources.displayMetrics
     ).toInt()
 
-    private fun buildOverlayUi() {
+    private fun getSavedUserName(): String {
+        val prefs = getSharedPreferences("xenosh_prefs", Context.MODE_PRIVATE)
+        val raw = prefs.getString("user_name", null)?.trim().orEmpty()
+        return if (raw.length >= 2) raw else "Jagjit"
+    }
+
+    private fun buildPersonalizedGreeting(): String {
+        val name = getSavedUserName()
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val timeWord = when {
+            hour < 12 -> "Good morning"
+            hour < 17 -> "Namaste"
+            hour < 21 -> "Good evening"
+            else -> "Hello"
+        }
+        return "$timeWord $name, aaj abhi aap kaise hain? Boliye, kya madad karun?"
+    }
+
+    private fun buildCapsuleUi() {
         val root = FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#59000000")) // Subtle ambient dim over current app
+            // Very light dim so the underlying app/screen stays clearly visible
+            setBackgroundColor(Color.parseColor("#24000000"))
             setOnClickListener { dismissSmoothly() }
         }
 
-        // Bottom container hugging system navigation bar cleanly
+        // Bottom dock wrapper
         val bottomDock = FrameLayout(this).apply {
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -127,151 +256,231 @@ class AssistOverlayActivity : AppCompatActivity() {
             setOnClickListener { /* consume taps inside dock */ }
         }
 
-        // Google-AI-Assistant glowing aurora bottom ribbon
+        // Google-AI-Assistant glowing aurora bottom ribbon hugging the capsule underside
         auroraView = AssistAuroraView(this).apply {
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(88),
+                dp(58),
                 Gravity.BOTTOM
             )
         }
         bottomDock.addView(auroraView)
 
-        // Compact floating glassmorphic card sitting directly above the glowing aurora ribbon
-        val cardBg = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadii = floatArrayOf(
-                dp(28).toFloat(), dp(28).toFloat(),
-                dp(28).toFloat(), dp(28).toFloat(),
-                dp(24).toFloat(), dp(24).toFloat(),
-                dp(24).toFloat(), dp(24).toFloat()
-            )
-            setColor(Color.parseColor("#EE0B1220"))
-            setStroke(dp(1), Color.parseColor("#406366F1"))
-        }
-
-        sheetCard = LinearLayout(this).apply {
+        dockStack = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = cardBg
-            setPadding(dp(20), dp(16), dp(20), dp(18))
-            elevation = dp(18).toFloat()
+            gravity = Gravity.CENTER_HORIZONTAL
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM
             ).apply {
-                leftMargin = dp(14)
-                rightMargin = dp(14)
-                bottomMargin = dp(24)
+                leftMargin = dp(12)
+                rightMargin = dp(12)
+                bottomMargin = dp(16)
             }
         }
 
-        // Header row: Xenosh brand pill + subtle Open Full App action
-        val headerRow = LinearLayout(this).apply {
+        // Slim live step-by-step execution tray (hidden when idle)
+        val trayBg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(18).toFloat()
+            setColor(Color.parseColor("#EC0B1220"))
+            setStroke(dp(1), Color.parseColor("#446366F1"))
+        }
+        stepTray = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = trayBg
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(8)
+                leftMargin = dp(6)
+                rightMargin = dp(6)
+            }
+        }
+        dockStack.addView(stepTray)
+
+        // Sleek floating bottom CAPSULE (true pill shape!)
+        val capsuleBg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(999).toFloat()
+            setColor(Color.parseColor("#F00B1220"))
+            setStroke(dp(1), Color.parseColor("#66818CF8"))
+        }
+
+        capsuleCard = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            background = capsuleBg
+            elevation = dp(16).toFloat()
+            setPadding(dp(12), dp(8), dp(8), dp(8))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
         }
 
-        val brandDot = View(this).apply {
+        // Glowing gradient orb indicator
+        statusDot = View(this).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
                 intArrayOf(
                     Color.parseColor("#38BDF8"),
-                    Color.parseColor("#A855F7"),
+                    Color.parseColor("#8B5CF6"),
                     Color.parseColor("#EC4899")
                 )
             ).apply { shape = GradientDrawable.OVAL }
-            layoutParams = LinearLayout.LayoutParams(dp(10), dp(10)).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply {
+                rightMargin = dp(10)
+            }
+        }
+        capsuleCard.addView(statusDot)
+
+        // Compact 2-line status + live caption column
+        val textCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                 rightMargin = dp(8)
             }
         }
-        headerRow.addView(brandDot)
 
         statusText = TextView(this).apply {
-            text = "Listening..."
-            setTextColor(Color.parseColor("#E0E7FF"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        headerRow.addView(statusText)
-
-        val openAppBtn = TextView(this).apply {
-            text = "Open Xenosh"
+            text = "Xenosh Live"
             setTextColor(Color.parseColor("#93C5FD"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setPadding(dp(10), dp(4), dp(4), dp(4))
-            setOnClickListener {
-                openMainAppWithPrompt(transcriptText.text?.toString()?.trim().orEmpty())
-            }
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            maxLines = 1
         }
-        headerRow.addView(openAppBtn)
-        sheetCard.addView(headerRow)
+        textCol.addView(statusText)
 
-        transcriptText = TextView(this).apply {
-            text = "Boliye, main sun raha hoon..."
+        captionText = TextView(this).apply {
+            text = "Boliye..."
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
-            setLineSpacing(dp(2).toFloat(), 1.15f)
-            maxLines = 4
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = dp(10)
-            }
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            maxLines = 2
+            setLineSpacing(dp(1).toFloat(), 1.08f)
         }
-        sheetCard.addView(transcriptText)
+        textCol.addView(captionText)
+        capsuleCard.addView(textCol)
 
-        // Tap-to-speak again / hint footer
-        actionRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = dp(12)
-            }
+        // Compact Eye button (user-approved single-frame Screen View)
+        screenBtn = makeCapsuleIconButton("👁", "#1F38BDF8", "#E0F2FE") {
+            requestScreenCaptureAndAnalyze("")
         }
+        capsuleCard.addView(screenBtn)
 
-        val hintText = TextView(this).apply {
-            text = "Tap card to listen again · Tap outside to close"
-            setTextColor(Color.parseColor("#94A3B8"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        actionRow.addView(hintText)
-        sheetCard.addView(actionRow)
-
-        sheetCard.setOnClickListener {
-            if (!isListening) {
-                hasCompletedAction = false
-                statusText.text = "Listening..."
-                transcriptText.text = "Boliye..."
-                auroraView.setProcessingMode(false)
+        // Compact Live Mic button (tap only if user wants to manually interrupt/re-listen)
+        micBtn = makeCapsuleIconButton("🎤", "#6366F1", "#FFFFFF") {
+            if (isListening) {
+                isManuallyPaused = true
+                clearPendingAutoListen()
+                cancelListening()
+                setCapsuleStatus("Paused · Tap mic", false)
+            } else {
+                isManuallyPaused = false
+                silentRetryCount = 0
+                isBusy = false
+                clearPendingAutoListen()
+                stopSpeaking()
                 ensureMicAndStartListening()
             }
         }
+        capsuleCard.addView(micBtn)
 
-        bottomDock.addView(sheetCard)
+        // Expand full app icon
+        val expandBtn = makeCapsuleIconButton("↗", "#1FFFFFFF", "#CBD5E1") {
+            openMainAppWithPrompt("")
+        }
+        capsuleCard.addView(expandBtn)
+
+        // Close button
+        val closeBtn = makeCapsuleIconButton("✕", "#1FFFFFFF", "#CBD5E1") {
+            dismissSmoothly()
+        }
+        capsuleCard.addView(closeBtn)
+
+        dockStack.addView(capsuleCard)
+        bottomDock.addView(dockStack)
         root.addView(bottomDock)
 
         ViewCompat.setOnApplyWindowInsetsListener(bottomDock) { v, insets ->
             val navBottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
-            val lp = sheetCard.layoutParams as FrameLayout.LayoutParams
-            lp.bottomMargin = dp(24) + navBottom
-            sheetCard.layoutParams = lp
+            val lp = dockStack.layoutParams as FrameLayout.LayoutParams
+            lp.bottomMargin = dp(16) + navBottom
+            dockStack.layoutParams = lp
             v.setPadding(0, 0, 0, 0)
             insets
         }
 
         setContentView(root)
+    }
+
+    private fun makeCapsuleIconButton(
+        symbol: String,
+        bgHex: String,
+        fgHex: String,
+        onClick: () -> Unit
+    ): TextView {
+        val bg = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor(bgHex))
+        }
+        return TextView(this).apply {
+            text = symbol
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor(fgHex))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            background = bg
+            layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)).apply {
+                leftMargin = dp(4)
+            }
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun setCapsuleStatus(label: String, processing: Boolean) {
+        statusText.text = label
+        auroraView.setProcessingMode(processing)
+        val scale = if (isListening || isSpeaking || processing) 1.12f else 0.94f
+        statusDot.animate().scaleX(scale).scaleY(scale).setDuration(200L).start()
+    }
+
+    private fun clearStepTray() {
+        stepTray.removeAllViews()
+        stepTray.visibility = View.GONE
+    }
+
+    private fun renderSteps(steps: List<Pair<String, String>>) {
+        // Pair(label, state: "pending" | "running" | "done")
+        if (steps.isEmpty()) {
+            clearStepTray()
+            return
+        }
+        stepTray.removeAllViews()
+        stepTray.visibility = View.VISIBLE
+        steps.forEachIndexed { idx, (label, state) ->
+            val icon = when (state) {
+                "done" -> "✓"
+                "running" -> "⏳"
+                else -> "•"
+            }
+            val colorHex = when (state) {
+                "done" -> "#6EE7B7"
+                "running" -> "#FFFFFF"
+                else -> "#94A3B8"
+            }
+            val row = TextView(this).apply {
+                text = "$icon Step ${idx + 1}: $label"
+                setTextColor(Color.parseColor(colorHex))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                maxLines = 1
+                setPadding(0, dp(2), 0, dp(2))
+            }
+            stepTray.addView(row)
+        }
     }
 
     private fun initQuickTts() {
@@ -283,7 +492,41 @@ class AssistOverlayActivity : AppCompatActivity() {
                     if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
                         tts?.setLanguage(Locale.US)
                     }
-                    tts?.setSpeechRate(1.04f)
+                    tts?.setSpeechRate(1.03f)
+                    tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {
+                            handler.post {
+                                isSpeaking = true
+                                setCapsuleStatus("Live · Speaking", true)
+                            }
+                        }
+
+                        override fun onDone(utteranceId: String?) {
+                            handler.post {
+                                isSpeaking = false
+                                if (!isClosing && !hasLaunchedExternalApp) {
+                                    // Hands-free continuous conversation: auto-reopen mic right after speaking!
+                                    scheduleAutoListen(240L)
+                                }
+                            }
+                        }
+
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) {
+                            handler.post {
+                                isSpeaking = false
+                                if (!isClosing && !hasLaunchedExternalApp) {
+                                    scheduleAutoListen(300L)
+                                }
+                            }
+                        }
+                    })
+
+                    handler.post {
+                        if (pendingGreetingAfterTts && !isClosing) {
+                            speakGreetingAndListen(buildPersonalizedGreeting())
+                        }
+                    }
                 }
             }
         } catch (_: Exception) {
@@ -291,19 +534,66 @@ class AssistOverlayActivity : AppCompatActivity() {
         }
     }
 
-    private fun speakBrief(text: String) {
-        if (!isTtsReady || text.isBlank()) return
-        try {
-            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "assist_${System.currentTimeMillis()}")
-        } catch (_: Exception) {
-            // Non-fatal
+    private fun speakGreetingAndListen(text: String) {
+        pendingGreetingAfterTts = false
+        captionText.text = text
+        if (isTtsReady) {
+            speakAndAutoListen(text)
+        } else {
+            ensureMicAndStartListening()
         }
     }
 
+    private fun speakAndAutoListen(text: String) {
+        val clean = text.replace(Regex("[*#_`]+"), "").replace(Regex("\\s+"), " ").trim()
+        if (!isTtsReady || clean.isBlank()) {
+            scheduleAutoListen(280L)
+            return
+        }
+        try {
+            isSpeaking = true
+            setCapsuleStatus("Live · Speaking", true)
+            tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "assist_${System.currentTimeMillis()}")
+        } catch (_: Exception) {
+            isSpeaking = false
+            scheduleAutoListen(280L)
+        }
+    }
+
+    private fun stopSpeaking() {
+        isSpeaking = false
+        try {
+            tts?.stop()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun clearPendingAutoListen() {
+        autoListenRunnable?.let { handler.removeCallbacks(it) }
+        autoListenRunnable = null
+    }
+
+    private fun scheduleAutoListen(delayMs: Long) {
+        clearPendingAutoListen()
+        if (isClosing || isDestroyed || isFinishing || isBusy || isManuallyPaused || hasLaunchedExternalApp) return
+        val r = Runnable {
+            autoListenRunnable = null
+            if (!isClosing && !isDestroyed && !isFinishing && !isBusy && !isManuallyPaused &&
+                !isSpeaking && !isListening && !hasLaunchedExternalApp
+            ) {
+                ensureMicAndStartListening()
+            }
+        }
+        autoListenRunnable = r
+        handler.postDelayed(r, delayMs)
+    }
+
     private fun ensureMicAndStartListening() {
+        if (isClosing || isDestroyed || isFinishing || isManuallyPaused) return
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED
         ) {
+            isAwaitingSystemDialog = true
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), micPermissionCode)
             return
         }
@@ -317,20 +607,35 @@ class AssistOverlayActivity : AppCompatActivity() {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == micPermissionCode) {
+            isAwaitingSystemDialog = false
             if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                isManuallyPaused = false
                 startNativeRecognition()
             } else {
-                statusText.text = "Microphone permission needed"
-                transcriptText.text = "Please allow microphone permission to speak commands."
+                isManuallyPaused = true
+                setCapsuleStatus("Mic permission needed", false)
+                captionText.text = "Please allow microphone permission to talk hands-free."
             }
         }
     }
 
+    private fun cancelListening() {
+        isListening = false
+        try {
+            speechRecognizer?.cancel()
+            speechRecognizer?.destroy()
+            speechRecognizer = null
+        } catch (_: Exception) {
+        }
+    }
+
     private fun startNativeRecognition() {
+        if (isClosing) return
         try {
             speechRecognizer?.destroy()
             if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-                openMainAppWithPrompt("")
+                setCapsuleStatus("Mic unavailable", false)
+                captionText.text = "Speech service unavailable — tap ↗ to open Xenosh."
                 return
             }
             val sr = SpeechRecognizer.createSpeechRecognizer(this)
@@ -338,12 +643,13 @@ class AssistOverlayActivity : AppCompatActivity() {
             sr.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
                     isListening = true
-                    statusText.text = "Listening..."
+                    setCapsuleStatus("Live · Listening", false)
                     auroraView.setProcessingMode(false)
                 }
 
                 override fun onBeginningOfSpeech() {
-                    statusText.text = "Listening..."
+                    silentRetryCount = 0
+                    setCapsuleStatus("Live · Listening", false)
                 }
 
                 override fun onRmsChanged(rmsdB: Float) {
@@ -355,23 +661,29 @@ class AssistOverlayActivity : AppCompatActivity() {
 
                 override fun onEndOfSpeech() {
                     isListening = false
-                    statusText.text = "Understanding..."
-                    auroraView.setProcessingMode(true)
+                    setCapsuleStatus("Understanding...", true)
                 }
 
                 override fun onError(error: Int) {
                     isListening = false
                     auroraView.setVoiceLevel(0.12f)
                     auroraView.setProcessingMode(false)
-                    if (!hasCompletedAction) {
-                        statusText.text = "Tap to speak again"
-                        transcriptText.text = when (error) {
-                            SpeechRecognizer.ERROR_NO_MATCH,
-                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Awaaz samajh nahi aayi — dubara bolne ke liye tap karo."
-                            SpeechRecognizer.ERROR_NETWORK,
-                            SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Internet slow hai — dubara try karo."
-                            else -> "Dubara bolne ke liye tap karo."
-                        }
+                    if (isClosing || isBusy || hasLaunchedExternalApp) return
+
+                    // Keep hands-free live loop alive on brief silence (max 4 retries)
+                    if ((error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) &&
+                        silentRetryCount < 4
+                    ) {
+                        silentRetryCount++
+                        setCapsuleStatus("Live · Waiting...", false)
+                        scheduleAutoListen(550L)
+                        return
+                    }
+                    setCapsuleStatus("Paused · Tap mic", false)
+                    captionText.text = when (error) {
+                        SpeechRecognizer.ERROR_NETWORK,
+                        SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Internet slow hai — mic tap karke dubara boliye."
+                        else -> "Main ready hoon — dubara bolne ke liye mic tap karein."
                     }
                 }
 
@@ -383,12 +695,14 @@ class AssistOverlayActivity : AppCompatActivity() {
                         ?.trim()
                         .orEmpty()
                     if (spoken.isEmpty()) {
-                        statusText.text = "Tap to speak again"
-                        transcriptText.text = "Awaaz sunai nahi di — tap karke dubara bolo."
-                        auroraView.setProcessingMode(false)
+                        if (silentRetryCount < 4) {
+                            silentRetryCount++
+                            scheduleAutoListen(400L)
+                        }
                         return
                     }
-                    transcriptText.text = spoken
+                    silentRetryCount = 0
+                    captionText.text = spoken
                     handleSpokenCommand(spoken)
                 }
 
@@ -399,7 +713,7 @@ class AssistOverlayActivity : AppCompatActivity() {
                         ?.trim()
                         .orEmpty()
                     if (partial.isNotEmpty()) {
-                        transcriptText.text = partial
+                        captionText.text = partial
                     }
                 }
 
@@ -415,55 +729,105 @@ class AssistOverlayActivity : AppCompatActivity() {
             }
             sr.startListening(intent)
         } catch (_: Exception) {
-            statusText.text = "Opening Xenosh..."
-            openMainAppWithPrompt("")
+            setCapsuleStatus("Paused · Tap mic", false)
         }
     }
 
     /**
-     * Executes single OR multi-step chained commands straight from the floating overlay!
-     * Falls through cleanly to the main Xenosh AI chat for general Q&A requests.
+     * Hands-free command router with:
+     * 1. Dismiss commands ("bye / band karo / close / ruk jao")
+     * 2. Explicit Screen View trigger ("screen dekho / display par kya hai")
+     * 3. Multi-step chained phone commands with LIVE visual step-by-step tray
+     * 4. General AI Q&A answered RIGHT inside the floating capsule (never forces full app open!)
      */
     private fun handleSpokenCommand(fullText: String) {
-        val lower = fullText.lowercase(Locale.ROOT)
+        val trimmed = fullText.trim()
+        val lower = trimmed.lowercase(Locale.ROOT)
         auroraView.setProcessingMode(true)
 
-        // Check multi-step chains split on aur/phir/then/and/,/और/फिर
-        val rawSegments = fullText
+        // 1. Hands-free close
+        if (Regex("^(bye|good\\s*bye|close|exit|stop|band\\s*karo|band\\s*kar\\s*do|ruk\\s*jao|bas\\s*karo|chup\\s*ho\\s*jao|alvida)\\b[.!?]*$", RegexOption.IGNORE_CASE).matches(trimmed)) {
+            dismissSmoothly()
+            return
+        }
+
+        // 2. Explicit full-app request
+        if (Regex("\\b(full\\s*app|pura\\s*app|xenosh\\s*kholo|open\\s*xenosh)\\b", RegexOption.IGNORE_CASE).containsMatchIn(lower)) {
+            openMainAppWithPrompt("")
+            return
+        }
+
+        // 3. Screen / Display content question -> official one-shot MediaProjection
+        val mentionsScreen = Regex("\\b(screen|display|isme|is\\s*screen|ye\\s*kya|yeh\\s*kya)\\b|स्क्रीन|डिस्प्ले", RegexOption.IGNORE_CASE).containsMatchIn(lower)
+        val asksLook = Regex("\\b(dekho|dekh|read|padho|batao|explain|what|analyze|kya\\s*hai|dikhao|check)\\b|देखो|पढ़ो|बताओ|क्या\\s*है", RegexOption.IGNORE_CASE).containsMatchIn(lower)
+        if (mentionsScreen && asksLook) {
+            requestScreenCaptureAndAnalyze(trimmed)
+            return
+        }
+
+        // 3b. Accessibility-service autonomous agent (Observe -> Plan -> Act -> Verify) when user enabled Accessibility
+        val wantsAgentControl = Regex(
+            "\\b(tap|click|scroll|swipe|type|likho|comment|post|share|reply|back\\s*jao|go\\s*back|go\\s*home|recents|notifications|accessibility)\\b|क्लिक|स्क्रॉल|टाइप|वापस|कमेंट|पोस्ट|शेयर",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(lower)
+        if (wantsAgentControl && XenoshAccessibilityService.isServiceEnabled()) {
+            isBusy = true
+            clearPendingAutoListen()
+            cancelListening()
+            stopSpeaking()
+            DeviceAgentController.startTask(this, trimmed)
+            return
+        }
+        if (lower.contains("accessibility") && !XenoshAccessibilityService.isServiceEnabled()) {
+            captionText.text = "Accessibility Service off hai — Settings me jaakar Xenosh enable karein."
+            try {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (_: Exception) {}
+            speakAndAutoListen("Accessibility settings khol di hai — Xenosh ko on karein.")
+            return
+        }
+
+        // 4. Multi-step chained commands split on aur / phir / then / uske baad / and / , / और / फिर
+        val rawSegments = trimmed
             .split(Regex("\\s+(?:aur|phir|then|uske\\s*baad|and)\\s+|,\\s*|और\\s+|फिर\\s+", RegexOption.IGNORE_CASE))
             .map { it.trim() }
             .filter { it.length >= 3 }
 
-        val confirmations = mutableListOf<String>()
-        var executedAny = false
-
-        // First try cohesive rich Instagram / YouTube / Maps / Spotify / WhatsApp / Reminder parsing
-        val wholeResult = tryExecuteSingleCommand(fullText)
-        if (wholeResult != null) {
-            confirmations.add(wholeResult)
-            executedAny = true
-            // Also check if an extra independent action (e.g., flashlight/volume/reminder) was chained
+        // First try cohesive rich Instagram/YouTube/Maps/Spotify/WhatsApp chain
+        val wholeAction = tryExecuteSingleCommand(trimmed, dryRun = true)
+        if (wholeAction != null) {
+            val steps = mutableListOf(trimmed to wholeAction)
             if (rawSegments.size >= 2) {
                 for (seg in rawSegments) {
                     val segLower = seg.lowercase(Locale.ROOT)
-                    val isDifferentSideAction =
+                    val isSideAction =
                         (segLower.contains("torch") || segLower.contains("flashlight") ||
                             segLower.contains("volume") || segLower.contains("remind") ||
                             segLower.contains("alarm") || segLower.contains("timer")) &&
                             !lower.startsWith(segLower)
-                    if (isDifferentSideAction) {
-                        tryExecuteSingleCommand(seg)?.let { confirmations.add(it) }
+                    if (isSideAction) {
+                        tryExecuteSingleCommand(seg, dryRun = true)?.let { steps.add(seg to it) }
                     }
                 }
             }
-        } else if (rawSegments.size >= 2) {
+            executeStepsSequentially(steps)
+            return
+        }
+
+        // Otherwise resolve each segment independently step-by-step
+        if (rawSegments.size >= 2) {
             var activeApp = ""
+            val resolved = mutableListOf<Pair<String, String>>()
             for (seg in rawSegments) {
-                val res = tryExecuteSingleCommand(seg)
-                    ?: if (activeApp.isNotEmpty()) tryExecuteSingleCommand("$activeApp $seg") else null
-                if (res != null) {
-                    confirmations.add(res)
-                    executedAny = true
+                val cmdToRun = if (tryExecuteSingleCommand(seg, dryRun = true) != null) {
+                    seg
+                } else if (activeApp.isNotEmpty() && tryExecuteSingleCommand("$activeApp $seg", dryRun = true) != null) {
+                    "$activeApp $seg"
+                } else null
+
+                if (cmdToRun != null) {
+                    val label = tryExecuteSingleCommand(cmdToRun, dryRun = true) ?: cmdToRun
+                    resolved.add(cmdToRun to label)
                     val sl = seg.lowercase(Locale.ROOT)
                     when {
                         sl.contains("instagram") || sl.contains("insta") || sl.contains("इंस्टाग्राम") -> activeApp = "instagram"
@@ -474,23 +838,350 @@ class AssistOverlayActivity : AppCompatActivity() {
                     }
                 }
             }
+            if (resolved.isNotEmpty()) {
+                executeStepsSequentially(resolved)
+                return
+            }
         }
 
-        if (executedAny) {
-            hasCompletedAction = true
-            val reply = confirmations.distinct().joinToString(" ")
-            statusText.text = "Done"
-            transcriptText.text = reply
-            speakBrief(reply)
-            handler.postDelayed({ dismissSmoothly() }, 2100L)
-        } else {
-            // General AI question -> hand off seamlessly to main Xenosh chat with the spoken prompt!
-            statusText.text = "Opening Xenosh AI..."
-            handler.postDelayed({ openMainAppWithPrompt(fullText) }, 320L)
+        // 5. General AI Q&A -> answer right inside the floating capsule (never opens full app!)
+        askBackendAiInline(trimmed, screenBase64Jpeg = null)
+    }
+
+    private fun executeStepsSequentially(steps: List<Pair<String, String>>) {
+        isBusy = true
+        val uiStates = steps.map { it.second to "pending" }.toMutableList()
+        val confirmations = mutableListOf<String>()
+
+        fun runNext(index: Int) {
+            if (isClosing) {
+                isBusy = false
+                return
+            }
+            if (index >= steps.size) {
+                isBusy = false
+                val reply = confirmations.distinct().joinToString(" ")
+                setCapsuleStatus("Done", false)
+                captionText.text = reply
+                speakAndAutoListen(reply)
+                return
+            }
+            uiStates[index] = uiStates[index].first to "running"
+            renderSteps(uiStates)
+            setCapsuleStatus("Step ${index + 1}/${steps.size}", true)
+
+            val (cmd, _) = steps[index]
+            val resultText = tryExecuteSingleCommand(cmd, dryRun = false)
+            if (resultText != null) {
+                confirmations.add(resultText)
+                uiStates[index] = resultText.take(52) to "done"
+            } else {
+                uiStates[index] = uiStates[index].first to "done"
+            }
+            renderSteps(uiStates)
+
+            handler.postDelayed({ runNext(index + 1) }, 340L)
+        }
+
+        runNext(0)
+    }
+
+    private fun requestScreenCaptureAndAnalyze(prompt: String) {
+        val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+        if (mpm == null) {
+            captionText.text = "Is phone par screen capture available nahi hai."
+            speakAndAutoListen("Is phone par screen capture available nahi hai.")
+            return
+        }
+        isBusy = true
+        clearPendingAutoListen()
+        cancelListening()
+        stopSpeaking()
+        pendingScreenPrompt = prompt
+        setCapsuleStatus("Allow screen view", true)
+        captionText.text = "Screen share allow karein — sirf 1 photo lekar turant band ho jayega."
+        try {
+            isAwaitingSystemDialog = true
+            screenCaptureLauncher.launch(mpm.createScreenCaptureIntent())
+        } catch (_: Exception) {
+            isAwaitingSystemDialog = false
+            isBusy = false
+            captionText.text = "Screen capture start nahi ho saka."
+            scheduleAutoListen(500L)
         }
     }
 
-    private fun tryExecuteSingleCommand(raw: String): String? {
+    private fun captureSingleScreenFrameAndAnalyze(resultCode: Int, data: Intent, prompt: String) {
+        setCapsuleStatus("Seeing screen...", true)
+        captionText.text = "Display dekh rahi hoon..."
+
+        try {
+            val svcIntent = Intent(this, ScreenCaptureService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(svcIntent)
+            } else {
+                startService(svcIntent)
+            }
+        } catch (_: Exception) {
+            isBusy = false
+            captionText.text = "Screen service start nahi ho saki."
+            scheduleAutoListen(500L)
+            return
+        }
+
+        // Poll until ScreenCaptureService finishes startForeground() (Android 14–16 requirement)
+        fun attemptStartProjection(retriesLeft: Int) {
+            if (isClosing || isDestroyed) {
+                cleanupScreenCapture()
+                return
+            }
+            if (!ScreenCaptureService.isRunning && retriesLeft > 0) {
+                handler.postDelayed({ attemptStartProjection(retriesLeft - 1) }, 120L)
+                return
+            }
+            try {
+                val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+                val projection = mpm?.getMediaProjection(resultCode, data)
+                if (projection == null) {
+                    cleanupScreenCapture()
+                    isBusy = false
+                    captionText.text = "Screen access nahi mila."
+                    scheduleAutoListen(500L)
+                    return
+                }
+                mediaProjection = projection
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    projection.registerCallback(object : MediaProjection.Callback() {
+                        override fun onStop() {
+                            cleanupScreenCapture()
+                        }
+                    }, handler)
+                }
+
+                val (rawW, rawH, densityDpi) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val bounds = windowManager.currentWindowMetrics.bounds
+                    Triple(bounds.width(), bounds.height(), resources.displayMetrics.densityDpi)
+                } else {
+                    val metrics = DisplayMetrics()
+                    @Suppress("DEPRECATION")
+                    windowManager.defaultDisplay.getRealMetrics(metrics)
+                    Triple(metrics.widthPixels, metrics.heightPixels, metrics.densityDpi)
+                }
+                val targetW = (rawW / 2).coerceIn(360, 720)
+                val targetH = (rawH / 2).coerceIn(640, 1280)
+                val reader = ImageReader.newInstance(targetW, targetH, PixelFormat.RGBA_8888, 2)
+                imageReader = reader
+
+                virtualDisplay = projection.createVirtualDisplay(
+                    "XenoshOneShot",
+                    targetW,
+                    targetH,
+                    metricsOrDensity(targetW, targetH),
+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                    reader.surface,
+                    null,
+                    handler
+                )
+
+                var captured = false
+                reader.setOnImageAvailableListener({ ir ->
+                    if (captured) return@setOnImageAvailableListener
+                    val img = ir.acquireLatestImage() ?: return@setOnImageAvailableListener
+                    captured = true
+                    try {
+                        val plane = img.planes[0]
+                        val buffer = plane.buffer
+                        val pixelStride = plane.pixelStride
+                        val rowStride = plane.rowStride
+                        val rowPadding = rowStride - pixelStride * targetW
+                        val rawBitmap = Bitmap.createBitmap(
+                            targetW + rowPadding / pixelStride,
+                            targetH,
+                            Bitmap.Config.ARGB_8888
+                        )
+                        rawBitmap.copyPixelsFromBuffer(buffer)
+                        val cropped = Bitmap.createBitmap(rawBitmap, 0, 0, targetW, targetH)
+                        rawBitmap.recycle()
+
+                        val out = ByteArrayOutputStream()
+                        cropped.compress(Bitmap.CompressFormat.JPEG, 78, out)
+                        cropped.recycle()
+                        val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+
+                        // Immediately release screen capture after 1 single snapshot!
+                        cleanupScreenCapture()
+                        askBackendAiInline(prompt, b64)
+                    } catch (_: Exception) {
+                        cleanupScreenCapture()
+                        isBusy = false
+                        captionText.text = "Screen photo read nahi ho payi."
+                        scheduleAutoListen(500L)
+                    } finally {
+                        img.close()
+                    }
+                }, handler)
+
+                // Safety timeout so capture service never lingers
+                handler.postDelayed({
+                    if (!captured) {
+                        cleanupScreenCapture()
+                        isBusy = false
+                        captionText.text = "Screen capture timeout ho gaya."
+                        scheduleAutoListen(500L)
+                    }
+                }, 4000L)
+            } catch (_: Exception) {
+                cleanupScreenCapture()
+                isBusy = false
+                captionText.text = "Screen capture fail ho gaya."
+                scheduleAutoListen(500L)
+            }
+        }
+        attemptStartProjection(retriesLeft = 12)
+    }
+
+    private fun metricsOrDensity(@Suppress("UNUSED_PARAMETER") w: Int, @Suppress("UNUSED_PARAMETER") h: Int): Int =
+        resources.displayMetrics.densityDpi
+
+    private fun cleanupScreenCapture() {
+        try {
+            imageReader?.setOnImageAvailableListener(null, null)
+            imageReader?.close()
+            imageReader = null
+        } catch (_: Exception) {}
+        try {
+            virtualDisplay?.release()
+            virtualDisplay = null
+        } catch (_: Exception) {}
+        try {
+            mediaProjection?.stop()
+            mediaProjection = null
+        } catch (_: Exception) {}
+        try {
+            stopService(Intent(this, ScreenCaptureService::class.java))
+        } catch (_: Exception) {}
+    }
+
+    private fun askBackendAiInline(prompt: String, screenBase64Jpeg: String?) {
+        isBusy = true
+        setCapsuleStatus(if (screenBase64Jpeg != null) "Reading screen..." else "Thinking...", true)
+        captionText.text = if (screenBase64Jpeg != null) "Screen samajh rahi hoon..." else "Soch rahi hoon..."
+
+        networkExecutor.execute {
+            var replyText = ""
+            var errorHint = ""
+            for (attempt in 0..1) {
+                var conn: HttpURLConnection? = null
+                try {
+                    val url = URL("${BuildConfig.NOVA_API_BASE_URL}/api/chat")
+                    conn = (url.openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        connectTimeout = 10000
+                        readTimeout = 28000
+                        doOutput = true
+                        setRequestProperty("Content-Type", "application/json")
+                        setRequestProperty("Accept", "text/event-stream")
+                        SecureKeyStore.getSecret(applicationContext, "auth_bearer")?.let { token ->
+                            setRequestProperty("Authorization", "Bearer $token")
+                        }
+                    }
+
+                    val name = getSavedUserName()
+                    val body = JSONObject().apply {
+                        put("messages", JSONArray().apply {
+                            put(JSONObject().apply {
+                                put("role", "user")
+                                put("content", "Short natural Hinglish voice reply (max 2 sentences, user name $name): $prompt")
+                            })
+                        })
+                        put("model", "auto")
+                        put("language", "hinglish")
+                        put("isVoiceMode", true)
+                        put("responseLength", "short")
+                        if (!screenBase64Jpeg.isNullOrBlank()) {
+                            put("images", JSONArray().apply {
+                                put(JSONObject().apply {
+                                    put("mimeType", "image/jpeg")
+                                    put("base64", screenBase64Jpeg)
+                                    put("name", "screen-snapshot.jpg")
+                                })
+                            })
+                        }
+                    }
+
+                    conn.outputStream.use { os ->
+                        os.write(body.toString().toByteArray(Charsets.UTF_8))
+                    }
+
+                    val code = conn.responseCode
+                    if (code in 200..299) {
+                        val sb = StringBuilder()
+                        var currentEvent = ""
+                        BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { br ->
+                            var line: String?
+                            while (br.readLine().also { line = it } != null) {
+                                if (isClosing) break
+                                val l = line.orEmpty()
+                                if (l.isEmpty()) {
+                                    currentEvent = ""
+                                } else if (l.startsWith("event:")) {
+                                    currentEvent = l.substringAfter("event:").trim()
+                                } else if (l.startsWith("data:")) {
+                                    val dataStr = l.substringAfter("data:").trim()
+                                    if (currentEvent == "delta") {
+                                        try {
+                                            val obj = JSONObject(dataStr)
+                                            sb.append(obj.optString("content", ""))
+                                        } catch (_: Exception) {}
+                                    } else if (currentEvent == "error") {
+                                        try {
+                                            errorHint = JSONObject(dataStr).optString("error", "")
+                                        } catch (_: Exception) {}
+                                    }
+                                }
+                            }
+                        }
+                        replyText = sb.toString()
+                            .replace(Regex("\\[ACTION:.*?\\]|\\[FOLLOWUPS:.*?\\]", RegexOption.DOT_MATCHES_ALL), "")
+                            .replace(Regex("[*#_`]+"), "")
+                            .replace(Regex("\\s+"), " ")
+                            .trim()
+                        break
+                    } else {
+                        val errBody = try {
+                            conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                        } catch (_: Exception) { "" }
+                        errorHint = try {
+                            JSONObject(errBody).optString("error", "")
+                        } catch (_: Exception) { "" }
+                        if (code !in 500..504 && code != 429) break
+                    }
+                } catch (_: Exception) {
+                    if (attempt == 1) replyText = ""
+                } finally {
+                    try { conn?.disconnect() } catch (_: Exception) {}
+                }
+                if (attempt == 0 && !isClosing) {
+                    try { Thread.sleep(700L) } catch (_: InterruptedException) { break }
+                }
+            }
+
+            handler.post {
+                isBusy = false
+                if (isClosing || isDestroyed) return@post
+                val finalReply = replyText.ifBlank {
+                    errorHint.ifBlank {
+                        "Abhi jawab nahi mil paaya — internet check karein ya ↗ dabakar Xenosh kholein."
+                    }
+                }
+                captionText.text = finalReply.take(220)
+                setCapsuleStatus("Live · Speaking", false)
+                speakAndAutoListen(finalReply.take(260))
+            }
+        }
+    }
+
+    private fun tryExecuteSingleCommand(raw: String, dryRun: Boolean): String? {
         val text = raw.trim()
         val lower = text.lowercase(Locale.ROOT)
 
@@ -514,17 +1205,20 @@ class AssistOverlayActivity : AppCompatActivity() {
                     ?.trim()
                     .orEmpty()
             } else ""
-            if (msgMatch.isNotBlank() && !Regex("^(karo|karna|bhejo|search|profile|hai|he)$", RegexOption.IGNORE_CASE).matches(msgMatch)) {
-                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                cm?.setPrimaryClip(ClipData.newPlainText("Xenosh Message", msgMatch))
-            }
             val mode = if (wantsDm) "dm" else if (!cleanedTarget.contains(" ") && cleanedTarget.isNotEmpty()) "profile" else "search"
             if (cleanedTarget.isNotBlank()) {
-                MainActivity.launchInstagramIntent(this, mode, cleanedTarget, msgMatch)
+                if (!dryRun) {
+                    if (msgMatch.isNotBlank() && !Regex("^(karo|karna|bhejo|search|profile|hai|he)$", RegexOption.IGNORE_CASE).matches(msgMatch)) {
+                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        cm?.setPrimaryClip(ClipData.newPlainText("Xenosh Message", msgMatch))
+                    }
+                    hasLaunchedExternalApp = true
+                    MainActivity.launchInstagramIntent(this, mode, cleanedTarget, msgMatch)
+                }
                 return if (wantsDm && msgMatch.isNotBlank()) {
-                    "Instagram par $cleanedTarget khol raha hoon — message copy kar diya hai, chat mein paste karke Send dabao!"
+                    "Instagram par $cleanedTarget khola — message copy ho gaya!"
                 } else if (wantsDm) {
-                    "Instagram par $cleanedTarget khol raha hoon — message ke liye profile select karo!"
+                    "Instagram par $cleanedTarget khola — message ke liye profile select karo!"
                 } else {
                     "Instagram par $cleanedTarget search/open kar raha hoon!"
                 }
@@ -538,7 +1232,10 @@ class AssistOverlayActivity : AppCompatActivity() {
             val q = text.replace(Regex("\\b(youtube|yt|you\\s*tube|open|kholo|khol|chalu|karo|aur|phir|then|and|pe|par|mein|me|search|play|bajao|chalao|dikhao|dhundho|find|dekho|lagao|sunao|video|videos|song|songs|gaana|gana)\\b|यूट्यूब|खोलो|सर्च|चलाओ|बजाओ|दिखाओ|पर|में|और", RegexOption.IGNORE_CASE), " ")
                 .replace(Regex("\\s+"), " ").trim()
             if (q.length >= 2) {
-                MainActivity.launchYouTubeSearchIntent(this, q)
+                if (!dryRun) {
+                    hasLaunchedExternalApp = true
+                    MainActivity.launchYouTubeSearchIntent(this, q)
+                }
                 return "YouTube par \"$q\" search kar raha hoon!"
             }
         }
@@ -551,8 +1248,11 @@ class AssistOverlayActivity : AppCompatActivity() {
             val q = text.replace(Regex("\\b(google\\s*maps|maps|map|open|kholo|khol|aur|phir|then|and|pe|par|mein|me|search|find|dikhao|batao|navigate|direction|directions|route|rasta|to|for|karo)\\b|मैप्स|खोलो|सर्च|दिखाओ|रास्ता|और", RegexOption.IGNORE_CASE), " ")
                 .replace(Regex("\\s+"), " ").trim()
             if (q.length >= 2) {
-                MainActivity.launchMapsSearchIntent(this, q, nav)
-                return if (nav) "Maps mein $q ke liye rasta khol raha hoon!" else "Maps par $q search kar raha hoon!"
+                if (!dryRun) {
+                    hasLaunchedExternalApp = true
+                    MainActivity.launchMapsSearchIntent(this, q, nav)
+                }
+                return if (nav) "Maps mein $q ka rasta khol raha hoon!" else "Maps par $q search kar raha hoon!"
             }
         }
 
@@ -563,7 +1263,10 @@ class AssistOverlayActivity : AppCompatActivity() {
             val q = text.replace(Regex("\\b(spotify|open|kholo|khol|aur|phir|then|and|pe|par|mein|me|search|play|bajao|chalao|sunao|lagao|find|karo|song|songs|music|gaana|gana)\\b|स्पॉटिफाई|खोलो|सर्च|बजाओ|चलाओ|और", RegexOption.IGNORE_CASE), " ")
                 .replace(Regex("\\s+"), " ").trim()
             if (q.length >= 2) {
-                MainActivity.launchSpotifySearchIntent(this, q)
+                if (!dryRun) {
+                    hasLaunchedExternalApp = true
+                    MainActivity.launchSpotifySearchIntent(this, q)
+                }
                 return "Spotify par $q search kar raha hoon!"
             }
         }
@@ -577,18 +1280,21 @@ class AssistOverlayActivity : AppCompatActivity() {
             val msg = Regex("\\b(?:message|massage|msg|bhejo|send|likho|ki)\\s*[:,-]?\\s+([\\s\\S]+)$", RegexOption.IGNORE_CASE)
                 .find(text)?.groupValues?.get(1)?.trim().orEmpty()
             if (msg.isNotBlank() && !Regex("^(karna|hai|he|bhejna)$", RegexOption.IGNORE_CASE).matches(msg)) {
-                val uri = if (phone.isNotEmpty()) {
-                    Uri.parse("https://api.whatsapp.com/send?phone=$phone&text=${Uri.encode(msg)}")
-                } else {
-                    Uri.parse("https://wa.me/?text=${Uri.encode(msg)}")
-                }
-                val i = Intent(Intent.ACTION_VIEW, uri).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    if (packageManager.getLaunchIntentForPackage("com.whatsapp") != null) {
-                        setPackage("com.whatsapp")
+                if (!dryRun) {
+                    val uri = if (phone.isNotEmpty()) {
+                        Uri.parse("https://api.whatsapp.com/send?phone=$phone&text=${Uri.encode(msg)}")
+                    } else {
+                        Uri.parse("https://wa.me/?text=${Uri.encode(msg)}")
                     }
+                    val i = Intent(Intent.ACTION_VIEW, uri).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        if (packageManager.getLaunchIntentForPackage("com.whatsapp") != null) {
+                            setPackage("com.whatsapp")
+                        }
+                    }
+                    hasLaunchedExternalApp = true
+                    startActivity(i)
                 }
-                startActivity(i)
                 return "WhatsApp message ready hai — Send tap kar dijiye!"
             }
         }
@@ -599,7 +1305,7 @@ class AssistOverlayActivity : AppCompatActivity() {
             val on = Regex("\\b(on|chalu|jala|start|open)\\b|चालू|ऑन", RegexOption.IGNORE_CASE).containsMatchIn(lower)
             if (on || off) {
                 val enabled = on && !off
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                if (!dryRun && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     val cm = getSystemService(Context.CAMERA_SERVICE) as? CameraManager
                     cm?.cameraIdList?.firstOrNull()?.let { cm.setTorchMode(it, enabled) }
                 }
@@ -612,26 +1318,26 @@ class AssistOverlayActivity : AppCompatActivity() {
             val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return null
             return when {
                 lower.contains("unmute") -> {
-                    am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, AudioManager.FLAG_SHOW_UI)
-                    "Unmute kar diya."
+                    if (!dryRun) am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, AudioManager.FLAG_SHOW_UI)
+                    "Unmute kar diya!"
                 }
                 lower.contains("mute") || lower.contains("chup") || lower.contains("म्यूट") -> {
-                    am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, AudioManager.FLAG_SHOW_UI)
-                    "Phone mute kar diya."
+                    if (!dryRun) am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, AudioManager.FLAG_SHOW_UI)
+                    "Phone mute kar diya!"
                 }
                 Regex("\\b(up|badhao|badha|tez|increase|high)\\b|बढ़ा", RegexOption.IGNORE_CASE).containsMatchIn(lower) -> {
-                    am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
+                    if (!dryRun) am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
                     "Volume badha diya!"
                 }
                 Regex("\\b(down|kam|dheere|decrease|low)\\b|कम", RegexOption.IGNORE_CASE).containsMatchIn(lower) -> {
-                    am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+                    if (!dryRun) am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
                     "Volume kam kar diya!"
                 }
                 else -> null
             }
         }
 
-        // 8. Alarm (e.g. "subah 6 baje alarm lagao")
+        // 8. Alarm
         if (Regex("\\balarm\\b|अलार्म", RegexOption.IGNORE_CASE).containsMatchIn(lower)) {
             val m = Regex("(\\d{1,2})(?::(\\d{2}))?\\s*(baje|am|pm|बजे)", RegexOption.IGNORE_CASE).find(lower)
             if (m != null) {
@@ -639,18 +1345,21 @@ class AssistOverlayActivity : AppCompatActivity() {
                 val min = m.groupValues[2].toIntOrNull() ?: 0
                 val isNight = Regex("pm|shaam|sham|raat|night|शाम|रात", RegexOption.IGNORE_CASE).containsMatchIn(lower)
                 if (isNight && hour < 12) hour += 12
-                startActivity(
-                    Intent(AlarmClock.ACTION_SET_ALARM)
-                        .putExtra(AlarmClock.EXTRA_HOUR, hour.coerceIn(0, 23))
-                        .putExtra(AlarmClock.EXTRA_MINUTES, min.coerceIn(0, 59))
-                        .putExtra(AlarmClock.EXTRA_MESSAGE, "Xenosh Alarm")
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
+                if (!dryRun) {
+                    hasLaunchedExternalApp = true
+                    startActivity(
+                        Intent(AlarmClock.ACTION_SET_ALARM)
+                            .putExtra(AlarmClock.EXTRA_HOUR, hour.coerceIn(0, 23))
+                            .putExtra(AlarmClock.EXTRA_MINUTES, min.coerceIn(0, 59))
+                            .putExtra(AlarmClock.EXTRA_MESSAGE, "Xenosh Alarm")
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                }
                 return "Alarm set karne ke liye Clock khol diya!"
             }
         }
 
-        // 9. Reminder (basic overlay scheduling via AlarmManager.setAndAllowWhileIdle — Play Protect safe!)
+        // 9. Reminder (Play Protect safe setAndAllowWhileIdle)
         if (Regex("\\b(remind|reminder|yaad\\s*dila)\\b|रिमाइंडर|याद\\s*दिला", RegexOption.IGNORE_CASE).containsMatchIn(lower)) {
             val rel = Regex("(\\d+)\\s*(min|minute|sec|second|ghanta|ghante|hr|hour)", RegexOption.IGNORE_CASE).find(lower)
             val triggerMs: Long? = if (rel != null) {
@@ -681,21 +1390,23 @@ class AssistOverlayActivity : AppCompatActivity() {
             if (triggerMs != null) {
                 val title = text.replace(Regex("\\b(mujhe|remind|reminder|karna|karo|yaad|dila|dena|ki|baje|subah|shaam|raat|kal|min|minute|baad|am|pm)\\b|\\d+[:\\d]*", RegexOption.IGNORE_CASE), " ")
                     .replace(Regex("\\s+"), " ").trim().ifBlank { "Xenosh Reminder" }
-                val am = getSystemService(Context.ALARM_SERVICE) as? AlarmManager
-                val remId = "ov_${System.currentTimeMillis()}"
-                val intent = Intent(this, NovaReminderReceiver::class.java).apply {
-                    putExtra(NovaReminderReceiver.EXTRA_ID, remId)
-                    putExtra(NovaReminderReceiver.EXTRA_TITLE, title)
+                if (!dryRun) {
+                    val am = getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+                    val remId = "ov_${System.currentTimeMillis()}"
+                    val intent = Intent(this, NovaReminderReceiver::class.java).apply {
+                        putExtra(NovaReminderReceiver.EXTRA_ID, remId)
+                        putExtra(NovaReminderReceiver.EXTRA_TITLE, title)
+                    }
+                    val pi = PendingIntent.getBroadcast(
+                        this, remId.hashCode(), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        am?.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMs, pi)
+                    } else {
+                        am?.set(AlarmManager.RTC_WAKEUP, triggerMs, pi)
+                    }
                 }
-                val pi = PendingIntent.getBroadcast(
-                    this, remId.hashCode(), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    am?.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMs, pi)
-                } else {
-                    am?.set(AlarmManager.RTC_WAKEUP, triggerMs, pi)
-                }
-                return "Done! Reminder set kar diya: \"$title\""
+                return "Reminder set: \"$title\""
             }
         }
 
@@ -706,7 +1417,10 @@ class AssistOverlayActivity : AppCompatActivity() {
             val q = text.replace(Regex("\\b(google|chrome|open|kholo|aur|phir|pe|par|search|for|find|karo)\\b|गूगल|क्रोम|खोलो|सर्च", RegexOption.IGNORE_CASE), " ")
                 .replace(Regex("\\s+"), " ").trim()
             if (q.length >= 2) {
-                MainActivity.launchWebSearchIntent(this, q)
+                if (!dryRun) {
+                    hasLaunchedExternalApp = true
+                    MainActivity.launchWebSearchIntent(this, q)
+                }
                 return "Google par \"$q\" search kar raha hoon!"
             }
         }
@@ -715,7 +1429,10 @@ class AssistOverlayActivity : AppCompatActivity() {
         if (Regex("\\b(call|dial)\\b|कॉल", RegexOption.IGNORE_CASE).containsMatchIn(lower)) {
             val digits = Regex("(\\+?\\d[\\d\\s-]{8,14}\\d)").find(text)?.groupValues?.get(1)?.replace(Regex("[^0-9+]"), "").orEmpty()
             if (digits.length >= 10) {
-                startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$digits")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                if (!dryRun) {
+                    hasLaunchedExternalApp = true
+                    startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$digits")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
                 return "Dialer khol diya hai!"
             }
         }
@@ -739,17 +1456,26 @@ class AssistOverlayActivity : AppCompatActivity() {
                 if (lower.contains(k)) {
                     val launch = packageManager.getLaunchIntentForPackage(pkg)
                     if (launch != null) {
-                        startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        if (!dryRun) {
+                            hasLaunchedExternalApp = true
+                            startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }
                         return "${k.replaceFirstChar { it.uppercase() }} khol raha hoon!"
                     }
                 }
             }
             if (lower.contains("camera") || lower.contains("कैमरा")) {
-                startActivity(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                if (!dryRun) {
+                    hasLaunchedExternalApp = true
+                    startActivity(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
                 return "Camera khol raha hoon!"
             }
             if (lower.contains("settings") || lower.contains("सेटिंग्स")) {
-                startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                if (!dryRun) {
+                    hasLaunchedExternalApp = true
+                    startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
                 return "Settings khol raha hoon!"
             }
         }
@@ -769,10 +1495,15 @@ class AssistOverlayActivity : AppCompatActivity() {
     }
 
     private fun dismissSmoothly() {
-        sheetCard.animate()
-            .translationY(dp(120).toFloat())
+        if (isClosing) return
+        isClosing = true
+        cleanupScreenCapture()
+        cancelListening()
+        stopSpeaking()
+        dockStack.animate()
+            .translationY(dp(90).toFloat())
             .alpha(0f)
-            .setDuration(180L)
+            .setDuration(170L)
             .withEndAction {
                 finish()
                 @Suppress("DEPRECATION")
@@ -781,8 +1512,126 @@ class AssistOverlayActivity : AppCompatActivity() {
             .start()
     }
 
+    private fun renderAgentPayload(payload: JSONObject) {
+        val status = payload.optString("status", "idle")
+        if (status == "idle") return
+        val phase = payload.optString("phase", status).uppercase(Locale.ROOT)
+        val message = payload.optString("message", "")
+
+        setCapsuleStatus("$phase · Agent", status == "running")
+        if (message.isNotBlank()) captionText.text = message.take(180)
+
+        stepTray.removeAllViews()
+        stepTray.visibility = View.VISIBLE
+
+        // Control row: Pause / Resume / Emergency Stop
+        val ctrlRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(4))
+        }
+        if (status == "running") {
+            ctrlRow.addView(makeTrayPill("Pause", "#33F59E0B", "#FDE68A") {
+                DeviceAgentController.pause()
+            })
+        } else if (status == "paused") {
+            ctrlRow.addView(makeTrayPill("Resume", "#3310B981", "#A7F3D0") {
+                DeviceAgentController.resume()
+            })
+        }
+        if (status == "running" || status == "paused" || status == "awaiting_confirmation") {
+            ctrlRow.addView(makeTrayPill("Stop", "#CCDC2626", "#FFFFFF") {
+                DeviceAgentController.emergencyStop()
+                isBusy = false
+            })
+        }
+        if (ctrlRow.childCount > 0) stepTray.addView(ctrlRow)
+
+        // Mandatory confirmation buttons before externally visible actions
+        val confirmObj = payload.optJSONObject("pendingConfirmation")
+        if (status == "awaiting_confirmation" && confirmObj != null) {
+            val cRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                setPadding(0, dp(2), 0, dp(4))
+            }
+            cRow.addView(makeTrayPill("Cancel", "#26FFFFFF", "#E2E8F0") {
+                DeviceAgentController.resolveConfirmation(false)
+            })
+            cRow.addView(makeTrayPill("Approve", "#D910B981", "#052E16") {
+                DeviceAgentController.resolveConfirmation(true)
+            })
+            stepTray.addView(cRow)
+        }
+
+        val stepsArr = payload.optJSONArray("steps")
+        if (stepsArr != null) {
+            val start = (stepsArr.length() - 4).coerceAtLeast(0)
+            for (i in start until stepsArr.length()) {
+                val st = stepsArr.optJSONObject(i) ?: continue
+                val icon = when (st.optString("status")) {
+                    "done" -> "✓"
+                    "error" -> "✕"
+                    else -> "⏳"
+                }
+                val color = when (st.optString("status")) {
+                    "done" -> "#6EE7B7"
+                    "error" -> "#FDA4AF"
+                    else -> "#FFFFFF"
+                }
+                stepTray.addView(TextView(this).apply {
+                    text = "$icon #${st.optInt("step", i + 1)} ${st.optString("summary")}"
+                    setTextColor(Color.parseColor(color))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                    maxLines = 1
+                    setPadding(0, dp(2), 0, dp(2))
+                })
+            }
+        }
+
+        if (status == "awaiting_confirmation") {
+            clearPendingAutoListen()
+            cancelListening()
+        }
+
+        if (status == "done" || status == "stopped" || status == "error") {
+            isBusy = false
+            hasLaunchedExternalApp = false
+            speakAndAutoListen(message.ifBlank { "Task finished." })
+        }
+    }
+
+    private fun makeTrayPill(label: String, bgHex: String, fgHex: String, onClick: () -> Unit): TextView {
+        val bg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(999).toFloat()
+            setColor(Color.parseColor(bgHex))
+        }
+        return TextView(this).apply {
+            text = label
+            setTextColor(Color.parseColor(fgHex))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            background = bg
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                leftMargin = dp(6)
+            }
+            setOnClickListener { onClick() }
+        }
+    }
+
     override fun onDestroy() {
+        isClosing = true
+        DeviceAgentController.removeListener(agentListener)
         handler.removeCallbacksAndMessages(null)
+        cleanupScreenCapture()
+        try {
+            networkExecutor.shutdownNow()
+        } catch (_: Exception) {}
         try {
             speechRecognizer?.destroy()
             speechRecognizer = null

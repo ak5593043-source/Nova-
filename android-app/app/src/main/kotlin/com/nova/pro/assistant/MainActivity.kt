@@ -229,6 +229,7 @@ class MainActivity : AppCompatActivity() {
     private var pendingAssistAutoListen = false
     private var pendingPromptText: String? = null
     private var isWebViewDestroyed = false
+    private var agentStateListener: ((JSONObject) -> Unit)? = null
 
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -613,8 +614,50 @@ class MainActivity : AppCompatActivity() {
             onSearchSpotify = { query -> launchSpotifySearchIntent(this@MainActivity, query) },
             onSearchWeb = { query -> launchWebSearchIntent(this@MainActivity, query) },
             onOpenTelegram = { username, _ -> launchTelegramIntent(this@MainActivity, username) },
+            onSetUserName = { rawName ->
+                val clean = rawName.trim().take(40)
+                if (clean.isNotEmpty()) {
+                    getSharedPreferences("xenosh_prefs", Context.MODE_PRIVATE)
+                        .edit()
+                        .putString("user_name", clean)
+                        .apply()
+                }
+            },
+            onIsAccessibilityEnabled = { XenoshAccessibilityService.isServiceEnabled() },
+            onOpenAccessibilitySettings = {
+                try {
+                    startActivity(
+                        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+            },
+            onStartAgentTask = { goal -> DeviceAgentController.startTask(this@MainActivity, goal) },
+            onPauseAgentTask = { DeviceAgentController.pause() },
+            onResumeAgentTask = { DeviceAgentController.resume() },
+            onStopAgentTask = { DeviceAgentController.emergencyStop() },
+            onConfirmAgentAction = { approved -> DeviceAgentController.resolveConfirmation(approved) },
+            onGetAgentStatus = { DeviceAgentController.getStatusJson() },
         )
         wv.addJavascriptInterface(bridge, "NovaAndroidBridge")
+
+        agentStateListener?.let { DeviceAgentController.removeListener(it) }
+        val listener: (JSONObject) -> Unit = { payload ->
+            val quoted = JSONObject.quote(payload.toString())
+            runOnUiThread {
+                if (!isWebViewDestroyed && ::webView.isInitialized) {
+                    webView.evaluateJavascript(
+                        "window.__onNovaAgentEvent && window.__onNovaAgentEvent(JSON.parse($quoted));",
+                        null
+                    )
+                }
+            }
+        }
+        agentStateListener = listener
+        DeviceAgentController.addListener(listener)
 
         wv.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(
@@ -1443,6 +1486,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        agentStateListener?.let {
+            DeviceAgentController.removeListener(it)
+            agentStateListener = null
+        }
         setBackgroundSpeakMode(false)
         pendingImeResizeRunnable?.let { runnable ->
             if (::rootContainer.isInitialized) {

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 7–11 backup rules: exclude hardware-Keystore-encrypted vault -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="xenosh_secure_vault.xml" />
+</full-backup-content>

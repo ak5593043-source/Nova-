@@ -58,6 +58,11 @@ import {
   buildCompleteAnswerDirective,
   deriveConversationTopicTitle,
 } from './src/server/queryUnderstanding.ts';
+import {
+  sanitizeScreenState,
+  planAgentStepStream,
+  type AgentHistoryEntry,
+} from './src/server/agentPlanner.ts';
 import { summarizeOlderConversationMessages } from './src/utils/projectIntelligence.ts';
 import {
   extractFollowUpsPayload,
@@ -1392,6 +1397,84 @@ app.post('/api/tts', async (req: Request, res: Response) => {
       reason: 'upstream_error',
       message: 'ElevenLabs temporarily unavailable; falling back to device voice.',
     });
+  }
+});
+
+// OpenRing-adapted Observe -> Plan -> Act -> Verify Agent Step Endpoint (Gemini Function Calling + SSE Streaming)
+app.post('/api/agent/step', async (req: Request, res: Response) => {
+  const { goal, screenState, history = [], stepNumber = 1 } = req.body || {};
+
+  if (typeof goal !== 'string' || !goal.trim() || goal.length > 600) {
+    return res.status(400).json({ error: 'A valid goal string (1–600 chars) is required.' });
+  }
+
+  const requestAccount = await resolveRequestAccountVerified(req);
+  const quotaCheck = checkAndRecordAccountUsage(requestAccount);
+  if (!quotaCheck.allowed) {
+    return res.status(429).json({
+      error: quotaCheck.reason || 'Rate limit reached. Please wait a moment.',
+      retryAfterSec: quotaCheck.retryAfterSec || 10,
+    });
+  }
+
+  const sanitizedScreen = sanitizeScreenState(screenState || {});
+  const sanitizedHistory: AgentHistoryEntry[] = Array.isArray(history)
+    ? history
+        .slice(-10)
+        .filter((h: any) => h && typeof h === 'object' && typeof h.tool === 'string')
+        .map((h: any, idx: number) => ({
+          step: Number.isInteger(h.step) ? h.step : idx + 1,
+          tool: String(h.tool).slice(0, 40),
+          args: h.args && typeof h.args === 'object' ? h.args : {},
+          result: String(h.result || '').slice(0, 160),
+          verified: Boolean(h.verified),
+        }))
+    : [];
+  const safeStepNumber = Math.max(1, Math.min(20, Number(stepNumber) || 1));
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  let clientClosed = false;
+  req.on('close', () => {
+    clientClosed = true;
+  });
+
+  const sendAgentEvent = (event: string, data: Record<string, any>) => {
+    if (clientClosed || res.writableEnded || res.destroyed) return;
+    try {
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    } catch {
+      clientClosed = true;
+    }
+  };
+
+  try {
+    await planAgentStepStream({
+      goal: goal.trim(),
+      screen: sanitizedScreen,
+      history: sanitizedHistory,
+      accountId: requestAccount.accountId,
+      stepNumber: safeStepNumber,
+      callbacks: {
+        onStatus: (phase, message) => sendAgentEvent('status', { phase, message }),
+        onToken: (text) => sendAgentEvent('delta', { text }),
+        onAction: (action) => sendAgentEvent('action', action as any),
+        onError: (message) => sendAgentEvent('error', { error: message }),
+      },
+    });
+  } catch (err: any) {
+    sendAgentEvent('error', {
+      error: scrubSecretsFromText(String(err?.message || 'Agent planner error.'), requestAccount.accountId),
+    });
+  } finally {
+    if (!clientClosed && !res.writableEnded && !res.destroyed) {
+      sendAgentEvent('done', { stepNumber: safeStepNumber });
+      res.end();
+    }
   }
 });
 

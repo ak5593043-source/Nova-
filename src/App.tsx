@@ -6,7 +6,8 @@ import { ChatInput, type ImageAspectOption } from './components/ChatInput.tsx';
 import { EmptyState } from './components/EmptyState.tsx';
 import { SettingsModal, type SettingsTabId } from './components/SettingsModal.tsx';
 import { JarvisSphere } from './components/JarvisSphere.tsx';
-import { AssistOverlay } from './components/AssistOverlay.tsx';
+import { AssistOverlay, type AssistStepItem } from './components/AssistOverlay.tsx';
+import { AgentControlBar, type AgentLiveState } from './components/AgentControlBar.tsx';
 import { ChatPinModal, type ChatPinModalMode } from './components/ChatPinModal.tsx';
 import { SourcesDrawer } from './components/SourcesDrawer.tsx';
 import { ProjectsModal } from './components/ProjectsModal.tsx';
@@ -166,6 +167,10 @@ export default function App() {
   const [assistOverlayOpen, setAssistOverlayOpen] = useState<boolean>(() => isAssistantQueryLaunch());
   const assistOverlayOpenRef = useRef(assistOverlayOpen);
   assistOverlayOpenRef.current = assistOverlayOpen;
+  const [assistReplyText, setAssistReplyText] = useState<string>('');
+  const [assistSteps, setAssistSteps] = useState<AssistStepItem[]>([]);
+  const [assistScreenBusy, setAssistScreenBusy] = useState<boolean>(false);
+  const [agentLiveState, setAgentLiveState] = useState<AgentLiveState>({ status: 'idle' });
   const [showScrollBottom, setShowScrollBottom] = useState(false);
 
   // Chat Lock state (session-unlocked IDs + Security Question protected PIN modal)
@@ -581,23 +586,45 @@ export default function App() {
       if (text && text.trim()) {
         const spokenText = text.trim();
         lastInputModeRef.current = 'voice';
-        if (assistOverlayOpenRef.current) {
+        // Hands-free dismiss command inside the floating capsule
+        if (
+          assistOverlayOpenRef.current &&
+          /^(bye|good\s*bye|close|exit|stop|band\s*karo|band\s*kar\s*do|ruk\s*jao|bas\s*karo|chup\s*ho\s*jao|alvida)\b[.!?]*$/i.test(
+            spokenText
+          )
+        ) {
           assistOverlayOpenRef.current = false;
           setAssistOverlayOpen(false);
+          setAssistSteps([]);
+          setAssistReplyText('');
+          clearMicReopenTimer();
+          cancelListening();
+          stop();
+          return;
+        }
+        // Voice trigger for Display/Screen View inside the floating capsule
+        if (
+          assistOverlayOpenRef.current &&
+          /\b(screen|display|isme|is\s*screen|ye\s*kya|yeh\s*kya)\b/i.test(spokenText) &&
+          /\b(dekho|dekh|read|padho|batao|explain|what|analyze|kya\s*hai|dikhao|check)\b/i.test(spokenText)
+        ) {
+          setClearInputSignal((n) => n + 1);
+          void handleAssistSeeScreenRef.current(spokenText);
+          return;
         }
         setClearInputSignal((n) => n + 1);
         setTimeout(() => {
-          handleSendTrigger(spokenText, 'voice');
+          handleSendTriggerRef.current(spokenText, 'voice');
         }, 10);
       }
     },
     onEmptyTranscript: () => {
       if (
-        sphereModeOpenRef.current &&
+        (sphereModeOpenRef.current || assistOverlayOpenRef.current) &&
         !userMutedMicRef.current &&
         !isStreamingRef.current
       ) {
-        scheduleAutoMicListen(280);
+        scheduleAutoMicListen(260);
       }
     },
   });
@@ -676,7 +703,138 @@ export default function App() {
     }
   }, [isListening, playbackState, clearSpeechError, clearMicReopenTimer, playVoiceGreetingAndListen]);
 
-  // Auto-open floating bottom Assistant Overlay if launched via /?assistant=1, /?voice=1, or Android Digital Assistant
+  const getPreferredCallName = useCallback((): string => {
+    if (settingsRef.current.addressUserAs === 'sir') return 'Sir';
+    const googleFirst = cloudUser?.displayName?.trim().split(/\s+/)[0];
+    if (googleFirst && googleFirst.length >= 2) return googleFirst;
+    return 'Jagjit';
+  }, [cloudUser?.displayName]);
+
+  // Keep Android native floating capsule synced with the user's preferred name
+  useEffect(() => {
+    try {
+      const bridge = (window as any)?.NovaAndroidBridge;
+      if (bridge && typeof bridge.setUserName === 'function') {
+        bridge.setUserName(getPreferredCallName());
+      }
+    } catch {
+      // Non-fatal on web browsers
+    }
+  }, [getPreferredCallName]);
+
+  const playAssistGreetingAndListen = useCallback(() => {
+    const activeChar: CharacterId =
+      settingsRef.current.activeCharacter === 'jarvis-male' ? 'jarvis-male' : 'jarvis-female';
+    const voiceUri =
+      activeChar === 'jarvis-male'
+        ? settingsRef.current.maleVoiceURI || DEFAULT_BOY_VOICE_URI
+        : settingsRef.current.femaleVoiceURI || DEFAULT_GIRL_VOICE_URI;
+    const callName = getPreferredCallName();
+    const hour = new Date().getHours();
+    const timeGreet =
+      hour < 12 ? 'Good morning' : hour < 17 ? 'Namaste' : hour < 21 ? 'Good evening' : 'Hello';
+    const greetingText =
+      activeChar === 'jarvis-male'
+        ? `${timeGreet} ${callName}, aaj abhi aap kaise hain? Boliye, kya kaam karun?`
+        : `${timeGreet} ${callName}, aaj abhi aap kaise hain? Boliye, kya madad karun?`;
+
+    setAssistReplyText(greetingText);
+    setAssistSteps([]);
+    play(
+      greetingText,
+      `assist_greet_${Date.now()}`,
+      () => {
+        if (assistOverlayOpenRef.current && !userMutedMicRef.current && !isStreamingRef.current) {
+          scheduleAutoMicListen(220);
+        }
+      },
+      voiceUri,
+      settingsRef.current.voiceTone || 'nova-studio',
+      true,
+      activeChar
+    );
+  }, [getPreferredCallName, play, scheduleAutoMicListen]);
+
+  // Single-frame Display Vision for the floating capsule (uses official browser getDisplayMedia API)
+  const handleAssistSeeScreen = useCallback(
+    async (spokenPrompt?: string) => {
+      if (assistScreenBusy) return;
+      const navDevices = navigator?.mediaDevices as
+        | (MediaDevices & { getDisplayMedia?: (opts: any) => Promise<MediaStream> })
+        | undefined;
+      if (!navDevices || typeof navDevices.getDisplayMedia !== 'function') {
+        const msg =
+          'Is browser me screen sharing available nahi hai. Android app ke floating capsule me Screen button use karein.';
+        setAssistReplyText(msg);
+        play(msg, `screen_na_${Date.now()}`, () => {
+          if (assistOverlayOpenRef.current && !userMutedMicRef.current) scheduleAutoMicListen(260);
+        }, undefined, undefined, true);
+        return;
+      }
+
+      setAssistScreenBusy(true);
+      setAssistReplyText('Screen dekh rahi hoon...');
+      stop();
+      clearMicReopenTimer();
+      cancelListening();
+
+      let stream: MediaStream | null = null;
+      try {
+        stream = await navDevices.getDisplayMedia({ video: { width: 1280 }, audio: false });
+        const video = document.createElement('video');
+        video.srcObject = stream;
+        video.muted = true;
+        await video.play();
+        await new Promise((r) => setTimeout(r, 120));
+
+        const maxW = 1024;
+        const scale = video.videoWidth > maxW ? maxW / video.videoWidth : 1;
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round((video.videoWidth || 640) * scale));
+        canvas.height = Math.max(1, Math.round((video.videoHeight || 360) * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('Canvas unavailable');
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+
+        // Immediately release the screen-share stream after grabbing 1 snapshot frame
+        stream.getTracks().forEach((t) => t.stop());
+        stream = null;
+
+        const promptText =
+          (spokenPrompt && spokenPrompt.trim()) ||
+          'Mere display par abhi jo dikh raha hai use simple Hinglish mein short me batao.';
+        setAssistReplyText('Screen analyze kar rahi hoon...');
+        handleSendTriggerRef.current(promptText, 'voice', [
+          {
+            id: `screen_${Date.now()}`,
+            name: 'screen-snapshot.jpg',
+            type: 'image/jpeg',
+            size: Math.round((dataUrl.length * 3) / 4),
+            category: 'image',
+            isImage: true,
+            base64Data: dataUrl,
+            text: '[Shared Screen Snapshot]',
+          },
+        ]);
+      } catch {
+        const msg = 'Screen capture cancel ho gaya. Jab chahein dubara Screen icon tap karein.';
+        setAssistReplyText(msg);
+        if (assistOverlayOpenRef.current && !userMutedMicRef.current) {
+          scheduleAutoMicListen(400);
+        }
+      } finally {
+        if (stream) stream.getTracks().forEach((t) => t.stop());
+        setAssistScreenBusy(false);
+      }
+    },
+    [assistScreenBusy, stop, clearMicReopenTimer, cancelListening, play, scheduleAutoMicListen]
+  );
+
+  const handleAssistSeeScreenRef = useRef(handleAssistSeeScreen);
+  handleAssistSeeScreenRef.current = handleAssistSeeScreen;
+
+  // Auto-open floating bottom Assistant Capsule if launched via /?assistant=1, /?voice=1, or Android Digital Assistant
   useEffect(() => {
     const wakeStraightIntoOverlay = () => {
       unlockAudioPlaybackRef.current();
@@ -691,7 +849,7 @@ export default function App() {
       stop();
       setTimeout(() => {
         if (assistOverlayOpenRef.current && !userMutedMicRef.current) {
-          void startListening();
+          playAssistGreetingAndListen();
         }
       }, 180);
     };
@@ -700,12 +858,19 @@ export default function App() {
       const clean = String(rawPrompt || '').trim();
       if (!clean) return;
       lastInputModeRef.current = 'voice';
-      assistOverlayOpenRef.current = false;
-      setAssistOverlayOpen(false);
+      assistOverlayOpenRef.current = true;
+      setAssistOverlayOpen(true);
       setTimeout(() => {
         handleSendTriggerRef.current(clean, 'voice');
       }, 120);
     };
+
+    const onAgentEvent = (payload: any) => {
+      if (payload && typeof payload === 'object' && typeof payload.status === 'string') {
+        setAgentLiveState(payload as AgentLiveState);
+      }
+    };
+    (window as any).__onNovaAgentEvent = onAgentEvent;
 
     (window as any).__onNovaAssistLaunch = wakeStraightIntoOverlay;
     (window as any).__onNovaAssistPrompt = handleNativeOverlayPrompt;
@@ -718,9 +883,9 @@ export default function App() {
       setAssistOverlayOpen(true);
       timer = setTimeout(() => {
         if (assistOverlayOpenRef.current && !userMutedMicRef.current) {
-          void startListening();
+          playAssistGreetingAndListen();
         }
-      }, 220);
+      }, 240);
     }
 
     return () => {
@@ -731,8 +896,11 @@ export default function App() {
       if ((window as any).__onNovaAssistPrompt === handleNativeOverlayPrompt) {
         delete (window as any).__onNovaAssistPrompt;
       }
+      if ((window as any).__onNovaAgentEvent === onAgentEvent) {
+        delete (window as any).__onNovaAgentEvent;
+      }
     };
-  }, [clearSpeechError, clearMicReopenTimer, stop, startListening]);
+  }, [clearSpeechError, clearMicReopenTimer, stop, playAssistGreetingAndListen]);
 
   // Persist conversations locally per active account UID (debounced during streaming to keep 60–120fps silky smooth)
   const latestConversationsRef = useRef(conversations);
@@ -1894,14 +2062,18 @@ export default function App() {
         const shouldSpeakUtility =
           settingsRef.current.autoSpeak ||
           sphereModeOpenRef.current ||
+          assistOverlayOpenRef.current ||
           lastInputModeRef.current === 'voice';
+        if (assistOverlayOpenRef.current) {
+          setAssistReplyText(summaryText.slice(0, 180));
+        }
         if (shouldSpeakUtility) {
           play(
             summaryText,
             assistantMsgId,
             () => {
-              if (sphereModeOpenRef.current && !userMutedMicRef.current) {
-                scheduleAutoMicListen(280);
+              if ((sphereModeOpenRef.current || assistOverlayOpenRef.current) && !userMutedMicRef.current) {
+                scheduleAutoMicListen(260);
               }
             },
             undefined,
@@ -1939,7 +2111,36 @@ export default function App() {
         : null;
     if (phoneCmd) {
       let finalReplyText = phoneCmd.replyText;
-      if (phoneCmd.type === 'list_reminders') {
+      if (phoneCmd.type === 'chain' && Array.isArray(phoneCmd.steps) && phoneCmd.steps.length > 0 && assistOverlayOpenRef.current) {
+        // Step-by-step live visual execution inside the floating capsule
+        const stepList = phoneCmd.steps;
+        const initialItems: AssistStepItem[] = stepList.map((s, idx) => ({
+          id: `st_${Date.now()}_${idx}`,
+          label: s.replyText.slice(0, 56),
+          status: idx === 0 ? 'running' : 'pending',
+        }));
+        setAssistSteps(initialItems);
+        for (let i = 0; i < stepList.length; i++) {
+          const step = stepList[i];
+          setAssistSteps((prev) =>
+            prev.map((item, idx) => ({
+              ...item,
+              status: idx < i ? 'done' : idx === i ? 'running' : 'pending',
+            }))
+          );
+          setAssistReplyText(`Step ${i + 1}/${stepList.length}: ${step.replyText}`);
+          executePhoneCommand(
+            step,
+            (title, triggerAtMs) => addReminder(title, triggerAtMs, activeAccountUidRef.current),
+            () => clearAllReminders(activeAccountUidRef.current)
+          );
+          await new Promise((r) => setTimeout(r, 260));
+          setAssistSteps((prev) =>
+            prev.map((item, idx) => (idx <= i ? { ...item, status: 'done' } : item))
+          );
+        }
+        finalReplyText = stepList.map((s) => s.replyText).join(' ');
+      } else if (phoneCmd.type === 'list_reminders') {
         const upcoming = getUpcomingReminders(activeAccountUidRef.current);
         finalReplyText =
           upcoming.length === 0
@@ -1948,6 +2149,9 @@ export default function App() {
                 .map((r, i) => `${i + 1}. **${r.title}** — ${formatTimeFriendly(r.triggerAtMs)}`)
                 .join('\n')}`;
       } else {
+        if (assistOverlayOpenRef.current) {
+          setAssistSteps([{ id: `st_${Date.now()}_0`, label: phoneCmd.replyText.slice(0, 56), status: 'running' }]);
+        }
         const execResult = executePhoneCommand(
           phoneCmd,
           (title, triggerAtMs) => {
@@ -1959,6 +2163,9 @@ export default function App() {
         );
         if (!execResult.executed && execResult.detail && !phoneCmd.needsFollowUp) {
           finalReplyText = execResult.detail;
+        }
+        if (assistOverlayOpenRef.current) {
+          setAssistSteps([{ id: `st_${Date.now()}_0`, label: finalReplyText.slice(0, 56), status: 'done' }]);
         }
       }
 
@@ -1981,16 +2188,21 @@ export default function App() {
         messages: [...historyMessages, userMessage, instantAssistantMsg],
       }));
 
+      if (assistOverlayOpenRef.current) {
+        setAssistReplyText(finalReplyText);
+      }
+
       const shouldSpeakPhoneCmd =
         settingsRef.current.autoSpeak ||
         sphereModeOpenRef.current ||
+        assistOverlayOpenRef.current ||
         lastInputModeRef.current === 'voice';
       if (shouldSpeakPhoneCmd) {
         play(
           finalReplyText,
           assistantMsgId,
           () => {
-            if (sphereModeOpenRef.current && !userMutedMicRef.current) {
+            if ((sphereModeOpenRef.current || assistOverlayOpenRef.current) && !userMutedMicRef.current) {
               scheduleAutoMicListen(220);
             }
           },
@@ -2098,7 +2310,7 @@ export default function App() {
       let voiceFirstChunkSent = false;
       let voiceSpokenCursor = 0;
 
-      const isLiveVoiceChannel = () => sphereModeOpenRef.current;
+      const isLiveVoiceChannel = () => sphereModeOpenRef.current || assistOverlayOpenRef.current;
 
       const scheduleMicReopen = () => {
         if (isLiveVoiceChannel() && !userMutedMicRef.current) {
@@ -2496,6 +2708,11 @@ export default function App() {
             isLiveVoiceChannel() ||
             lastInputModeRef.current === 'voice';
 
+          if (assistOverlayOpenRef.current && cleanFinalContent) {
+            setAssistReplyText(cleanFinalContent.replace(/\s+/g, ' ').slice(0, 180));
+            setAssistSteps([]);
+          }
+
           if (shouldVocalize && cleanFinalContent) {
             flushVoiceSentences(assistantContent || cleanFinalContent, true);
             if (voiceStreamStarted) {
@@ -2583,10 +2800,15 @@ export default function App() {
     }
   };
 
-  const handleSendTrigger = (customText?: string, source: 'voice' | 'text' = 'text') => {
+  const handleSendTrigger = (
+    customText?: string,
+    source: 'voice' | 'text' = 'text',
+    extraFiles?: AttachedFile[]
+  ) => {
     lastInputModeRef.current = source;
     const textToSend = (customText ?? '').trim();
-    if (!textToSend && attachedFiles.length === 0) return;
+    const mergedFiles = [...attachedFiles, ...(extraFiles || [])];
+    if (!textToSend && mergedFiles.length === 0) return;
 
     let convId = effectiveActiveConvId;
     let existingMessages: Message[] = [];
@@ -2618,7 +2840,7 @@ export default function App() {
       role: 'user',
       content: textToSend,
       timestamp: Date.now(),
-      attachedFiles: [...attachedFiles],
+      attachedFiles: mergedFiles,
     };
 
     const useImageGen = imageGenActive;
@@ -3272,27 +3494,64 @@ export default function App() {
         open={assistOverlayOpen}
         isListening={isListening}
         isSpeaking={playbackState === 'playing' || playbackState === 'loading'}
+        isThinking={isStreaming}
+        isScreenBusy={assistScreenBusy}
         transcriptText={interimTranscript || transcript}
+        replyText={assistReplyText}
+        steps={assistSteps}
         statusLabel={
-          isListening
-            ? 'Listening...'
+          assistScreenBusy
+            ? 'Seeing screen...'
+            : isStreaming
+            ? 'Working...'
+            : isListening
+            ? 'Live · Listening'
             : playbackState === 'playing'
-            ? 'Speaking...'
-            : 'Xenosh Assistant'
+            ? 'Live · Speaking'
+            : 'Xenosh Live'
         }
-        getAudioLevel={getAudioLevel}
         onMicTap={handleToggleLiveMic}
+        onSeeScreen={() => {
+          void handleAssistSeeScreen();
+        }}
         onExpandFullApp={() => {
           assistOverlayOpenRef.current = false;
           setAssistOverlayOpen(false);
+          setAssistSteps([]);
         }}
         onClose={() => {
           assistOverlayOpenRef.current = false;
           setAssistOverlayOpen(false);
+          setAssistSteps([]);
+          setAssistReplyText('');
           clearMicReopenTimer();
           cancelListening();
           stop();
         }}
+      />
+      <AgentControlBar
+        state={agentLiveState}
+        onPause={() => {
+          try {
+            (window as any)?.NovaAndroidBridge?.pauseAgentTask?.();
+          } catch {}
+        }}
+        onResume={() => {
+          try {
+            (window as any)?.NovaAndroidBridge?.resumeAgentTask?.();
+          } catch {}
+        }}
+        onEmergencyStop={() => {
+          try {
+            (window as any)?.NovaAndroidBridge?.stopAgentTask?.();
+          } catch {}
+        }}
+        onConfirm={(approved) => {
+          try {
+            (window as any)?.NovaAndroidBridge?.confirmAgentAction?.(approved);
+          } catch {}
+        }}
+        onDismiss={() => setAgentLiveState({ status: 'idle' })}
       />
     </div>
   );

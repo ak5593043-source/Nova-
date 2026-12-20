@@ -1,7 +1,20 @@
-# Keep JavaScriptInterface methods used by NOVA frontend inside WebView
+# Keep JavaScriptInterface class & methods used by Xenosh/NOVA frontend inside WebView
+-keep class com.nova.pro.assistant.NovaWebBridge { *; }
 -keepclassmembers class com.nova.pro.assistant.NovaWebBridge {
     @android.webkit.JavascriptInterface <methods>;
 }
+
+# Keep OpenRing-adapted agent & Android system components for R8 release builds
+-keep class com.nova.pro.assistant.XenoshAccessibilityService { *; }
+-keep class com.nova.pro.assistant.ScreenCaptureService { *; }
+-keep class com.nova.pro.assistant.NovaReminderReceiver { *; }
+-keep class com.nova.pro.assistant.AssistOverlayActivity { *; }
+-keep class com.nova.pro.assistant.AssistAuroraView { *; }
+-keep class com.nova.pro.assistant.DeviceAgentController { *; }
+-keep class com.nova.pro.assistant.SecureKeyStore { *; }
+
+# Keep WebView asset loader & Chrome Custom Tabs
+-keep class androidx.webkit.** { *; }
 
 # Keep Credential Manager & Google Identity classes
 -keep class androidx.credentials.** { *; }

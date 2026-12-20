@@ -1,7 +1,16 @@
-name: Build NOVA APK
+name: Build Xenosh/NOVA Release & Debug APK
 
 on:
   workflow_dispatch:
+    inputs:
+      build_type:
+        description: 'APK build variant'
+        required: true
+        default: 'release'
+        type: choice
+        options:
+          - release
+          - debug
 
 permissions:
   contents: read
@@ -12,9 +21,9 @@ concurrency:
 
 jobs:
   build-android-apk:
-    name: Build NOVA Debug APK
+    name: Build Signed NOVA/Xenosh APK (${{ inputs.build_type || 'release' }})
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
 
     steps:
       - name: Checkout repository
@@ -33,6 +42,11 @@ jobs:
       - name: Install frontend dependencies
         run: |
           bun install --no-frozen-lockfile || npm install --legacy-peer-deps
+
+      - name: Run TypeScript typecheck & unit tests
+        run: |
+          npx tsc --noEmit
+          npx tsx --test src/server/agentPlanner.test.ts src/server/ttsHelper.test.ts src/server/providers/providerKeyStore.test.ts src/utils/speechChunker.test.ts src/utils/phoneControl.test.ts
 
       - name: Validate Backend URL configuration
         env:
@@ -74,6 +88,14 @@ jobs:
             exit 1
           fi
 
+      - name: Scan APK bundle for leaked private API keys
+        run: |
+          if grep -roIE "sk-(proj-)?[0-9A-Za-z_-]{32,}|xi-[0-9A-Za-z]{24,}|gsk_[0-9A-Za-z]{30,}" android-app/app/src/main/assets/www/ android-app/app/src/main/kotlin/; then
+            echo "::error::Private API key detected inside APK source or assets!"
+            exit 1
+          fi
+          echo "Verified zero private API keys in APK assets and Kotlin source."
+
       - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
@@ -92,7 +114,6 @@ jobs:
         run: |
           KEYSTORE_READY=0
 
-          # 1. Try optional custom keystore from GitHub Secrets (with validation before activating)
           if [ -n "$SECRET_KEYSTORE_B64" ]; then
             CUSTOM_PASS="${SECRET_KEYSTORE_PASS:-android}"
             CUSTOM_ALIAS="${SECRET_KEY_ALIAS:-androiddebugkey}"
@@ -111,14 +132,12 @@ jobs:
             fi
           fi
 
-          # 2. Decode and verify permanent repository keystore (keeps SHA-1 identical across every build)
           if [ "$KEYSTORE_READY" -eq 0 ] && [ -f android-app/app/debug-keystore.b64 ]; then
             if tr -d '[:space:]' < android-app/app/debug-keystore.b64 | base64 --decode > android-app/app/debug.keystore 2>/dev/null; then
               if keytool -list -storetype PKCS12 -keystore android-app/app/debug.keystore -alias androiddebugkey -storepass android >/dev/null 2>&1; then
                 echo "Decoded and verified permanent repository signing keystore (android-app/app/debug-keystore.b64)."
                 KEYSTORE_READY=1
               else
-                echo "::notice::Re-wrapping permanent PKCS12 keystore for Java 17 keytool compatibility (same private key & SHA-1)."
                 if openssl pkcs12 -in android-app/app/debug.keystore -nodes -passin pass:android -out /tmp/nova-debug-bundle.pem 2>/dev/null \
                   && openssl pkcs12 -export -in /tmp/nova-debug-bundle.pem -inkey /tmp/nova-debug-bundle.pem \
                     -name androiddebugkey -passout pass:android \
@@ -128,7 +147,6 @@ jobs:
                   echo "Re-wrapped and verified permanent repository signing keystore with identical SHA-1."
                   KEYSTORE_READY=1
                 else
-                  echo "::warning::Permanent debug-keystore.b64 failed verification; will generate fallback keystore."
                   rm -f android-app/app/debug.keystore
                 fi
                 rm -f /tmp/nova-debug-bundle.pem
@@ -136,25 +154,24 @@ jobs:
             fi
           fi
 
-          # 3. Direct pre-existing debug.keystore
           if [ "$KEYSTORE_READY" -eq 0 ] && [ -f android-app/app/debug.keystore ]; then
             echo "Using existing android-app/app/debug.keystore."
             KEYSTORE_READY=1
           fi
 
-          # 4. Ultimate fallback so APK build never fails at signing setup
           if [ "$KEYSTORE_READY" -eq 0 ]; then
-            echo "::warning::Permanent keystore file unavailable; generating fallback debug keystore."
+            echo "::warning::Permanent keystore file unavailable; generating fallback keystore."
             keytool -genkeypair -v -storetype PKCS12 \
               -keystore android-app/app/debug.keystore \
               -storepass android -alias androiddebugkey -keypass android \
               -keyalg RSA -keysize 2048 -validity 10950 \
-              -dname "CN=Xenosh Android Debug, O=Xenosh, C=IN"
+              -dname "CN=Xenosh Android, O=Xenosh, C=IN"
           fi
 
-      - name: Build Debug APK
+      - name: Build Signed APK
         working-directory: android-app
         env:
+          BUILD_TYPE: ${{ inputs.build_type || 'release' }}
           SECRET_API_BASE_URL: ${{ secrets.NOVA_API_BASE_URL }}
           SECRET_GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
         run: |
@@ -173,128 +190,85 @@ jobs:
             export GOOGLE_WEB_CLIENT_ID="$DEFAULT_WEB_CLIENT_ID"
           fi
           export NOVA_VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))
-          export NOVA_VERSION_NAME="2.1.${GITHUB_RUN_NUMBER}"
+          export NOVA_VERSION_NAME="2.2.${GITHUB_RUN_NUMBER}"
           echo "NOVA_VERSION_CODE=$NOVA_VERSION_CODE" >> "$GITHUB_ENV"
           echo "NOVA_VERSION_NAME=$NOVA_VERSION_NAME" >> "$GITHUB_ENV"
-          echo "Building APK versionName=$NOVA_VERSION_NAME (versionCode=$NOVA_VERSION_CODE)"
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          echo "NOVA_BUILD_TYPE=$BUILD_TYPE" >> "$GITHUB_ENV"
 
-          BUILD_CONFIG_FILE=$(find app/build/generated/source/buildConfig -name 'BuildConfig.java' 2>/dev/null | head -n 1 || true)
-          if [ -n "$BUILD_CONFIG_FILE" ] && [ -f "$BUILD_CONFIG_FILE" ]; then
-            if grep -qE 'GOOGLE_WEB_CLIENT_ID = ""' "$BUILD_CONFIG_FILE"; then
-              echo "::error::Generated BuildConfig.GOOGLE_WEB_CLIENT_ID is empty!"
-              exit 1
-            fi
-            if grep -qE 'NOVA_API_BASE_URL = ""' "$BUILD_CONFIG_FILE"; then
-              echo "::error::Generated BuildConfig.NOVA_API_BASE_URL is empty!"
-              exit 1
-            fi
-            echo "Verified non-empty GOOGLE_WEB_CLIENT_ID and NOVA_API_BASE_URL in $BUILD_CONFIG_FILE."
+          chmod +x gradlew
+          if [ "$BUILD_TYPE" = "debug" ]; then
+            echo "Building DEBUG APK versionName=$NOVA_VERSION_NAME (versionCode=$NOVA_VERSION_CODE)"
+            ./gradlew assembleDebug --no-daemon --stacktrace
+            OUT_DIR="app/build/outputs/apk/debug"
           else
-            echo "::warning::BuildConfig.java path not found under standard directory; verifying APK output directly."
+            echo "Building SIGNED RELEASE APK (R8 minified) versionName=$NOVA_VERSION_NAME (versionCode=$NOVA_VERSION_CODE)"
+            ./gradlew assembleRelease --no-daemon --stacktrace
+            OUT_DIR="app/build/outputs/apk/release"
           fi
 
-          BUILT_APK=$(find app/build/outputs/apk/debug -maxdepth 2 -name '*.apk' 2>/dev/null | head -n 1 || true)
+          BUILT_APK=$(find "$OUT_DIR" -maxdepth 2 -name '*.apk' 2>/dev/null | head -n 1 || true)
           if [ -z "$BUILT_APK" ] || [ ! -f "$BUILT_APK" ]; then
-            echo "::error::Gradle succeeded but no debug APK was found under app/build/outputs/apk/debug/."
+            echo "::error::Gradle succeeded but no APK was found under $OUT_DIR."
             exit 1
           fi
 
+          # Verify APK signature with apksigner
+          SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          APKSIGNER=$(find "$SDK_DIR/build-tools" -maxdepth 2 -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$APKSIGNER" ] && [ -x "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs "$BUILT_APK"
+          fi
+
           mkdir -p ../apk-artifact
-          APK_FILENAME="NOVA-XENOSH-v${NOVA_VERSION_NAME}.apk"
+          VARIANT_TAG=$(printf '%s' "$BUILD_TYPE" | tr '[:lower:]' '[:upper:]')
+          APK_FILENAME="NOVA-XENOSH-${VARIANT_TAG}-v${NOVA_VERSION_NAME}.apk"
           cp "$BUILT_APK" "../apk-artifact/$APK_FILENAME"
           APK_SIZE=$(du -h "../apk-artifact/$APK_FILENAME" | cut -f1)
           echo "NOVA_APK_FILENAME=$APK_FILENAME" >> "$GITHUB_ENV"
           echo "NOVA_APK_SIZE=$APK_SIZE" >> "$GITHUB_ENV"
           ls -lh "../apk-artifact/$APK_FILENAME"
 
-      - name: Upload NOVA APK artifact
+      - name: Upload NOVA/Xenosh APK artifact
         id: upload-apk
         uses: actions/upload-artifact@v4
         with:
-          name: NOVA-APK
+          name: NOVA-XENOSH-APK
           path: apk-artifact/*.apk
-          retention-days: 14
+          retention-days: 30
           overwrite: true
           if-no-files-found: error
 
-      - name: Print Debug APK SHA-1 fingerprint & Download Summary
+      - name: Print APK SHA-1 fingerprint & Download Summary
         continue-on-error: true
         run: |
-          APK_PATH=$(find apk-artifact android-app/app/build/outputs/apk/debug -maxdepth 2 -name '*.apk' 2>/dev/null | head -n 1 || true)
-
+          APK_PATH=$(find apk-artifact -maxdepth 2 -name '*.apk' 2>/dev/null | head -n 1 || true)
           format_hex_colon() {
             printf '%s' "$1" | tr -d '[:space:]:' | tr '[:lower:]' '[:upper:]' | sed 's/../&:/g; s/:$//'
           }
-
           SHA1=""
           SHA256=""
-
-          # Method 1: Android SDK apksigner
-          if [ -n "$APK_PATH" ]; then
-            SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
-            APKSIGNER=$(find "$SDK_DIR/build-tools" -maxdepth 2 -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
-            if [ -n "$APKSIGNER" ] && [ -x "$APKSIGNER" ]; then
-              CERT_OUT=$("$APKSIGNER" verify --print-certs "$APK_PATH" 2>/dev/null || true)
-              RAW_SHA1=$(printf '%s\n' "$CERT_OUT" | awk '/SHA-1 digest:/ {print $NF; exit}')
-              RAW_SHA256=$(printf '%s\n' "$CERT_OUT" | awk '/SHA-256 digest:/ {print $NF; exit}')
-              if [ -n "$RAW_SHA1" ]; then SHA1=$(format_hex_colon "$RAW_SHA1"); fi
-              if [ -n "$RAW_SHA256" ]; then SHA256=$(format_hex_colon "$RAW_SHA256"); fi
-            fi
-          fi
-
-          # Method 2: Read active signing keystore via keytool
-          ACTIVE_KS="${ANDROID_KEYSTORE_PATH:-android-app/app/debug.keystore}"
-          ACTIVE_PASS="${ANDROID_KEYSTORE_PASSWORD:-android}"
-          ACTIVE_ALIAS="${ANDROID_KEY_ALIAS:-androiddebugkey}"
-          if [ -z "$SHA1" ] && [ -f "$ACTIVE_KS" ]; then
-            KT_OUT=$(keytool -list -v -keystore "$ACTIVE_KS" -alias "$ACTIVE_ALIAS" -storepass "$ACTIVE_PASS" 2>/dev/null || true)
-            RAW_SHA1=$(printf '%s\n' "$KT_OUT" | awk '/SHA1:/ {print $2; exit}')
-            RAW_SHA256=$(printf '%s\n' "$KT_OUT" | awk '/SHA256:/ {print $2; exit}')
+          SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          APKSIGNER=$(find "$SDK_DIR/build-tools" -maxdepth 2 -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$APK_PATH" ] && [ -n "$APKSIGNER" ] && [ -x "$APKSIGNER" ]; then
+            CERT_OUT=$("$APKSIGNER" verify --print-certs "$APK_PATH" 2>/dev/null || true)
+            RAW_SHA1=$(printf '%s\n' "$CERT_OUT" | awk '/SHA-1 digest:/ {print $NF; exit}')
+            RAW_SHA256=$(printf '%s\n' "$CERT_OUT" | awk '/SHA-256 digest:/ {print $NF; exit}')
             if [ -n "$RAW_SHA1" ]; then SHA1=$(format_hex_colon "$RAW_SHA1"); fi
             if [ -n "$RAW_SHA256" ]; then SHA256=$(format_hex_colon "$RAW_SHA256"); fi
           fi
-
-          # Method 3: OpenSSL PKCS12 certificate fingerprint fallback
-          if [ -z "$SHA1" ] && [ -f "$ACTIVE_KS" ]; then
-            RAW_SHA1=$(openssl pkcs12 -in "$ACTIVE_KS" -nokeys -passin "pass:$ACTIVE_PASS" 2>/dev/null | openssl x509 -noout -fingerprint -sha1 2>/dev/null | cut -d= -f2 || true)
-            RAW_SHA256=$(openssl pkcs12 -in "$ACTIVE_KS" -nokeys -passin "pass:$ACTIVE_PASS" 2>/dev/null | openssl x509 -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2 || true)
-            if [ -n "$RAW_SHA1" ]; then SHA1=$(format_hex_colon "$RAW_SHA1"); fi
-            if [ -n "$RAW_SHA256" ]; then SHA256=$(format_hex_colon "$RAW_SHA256"); fi
-          fi
-
-          # Method 4: Gradle signingReport fallback
-          if [ -z "$SHA1" ]; then
-            SR_OUT=$(cd android-app && ./gradlew signingReport --no-daemon 2>/dev/null || true)
-            RAW_SHA1=$(printf '%s\n' "$SR_OUT" | awk '/Variant: debug/{f=1} f && /SHA1:/ {print $2; exit}')
-            RAW_SHA256=$(printf '%s\n' "$SR_OUT" | awk '/Variant: debug/{f=1} f && /SHA-256:/ {print $2; exit}')
-            if [ -n "$RAW_SHA1" ]; then SHA1=$(format_hex_colon "$RAW_SHA1"); fi
-            if [ -n "$RAW_SHA256" ]; then SHA256=$(format_hex_colon "$RAW_SHA256"); fi
-          fi
-
           ARTIFACT_URL="${{ steps.upload-apk.outputs.artifact-url }}"
-          echo "=== NOVA Debug APK Ready ==="
-          echo "Artifact: NOVA-APK (${NOVA_APK_FILENAME:-app-debug.apk}, ${NOVA_APK_SIZE:-unknown})"
-          echo "Download: ${ARTIFACT_URL:-Open Workflow Run Summary -> Artifacts -> NOVA-APK}"
-          echo "Package:  com.nova.pro.assistant"
-          echo "Version:  ${NOVA_VERSION_NAME:-2.1.0} (versionCode=${NOVA_VERSION_CODE:-2})"
-          echo "SHA-1:    ${SHA1:-N/A}"
-          echo "SHA-256:  ${SHA256:-N/A}"
-
           {
-            echo "## NOVA Debug APK Ready"
+            echo "## Xenosh / NOVA ${NOVA_BUILD_TYPE:-release} APK Ready"
             echo ""
             if [ -n "$ARTIFACT_URL" ]; then
-              echo "**[Download NOVA-APK (${NOVA_APK_FILENAME:-app-debug.apk} — ${NOVA_APK_SIZE:-APK})]($ARTIFACT_URL)**"
+              echo "**[Download NOVA-XENOSH-APK (${NOVA_APK_FILENAME} — ${NOVA_APK_SIZE})]($ARTIFACT_URL)**"
               echo ""
             fi
-            echo "- **Artifact Name:** \`NOVA-APK\` (scroll to **Artifacts** at the bottom of the workflow **Summary** page)"
-            echo "- **APK File:** \`${NOVA_APK_FILENAME:-app-debug.apk}\` (${NOVA_APK_SIZE:-N/A})"
+            echo "- **Variant:** \`${NOVA_BUILD_TYPE:-release}\` (R8 minified when release)"
+            echo "- **APK File:** \`${NOVA_APK_FILENAME}\` (${NOVA_APK_SIZE:-N/A})"
             echo "- **Android Package:** \`com.nova.pro.assistant\`"
-            echo "- **Version:** \`${NOVA_VERSION_NAME:-2.1.0}\` (versionCode \`${NOVA_VERSION_CODE:-2}\` — supports seamless in-place updates)"
-            echo "- **Firebase Project:** \`gifted-gasket-r7cdj\`"
+            echo "- **Version:** \`${NOVA_VERSION_NAME}\` (versionCode \`${NOVA_VERSION_CODE}\`)"
             echo "- **Permanent SHA-1:** \`${SHA1:-N/A}\`"
             echo "- **Permanent SHA-256:** \`${SHA256:-N/A}\`"
-            echo "- **Required Firebase Authorized Domain:** \`appassets.androidplatform.net\`"
+            echo "- **Target Device Testing:** Install on TECNO Pova 7 Pro 5G (Android 16), grant Mic & enable AccessibilityService in Settings."
           } >> "$GITHUB_STEP_SUMMARY"

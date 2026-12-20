@@ -36,6 +36,15 @@ class NovaWebBridge(
     private val onSearchSpotify: (String) -> Boolean,
     private val onSearchWeb: (String) -> Boolean,
     private val onOpenTelegram: (String, String) -> Boolean,
+    private val onSetUserName: (String) -> Unit,
+    private val onIsAccessibilityEnabled: () -> Boolean,
+    private val onOpenAccessibilitySettings: () -> Boolean,
+    private val onStartAgentTask: (String) -> Unit,
+    private val onPauseAgentTask: () -> Unit,
+    private val onResumeAgentTask: () -> Unit,
+    private val onStopAgentTask: () -> Unit,
+    private val onConfirmAgentAction: (Boolean) -> Unit,
+    private val onGetAgentStatus: () -> String,
 ) {
     @JavascriptInterface
     fun startGoogleSignIn() {
@@ -185,6 +194,51 @@ class NovaWebBridge(
     @JavascriptInterface
     fun openTelegram(username: String, message: String): Boolean {
         return onOpenTelegram(username, message)
+    }
+
+    @JavascriptInterface
+    fun setUserName(name: String) {
+        onSetUserName(name)
+    }
+
+    @JavascriptInterface
+    fun isAccessibilityEnabled(): Boolean {
+        return onIsAccessibilityEnabled()
+    }
+
+    @JavascriptInterface
+    fun openAccessibilitySettings(): Boolean {
+        return onOpenAccessibilitySettings()
+    }
+
+    @JavascriptInterface
+    fun startAgentTask(goal: String) {
+        onStartAgentTask(goal)
+    }
+
+    @JavascriptInterface
+    fun pauseAgentTask() {
+        onPauseAgentTask()
+    }
+
+    @JavascriptInterface
+    fun resumeAgentTask() {
+        onResumeAgentTask()
+    }
+
+    @JavascriptInterface
+    fun stopAgentTask() {
+        onStopAgentTask()
+    }
+
+    @JavascriptInterface
+    fun confirmAgentAction(approved: Boolean) {
+        onConfirmAgentAction(approved)
+    }
+
+    @JavascriptInterface
+    fun getAgentStatus(): String {
+        return onGetAgentStatus()
     }
 
     @JavascriptInterface

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12–16 backup/transfer rules: exclude hardware-Keystore-encrypted vault so ciphertexts never orphan across devices -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="xenosh_secure_vault.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="xenosh_secure_vault.xml" />
+    </device-transfer>
+</data-extraction-rules>

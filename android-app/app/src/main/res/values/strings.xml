@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Xenosh</string>
+    <string name="xenosh_accessibility_desc">Lets Xenosh read screen layout and perform user-approved taps, scrolling, typing, and navigation during your voice agent tasks. Password and OTP fields are redacted and externally visible actions always ask for confirmation first.</string>
 </resources>
