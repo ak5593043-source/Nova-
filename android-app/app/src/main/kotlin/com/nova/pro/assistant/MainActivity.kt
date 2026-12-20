@@ -662,6 +662,19 @@ class MainActivity : AppCompatActivity() {
             onStopAgentTask = { DeviceAgentController.emergencyStop(applicationContext) },
             onConfirmAgentAction = { approved -> DeviceAgentController.resolveConfirmation(approved) },
             onGetAgentStatus = { DeviceAgentController.getStatusJson() },
+            onIsPhoneSilent = {
+                val ringer = audioManager?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
+                ringer != AudioManager.RINGER_MODE_NORMAL
+            },
+            onSetPreferredVoice = { voiceUri, characterId ->
+                try {
+                    getSharedPreferences("xenosh_voice_prefs", Context.MODE_PRIVATE)
+                        .edit()
+                        .putString("voice_uri", voiceUri.trim().ifBlank { "nova:gemini-kore" })
+                        .putString("character_id", if (characterId == "jarvis-male") "jarvis-male" else "jarvis-female")
+                        .apply()
+                } catch (_: Exception) {}
+            },
         )
         wv.addJavascriptInterface(bridge, "NovaAndroidBridge")
 
@@ -1435,16 +1448,8 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
-            tts.setSpeechRate(rate.coerceIn(0.6f, 1.6f))
-            val tunedPitch = if (isFemale) {
-                (pitch * 1.08f).coerceIn(0.88f, 1.32f)
-            } else if (matchedExplicitGender) {
-                (pitch * 0.88f).coerceIn(0.72f, 1.02f)
-            } else {
-                // Deepen fallback voice clearly when device lacks an explicit male Hindi voice pack
-                (pitch * 0.72f).coerceIn(0.58f, 0.78f)
-            }
-            tts.setPitch(tunedPitch)
+            tts.setSpeechRate(rate.coerceIn(0.85f, 1.15f))
+            tts.setPitch(1.0f)
             val utteranceId = "nova_offline_${System.currentTimeMillis()}"
             tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId) == TextToSpeech.SUCCESS
         } catch (_: Exception) {

@@ -149,11 +149,11 @@ export function loadSettings(accountId?: string | null): UserSettings {
     );
     merged.memories = merged.smartMemories.map((m) => m.content).slice(0, 200);
 
-    // Normalize active living character and purge all old voice data cleanly for ElevenLabs
+    // Normalize active living character and purge all legacy ElevenLabs voice data cleanly
     if (merged.activeCharacter !== 'jarvis-male' && merged.activeCharacter !== 'jarvis-female') {
       merged.activeCharacter = DEFAULT_SETTINGS.activeCharacter;
     }
-    const voiceMigKey = scopedKey('xenosh_elevenlabs_v8', accountId);
+    const voiceMigKey = scopedKey('xenosh_aistudio_clean_v12', accountId);
     if (!localStorage.getItem(voiceMigKey)) {
       try {
         const keysToRemove: string[] = [];
@@ -161,18 +161,19 @@ export function loadSettings(accountId?: string | null): UserSettings {
           const k = localStorage.key(i);
           if (
             k &&
-            /xenosh_studio_|xenosh_neural_|nova_voice_|jarvis_voice_/i.test(k)
+            /elevenlabs|xenosh_eleven|xenosh_studio_|xenosh_neural_|xenosh_aistudio_|nova_voice_|jarvis_voice_/i.test(k)
           ) {
             keysToRemove.push(k);
           }
         }
         keysToRemove.forEach((k) => localStorage.removeItem(k));
       } catch {}
-      merged.activeCharacter = 'jarvis-female';
       merged.maleVoiceURI = DEFAULT_BOY_VOICE_URI;
       merged.femaleVoiceURI = DEFAULT_GIRL_VOICE_URI;
-      merged.voiceURI = DEFAULT_GIRL_VOICE_URI;
-      merged.selectedVoiceId = DEFAULT_GIRL_VOICE_URI;
+      const defaultUri =
+        merged.activeCharacter === 'jarvis-male' ? DEFAULT_BOY_VOICE_URI : DEFAULT_GIRL_VOICE_URI;
+      merged.voiceURI = defaultUri;
+      merged.selectedVoiceId = defaultUri;
       merged.voiceTone = 'nova-studio';
       merged.voiceRate = 1.0;
       merged.voicePitch = 1.0;

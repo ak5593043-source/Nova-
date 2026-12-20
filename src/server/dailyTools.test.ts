@@ -5,7 +5,7 @@ import { runDeterministicDailyCalculator } from './dailyTools.ts';
 import { extractDailyActionsPayload } from '../utils/dailyActionParser.ts';
 
 test('decideWebSearchNeed auto-triggers live search for voice ID lookups, dhundhne, and daily codes', () => {
-  const voiceLookup = decideWebSearchNeed('ElevenLabs Samar voice ID dhundh ke do', {
+  const voiceLookup = decideWebSearchNeed('AI Studio Zoya voice ID dhundh ke do', {
     enableWebSearch: false,
   });
   assert.equal(voiceLookup.shouldSearch, true);

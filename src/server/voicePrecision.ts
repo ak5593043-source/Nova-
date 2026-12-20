@@ -7,7 +7,6 @@
 const DETERMINISTIC_VOICE_FIXES: Array<[RegExp, string]> = [
   [/\b(?:jarvish|jarvis\s+ai|charvis|garvis|jarves)\b/gi, 'Jarvis'],
   [/\b(?:nobah|nowa|no\s+va|noba)\b/gi, 'NOVA'],
-  [/\b(?:11\s*labs?|eleven\s*lab)\b/gi, 'ElevenLabs'],
   [/\b(?:fire\s*base|fair\s*base)\b/gi, 'Firebase'],
   [/\b(?:git\s*hub|get\s*hub)\b/gi, 'GitHub'],
   [/\b(?:chat\s*gbt|chat\s*g\s*p\s*t)\b/gi, 'ChatGPT'],
@@ -109,7 +108,7 @@ Your ONLY job is to edit obvious speech-recognition mistakes so the transcript r
 STRICT RULES:
 1. Keep the EXACT same language and script as the speaker (if Hinglish, keep Hinglish; if Devanagari Hindi, keep Hindi; if English, keep English). NEVER translate.
 2. NEVER answer the user's question, NEVER add explanations, NEVER add prefixes or quotes.
-3. Preserve names and terms accurately (NOVA, Tara, Jarvis, Jagjit, Firebase, ElevenLabs, GitHub, Android, Python, etc.).
+3. Preserve names and terms accurately (NOVA, Xenosh, Jarvis, Jagjit, Firebase, GitHub, Android, Python, etc.).
 4. If the transcript is already clear and accurate, return it unchanged.
 5. Output ONLY the cleaned transcript text.`;
 

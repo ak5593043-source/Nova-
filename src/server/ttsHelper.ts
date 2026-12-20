@@ -29,7 +29,7 @@ function speakableLatex(expr: string): string {
 }
 
 /**
- * Strips markdown, code blocks, URLs, LaTeX, and internal action tags so ElevenLabs speaks cleanly.
+ * Strips markdown, code blocks, URLs, LaTeX, and internal action tags so Neural TTS speaks cleanly.
  */
 export function cleanTextForSpeech(rawText: string): string {
   if (!rawText || typeof rawText !== 'string') return '';
@@ -77,7 +77,7 @@ export function sanitizeSpeechInput(text: string): string {
 }
 
 /**
- * Splits long text on sentence boundaries so ElevenLabs synthesizes cleanly with zero cutoffs.
+ * Splits long text on sentence boundaries so Neural TTS synthesizes cleanly with zero cutoffs.
  */
 export function splitSpeechIntoChunks(
   text: string,

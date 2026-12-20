@@ -19,6 +19,8 @@ import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.AudioManager
 import android.media.ImageReader
+import android.media.MediaPlayer
+import android.media.MediaRecorder
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
@@ -29,11 +31,6 @@ import android.os.Looper
 import android.provider.AlarmClock
 import android.provider.MediaStore
 import android.provider.Settings
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import android.util.Base64
 import android.util.DisplayMetrics
 import android.util.TypedValue
@@ -57,6 +54,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
@@ -78,9 +76,20 @@ class AssistOverlayActivity : AppCompatActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private val networkExecutor = Executors.newSingleThreadExecutor()
 
-    private var speechRecognizer: SpeechRecognizer? = null
-    private var tts: TextToSpeech? = null
-    private var isTtsReady = false
+    private var mediaRecorder: MediaRecorder? = null
+    private var recordedAudioFile: File? = null
+    private var vadRunnable: Runnable? = null
+    private var maxRecordRunnable: Runnable? = null
+    private var recordStartedAtMs = 0L
+    private var lastSpeechDetectedAtMs = 0L
+    private var speechEnergyFrames = 0
+    private var noiseFloorAmp = 450.0
+    private var captureSessionSeq = 0
+
+    private var ttsPlayer: MediaPlayer? = null
+    private var ttsTempFile: File? = null
+    private var ttsPlaybackSeq = 0
+    private var isTtsReady = true
     private var isListening = false
     private var isSpeaking = false
     private var isBusy = false
@@ -105,8 +114,6 @@ class AssistOverlayActivity : AppCompatActivity() {
     private lateinit var miniOrbWrap: FrameLayout
     private lateinit var miniOrbRimBg: GradientDrawable
     private var isMiniOrbMode = false
-    private val mutedRecognizerStreams = mutableListOf<Int>()
-    private var beepRestoreRunnable: Runnable? = null
     private lateinit var taskTrackerCard: LinearLayout
     private lateinit var taskTrackerHeader: LinearLayout
     private lateinit var taskTrackerBody: LinearLayout
@@ -176,21 +183,23 @@ class AssistOverlayActivity : AppCompatActivity() {
             .start()
 
         val initialGreeting = buildPersonalizedGreeting()
-        captionText.text = initialGreeting
-        statusText.text = "Xenosh Live"
-
-        // Start greeting immediately if TTS is ready, otherwise initQuickTts listener will trigger it
-        handler.postDelayed({
-            if (pendingGreetingAfterTts && !isClosing) {
-                if (isTtsReady) {
+        if (isPhoneSilent()) {
+            // Silent/Vibrate mode: never speak aloud on launch — immediately listen silently for task command
+            pendingGreetingAfterTts = false
+            captionText.text = "Silent mode · Boliye..."
+            statusText.text = "Xenosh · Listening"
+            handler.postDelayed({
+                if (!isClosing && !isBusy) ensureMicAndStartListening()
+            }, 180L)
+        } else {
+            captionText.text = initialGreeting
+            statusText.text = "Xenosh Live"
+            handler.postDelayed({
+                if (pendingGreetingAfterTts && !isClosing) {
                     speakGreetingAndListen(initialGreeting)
-                } else {
-                    // Fallback if device TTS takes >1.4s: still open mic automatically so hands-free never blocks!
-                    pendingGreetingAfterTts = false
-                    ensureMicAndStartListening()
                 }
-            }
-        }, 1400L)
+            }, 180L)
+        }
 
         DeviceAgentController.addListener(agentListener)
     }
@@ -206,9 +215,16 @@ class AssistOverlayActivity : AppCompatActivity() {
         silentRetryCount = 0
         clearPendingAutoListen()
         clearStepTray()
-        val greeting = buildPersonalizedGreeting()
-        captionText.text = greeting
-        speakGreetingAndListen(greeting)
+        if (isPhoneSilent()) {
+            pendingGreetingAfterTts = false
+            captionText.text = "Silent mode · Boliye..."
+            statusText.text = "Xenosh · Listening"
+            ensureMicAndStartListening()
+        } else {
+            val greeting = buildPersonalizedGreeting()
+            captionText.text = greeting
+            speakGreetingAndListen(greeting)
+        }
     }
 
     override fun onPause() {
@@ -270,16 +286,6 @@ class AssistOverlayActivity : AppCompatActivity() {
             setOnClickListener { /* consume taps inside dock */ }
         }
 
-        // Google-AI-Assistant glowing aurora bottom ribbon hugging the capsule underside
-        auroraView = AssistAuroraView(this).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(58),
-                Gravity.BOTTOM
-            )
-        }
-        bottomDock.addView(auroraView)
-
         dockStack = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -288,9 +294,9 @@ class AssistOverlayActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM
             ).apply {
-                leftMargin = dp(12)
-                rightMargin = dp(12)
-                bottomMargin = dp(16)
+                leftMargin = dp(8)
+                rightMargin = dp(8)
+                bottomMargin = dp(12)
             }
         }
 
@@ -341,7 +347,25 @@ class AssistOverlayActivity : AppCompatActivity() {
         })
         dockStack.addView(quickRow)
 
-        // Outer glowing dynamic aura pill rim (adapts to Appearance + Listening + Accessibility)
+        // Unified translucent frosted glass pill WITH integrated perimeter edge-glow (no detached bottom bar!)
+        val pillAuraWrap = FrameLayout(this).apply {
+            clipChildren = false
+            clipToPadding = false
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        // Perimeter glowing edge halo hugging the exact pill contour
+        auroraView = AssistAuroraView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+        pillAuraWrap.addView(auroraView)
+
         rainbowRimBg = GradientDrawable(
             GradientDrawable.Orientation.LEFT_RIGHT,
             computeDynamicPalette()
@@ -351,19 +375,27 @@ class AssistOverlayActivity : AppCompatActivity() {
         }
         val rainbowRim = FrameLayout(this).apply {
             background = rainbowRimBg
-            elevation = dp(18).toFloat()
-            setPadding(dp(2), dp(2), dp(2), dp(2))
-            layoutParams = LinearLayout.LayoutParams(
+            alpha = 0.96f
+            setPadding(dp(1), dp(1), dp(1), dp(1))
+            layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            )
+            ).apply {
+                setMargins(dp(7), dp(7), dp(7), dp(7))
+            }
         }
 
-        // Sleek frosted dark blur-glass CAPSULE body
-        val capsuleBg = GradientDrawable().apply {
+        // Translucent frosted glass capsule interior matching app's .nova-composer-glass-bg
+        val capsuleBg = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(
+                Color.parseColor("#94161D2C"),
+                Color.parseColor("#860D121E")
+            )
+        ).apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(999).toFloat()
-            setColor(Color.parseColor("#DE12141A"))
+            setStroke(dp(1), Color.parseColor("#42FFFFFF"))
         }
 
         capsuleCard = LinearLayout(this).apply {
@@ -375,6 +407,49 @@ class AssistOverlayActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
+        }
+
+        // Swipe L/R on bar -> shrink into floating Dynamic Orb ("chota gola"), Swipe UP -> open full app
+        var swipeDownX = 0f
+        var swipeDownY = 0f
+        var isSwiping = false
+        capsuleCard.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    swipeDownX = event.rawX
+                    swipeDownY = event.rawY
+                    isSwiping = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - swipeDownX
+                    val dy = event.rawY - swipeDownY
+                    if (!isSwiping && (kotlin.math.abs(dx) > dp(12) || kotlin.math.abs(dy) > dp(12))) {
+                        isSwiping = true
+                    }
+                    if (isSwiping) {
+                        pillAuraWrap.translationX = (dx * 0.55f).coerceIn(-dp(76).toFloat(), dp(76).toFloat())
+                        pillAuraWrap.translationY = (dy * 0.55f).coerceIn(-dp(72).toFloat(), dp(16).toFloat())
+                        true
+                    } else false
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val dx = event.rawX - swipeDownX
+                    val dy = event.rawY - swipeDownY
+                    pillAuraWrap.animate().translationX(0f).translationY(0f).setDuration(180L).start()
+                    if (isSwiping) {
+                        isSwiping = false
+                        if (kotlin.math.abs(dx) >= dp(54) && kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
+                            toggleMiniOrbMode(true)
+                        } else if (dy <= -dp(54) && kotlin.math.abs(dy) > kotlin.math.abs(dx)) {
+                            openMainAppWithPrompt("")
+                        }
+                        v.parent?.requestDisallowInterceptTouchEvent(false)
+                        true
+                    } else false
+                }
+                else -> false
+            }
         }
 
         // Glowing gradient orb indicator
@@ -429,10 +504,14 @@ class AssistOverlayActivity : AppCompatActivity() {
         // Compact Live Mic button (tap only if user wants to manually interrupt/re-listen)
         micBtn = makeCapsuleIconButton("🎤", "#6366F1", "#FFFFFF") {
             if (isListening) {
-                isManuallyPaused = true
-                clearPendingAutoListen()
-                cancelListening()
-                setCapsuleStatus("Paused · Tap mic", false)
+                if (speechEnergyFrames >= 2) {
+                    finishRecordingAndTranscribe(captureSessionSeq)
+                } else {
+                    isManuallyPaused = true
+                    clearPendingAutoListen()
+                    cancelListening()
+                    setCapsuleStatus("Paused · Tap mic", false)
+                }
             } else {
                 isManuallyPaused = false
                 silentRetryCount = 0
@@ -457,7 +536,8 @@ class AssistOverlayActivity : AppCompatActivity() {
         capsuleCard.addView(closeBtn)
 
         rainbowRim.addView(capsuleCard)
-        dockStack.addView(rainbowRim)
+        pillAuraWrap.addView(rainbowRim)
+        dockStack.addView(pillAuraWrap)
         bottomDock.addView(dockStack)
         root.addView(bottomDock)
 
@@ -848,44 +928,13 @@ class AssistOverlayActivity : AppCompatActivity() {
         }
     }
 
-    private fun muteRecognizerBeep() {
-        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-        beepRestoreRunnable?.let { handler.removeCallbacks(it) }
-        val targetStreams = intArrayOf(
-            AudioManager.STREAM_SYSTEM,
-            AudioManager.STREAM_NOTIFICATION
-        )
-        for (stream in targetStreams) {
-            try {
-                val alreadyMuted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    am.isStreamMute(stream)
-                } else {
-                    am.getStreamVolume(stream) == 0
-                }
-                if (!alreadyMuted && !mutedRecognizerStreams.contains(stream)) {
-                    am.adjustStreamVolume(stream, AudioManager.ADJUST_MUTE, 0)
-                    mutedRecognizerStreams.add(stream)
-                }
-            } catch (_: SecurityException) {
-                // DND / Android 16 policy denied muting — fail gracefully without crashing
-            } catch (_: Exception) {}
-        }
-        val restoreTask = Runnable { restoreRecognizerBeep() }
-        beepRestoreRunnable = restoreTask
-        handler.postDelayed(restoreTask, 650L)
-    }
-
-    private fun restoreRecognizerBeep() {
-        beepRestoreRunnable?.let { handler.removeCallbacks(it) }
-        beepRestoreRunnable = null
-        if (mutedRecognizerStreams.isEmpty()) return
-        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-        val toRestore = mutedRecognizerStreams.toList()
-        mutedRecognizerStreams.clear()
-        for (stream in toRestore) {
-            try {
-                am.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, 0)
-            } catch (_: Exception) {}
+    private fun isPhoneSilent(): Boolean {
+        return try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            val mode = am?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
+            mode != AudioManager.RINGER_MODE_NORMAL
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -925,88 +974,166 @@ class AssistOverlayActivity : AppCompatActivity() {
     }
 
     private fun initQuickTts() {
-        try {
-            tts = TextToSpeech(applicationContext) { status ->
-                isTtsReady = status == TextToSpeech.SUCCESS
-                if (isTtsReady) {
-                    val res = tts?.setLanguage(Locale("hi", "IN"))
-                    if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                        tts?.setLanguage(Locale.US)
-                    }
-                    tts?.setSpeechRate(1.03f)
-                    tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                        override fun onStart(utteranceId: String?) {
-                            handler.post {
-                                isSpeaking = true
-                                setCapsuleStatus("Live · Speaking", true)
-                            }
-                        }
-
-                        override fun onDone(utteranceId: String?) {
-                            handler.post {
-                                isSpeaking = false
-                                if (!isClosing && !hasLaunchedExternalApp) {
-                                    // Hands-free continuous conversation: auto-reopen mic right after speaking!
-                                    scheduleAutoListen(240L)
-                                }
-                            }
-                        }
-
-                        @Deprecated("Deprecated in Java")
-                        override fun onError(utteranceId: String?) {
-                            handler.post {
-                                isSpeaking = false
-                                if (!isClosing && !hasLaunchedExternalApp) {
-                                    scheduleAutoListen(300L)
-                                }
-                            }
-                        }
-                    })
-
-                    handler.post {
-                        if (pendingGreetingAfterTts && !isClosing) {
-                            speakGreetingAndListen(buildPersonalizedGreeting())
-                        }
-                    }
-                }
-            }
-        } catch (_: Exception) {
-            isTtsReady = false
-        }
+        // Pure Gemini AI Studio TTS via /api/tts + MediaPlayer (no Android TextToSpeech robot/overlap).
+        isTtsReady = true
     }
 
     private fun speakGreetingAndListen(text: String) {
         pendingGreetingAfterTts = false
-        captionText.text = text
-        if (isTtsReady) {
-            speakAndAutoListen(text)
-        } else {
+        if (isPhoneSilent()) {
+            captionText.text = "Silent mode · Boliye..."
             ensureMicAndStartListening()
+            return
         }
+        captionText.text = text
+        speakAndAutoListen(text)
     }
 
     private fun speakAndAutoListen(text: String) {
         val clean = text.replace(Regex("[*#_`]+"), "").replace(Regex("\\s+"), " ").trim()
-        if (!isTtsReady || clean.isBlank()) {
+        if (isPhoneSilent()) {
+            isSpeaking = false
+            setCapsuleStatus("Silent · Ready", false)
             scheduleAutoListen(280L)
             return
         }
-        try {
-            isSpeaking = true
-            setCapsuleStatus("Live · Speaking", true)
-            tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "assist_${System.currentTimeMillis()}")
-        } catch (_: Exception) {
-            isSpeaking = false
+        if (clean.isBlank()) {
             scheduleAutoListen(280L)
+            return
+        }
+        stopSpeaking()
+        val seq = ++ttsPlaybackSeq
+        isSpeaking = true
+        setCapsuleStatus("Live · Preparing voice", true)
+
+        networkExecutor.execute {
+            var conn: HttpURLConnection? = null
+            try {
+                val url = URL("${BuildConfig.NOVA_API_BASE_URL}/api/tts")
+                conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 8000
+                    readTimeout = 14000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json")
+                }
+                val prefs = getSharedPreferences("xenosh_voice_prefs", Context.MODE_PRIVATE)
+                val voiceUri = prefs.getString("voice_uri", "nova:gemini-kore") ?: "nova:gemini-kore"
+                val charId = prefs.getString("character_id", "jarvis-female") ?: "jarvis-female"
+                val payload = JSONObject().apply {
+                    put("text", clean.take(400))
+                    put("voiceName", voiceUri)
+                    put("characterId", charId)
+                    put("voiceTone", "nova-studio")
+                }
+                conn.outputStream.use { os ->
+                    os.write(payload.toString().toByteArray(Charsets.UTF_8))
+                }
+                val code = conn.responseCode
+                if (code != 200) throw IllegalStateException("TTS HTTP $code")
+                val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+                val json = JSONObject(body)
+                if (!json.optBoolean("success", false)) {
+                    throw IllegalStateException(json.optString("message", "Gemini voice unavailable"))
+                }
+                val b64 = json.optString("audioBase64", "")
+                if (b64.isBlank()) throw IllegalStateException("Empty Gemini audio")
+                val wavBytes = Base64.decode(b64, Base64.DEFAULT)
+                val outFile = File(cacheDir, "xenosh_gemini_tts_$seq.wav")
+                outFile.writeBytes(wavBytes)
+
+                handler.post {
+                    if (isClosing || seq != ttsPlaybackSeq) {
+                        outFile.delete()
+                        return@post
+                    }
+                    playGeminiWavFile(outFile, seq)
+                }
+            } catch (_: Exception) {
+                handler.post {
+                    if (seq != ttsPlaybackSeq) return@post
+                    isSpeaking = false
+                    if (!isClosing && !hasLaunchedExternalApp) {
+                        setCapsuleStatus("Ready · Listening", true)
+                        scheduleAutoListen(260L)
+                    }
+                }
+            } finally {
+                try {
+                    conn?.disconnect()
+                } catch (_: Exception) {}
+            }
         }
     }
 
-    private fun stopSpeaking() {
-        isSpeaking = false
+    private fun playGeminiWavFile(file: File, seq: Int) {
         try {
-            tts?.stop()
+            releaseTtsPlayer()
+            ttsTempFile = file
+            val player = MediaPlayer()
+            ttsPlayer = player
+            player.setAudioAttributes(
+                android.media.AudioAttributes.Builder()
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+                    .build()
+            )
+            player.setDataSource(file.absolutePath)
+            player.setOnPreparedListener { mp ->
+                if (isClosing || seq != ttsPlaybackSeq) {
+                    releaseTtsPlayer()
+                    return@setOnPreparedListener
+                }
+                isSpeaking = true
+                setCapsuleStatus("Live · Speaking", true)
+                mp.start()
+            }
+            player.setOnCompletionListener {
+                if (seq != ttsPlaybackSeq) return@setOnCompletionListener
+                releaseTtsPlayer()
+                isSpeaking = false
+                if (!isClosing && !hasLaunchedExternalApp) {
+                    scheduleAutoListen(240L)
+                }
+            }
+            player.setOnErrorListener { _, _, _ ->
+                if (seq != ttsPlaybackSeq) return@setOnErrorListener true
+                releaseTtsPlayer()
+                isSpeaking = false
+                if (!isClosing && !hasLaunchedExternalApp) {
+                    scheduleAutoListen(280L)
+                }
+                true
+            }
+            player.prepareAsync()
         } catch (_: Exception) {
+            releaseTtsPlayer()
+            isSpeaking = false
+            if (!isClosing && !hasLaunchedExternalApp) {
+                scheduleAutoListen(280L)
+            }
         }
+    }
+
+    private fun releaseTtsPlayer() {
+        try {
+            ttsPlayer?.stop()
+        } catch (_: Exception) {}
+        try {
+            ttsPlayer?.reset()
+            ttsPlayer?.release()
+        } catch (_: Exception) {}
+        ttsPlayer = null
+        try {
+            ttsTempFile?.delete()
+        } catch (_: Exception) {}
+        ttsTempFile = null
+    }
+
+    private fun stopSpeaking() {
+        ttsPlaybackSeq += 1
+        isSpeaking = false
+        releaseTtsPlayer()
     }
 
     private fun clearPendingAutoListen() {
@@ -1060,127 +1187,215 @@ class AssistOverlayActivity : AppCompatActivity() {
         }
     }
 
-    private fun cancelListening() {
-        isListening = false
-        muteRecognizerBeep()
-        try {
-            speechRecognizer?.cancel()
-            speechRecognizer?.destroy()
-            speechRecognizer = null
-        } catch (_: Exception) {
+    private fun teardownRecorder(deleteFile: Boolean = true) {
+        vadRunnable?.let { handler.removeCallbacks(it) }
+        vadRunnable = null
+        maxRecordRunnable?.let { handler.removeCallbacks(it) }
+        maxRecordRunnable = null
+        val rec = mediaRecorder
+        mediaRecorder = null
+        if (rec != null) {
+            try { rec.stop() } catch (_: Exception) {}
+            try { rec.reset() } catch (_: Exception) {}
+            try { rec.release() } catch (_: Exception) {}
         }
-        handler.postDelayed({ restoreRecognizerBeep() }, 220L)
+        if (deleteFile) {
+            try { recordedAudioFile?.delete() } catch (_: Exception) {}
+            recordedAudioFile = null
+        }
     }
 
+    private fun cancelListening() {
+        captureSessionSeq++
+        isListening = false
+        teardownRecorder(deleteFile = true)
+        auroraView.setVoiceLevel(0.12f)
+    }
+
+    /**
+     * 100% ZERO-BEEP voice capture using silent MediaRecorder + adaptive amplitude VAD
+     * sent to /api/transcribe. Never invokes Android SpeechRecognizer (eliminates HiOS/Android 16 chimes permanently).
+     */
     private fun startNativeRecognition() {
-        if (isClosing) return
+        if (isClosing || isDestroyed || isFinishing) return
+        teardownRecorder(deleteFile = true)
+        val sessionId = ++captureSessionSeq
+
+        val outFile = File(cacheDir, "xenosh_assist_${sessionId}.m4a")
+        recordedAudioFile = outFile
+        speechEnergyFrames = 0
+        noiseFloorAmp = 450.0
+        recordStartedAtMs = System.currentTimeMillis()
+        lastSpeechDetectedAtMs = recordStartedAtMs
+
         try {
-            speechRecognizer?.destroy()
-            if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-                setCapsuleStatus("Mic unavailable", false)
-                captionText.text = "Speech service unavailable — tap ↗ to open Xenosh."
-                return
+            val rec = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                MediaRecorder(this)
+            } else {
+                @Suppress("DEPRECATION")
+                MediaRecorder()
             }
-            // Silence the annoying Android "tin-tin" mic chime around start/restart
-            muteRecognizerBeep()
-            val sr = SpeechRecognizer.createSpeechRecognizer(this)
-            speechRecognizer = sr
-            sr.setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) {
-                    isListening = true
-                    handler.postDelayed({ restoreRecognizerBeep() }, 180L)
-                    setCapsuleStatus("Live · Listening", false)
-                    auroraView.setProcessingMode(false)
-                }
+            rec.setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
+            rec.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            rec.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            rec.setAudioSamplingRate(16000)
+            rec.setAudioEncodingBitRate(48000)
+            rec.setOutputFile(outFile.absolutePath)
+            rec.prepare()
+            rec.start()
+            mediaRecorder = rec
+            isListening = true
+            setCapsuleStatus(if (isPhoneSilent()) "Silent · Listening" else "Live · Listening", false)
+            auroraView.setProcessingMode(false)
+        } catch (_: Exception) {
+            teardownRecorder(deleteFile = true)
+            isListening = false
+            setCapsuleStatus("Mic error · Tap mic", false)
+            return
+        }
 
-                override fun onBeginningOfSpeech() {
+        val vadPoll = object : Runnable {
+            override fun run() {
+                if (sessionId != captureSessionSeq || !isListening || isClosing) return
+                val rec = mediaRecorder ?: return
+                val amp = try { rec.maxAmplitude.toDouble() } catch (_: Exception) { 0.0 }
+                val norm = (amp / 14000.0).coerceIn(0.08, 1.0).toFloat()
+                auroraView.setVoiceLevel(norm)
+
+                val now = System.currentTimeMillis()
+                val elapsed = now - recordStartedAtMs
+                // Adaptive background noise tracking during initial silence
+                if (speechEnergyFrames < 3 && elapsed > 200L) {
+                    noiseFloorAmp = noiseFloorAmp * 0.85 + amp * 0.15
+                }
+                val threshold = maxOf(1050.0, noiseFloorAmp * 2.55)
+                if (amp > threshold) {
+                    speechEnergyFrames++
+                    lastSpeechDetectedAtMs = now
                     silentRetryCount = 0
-                    restoreRecognizerBeep()
-                    setCapsuleStatus("Live · Listening", false)
                 }
 
-                override fun onRmsChanged(rmsdB: Float) {
-                    val norm = ((rmsdB + 2f) / 11f).coerceIn(0.1f, 1.0f)
-                    auroraView.setVoiceLevel(norm)
+                // Auto-finish after 1.15s of silence once real speech was heard
+                if (speechEnergyFrames >= 3 && (now - lastSpeechDetectedAtMs) >= 1150L) {
+                    finishRecordingAndTranscribe(sessionId)
+                    return
                 }
-
-                override fun onBufferReceived(buffer: ByteArray?) {}
-
-                override fun onEndOfSpeech() {
-                    isListening = false
-                    muteRecognizerBeep()
-                    handler.postDelayed({ restoreRecognizerBeep() }, 260L)
-                    setCapsuleStatus("Understanding...", true)
-                }
-
-                override fun onError(error: Int) {
-                    isListening = false
-                    restoreRecognizerBeep()
-                    auroraView.setVoiceLevel(0.12f)
-                    auroraView.setProcessingMode(false)
-                    if (isClosing || isBusy || hasLaunchedExternalApp) return
-
-                    // Keep hands-free live loop alive on brief silence (max 4 retries)
-                    if ((error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) &&
-                        silentRetryCount < 4
-                    ) {
+                // Timeout gently on prolonged silence (7.5s)
+                if (speechEnergyFrames < 3 && elapsed >= 7500L) {
+                    cancelListening()
+                    if (silentRetryCount < 3) {
                         silentRetryCount++
                         setCapsuleStatus("Live · Waiting...", false)
-                        scheduleAutoListen(550L)
-                        return
+                        scheduleAutoListen(400L)
+                    } else {
+                        setCapsuleStatus("Paused · Tap mic", false)
+                        captionText.text = "Dubara bolne ke liye mic tap karein."
                     }
-                    setCapsuleStatus("Paused · Tap mic", false)
-                    captionText.text = when (error) {
-                        SpeechRecognizer.ERROR_NETWORK,
-                        SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Internet slow hai — mic tap karke dubara boliye."
-                        else -> "Main ready hoon — dubara bolne ke liye mic tap karein."
-                    }
+                    return
                 }
 
-                override fun onResults(results: Bundle?) {
-                    isListening = false
-                    restoreRecognizerBeep()
-                    val spoken = results
-                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        ?.firstOrNull()
-                        ?.trim()
-                        .orEmpty()
-                    if (spoken.isEmpty()) {
-                        if (silentRetryCount < 4) {
-                            silentRetryCount++
-                            scheduleAutoListen(400L)
-                        }
-                        return
-                    }
-                    silentRetryCount = 0
-                    captionText.text = spoken
-                    handleSpokenCommand(spoken)
-                }
-
-                override fun onPartialResults(partialResults: Bundle?) {
-                    val partial = partialResults
-                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        ?.firstOrNull()
-                        ?.trim()
-                        .orEmpty()
-                    if (partial.isNotEmpty()) {
-                        captionText.text = partial
-                    }
-                }
-
-                override fun onEvent(eventType: Int, params: Bundle?) {}
-            })
-
-            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1300L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1100L)
+                vadRunnable = this
+                handler.postDelayed(this, 65L)
             }
-            sr.startListening(intent)
+        }
+        vadRunnable = vadPoll
+        handler.postDelayed(vadPoll, 120L)
+
+        // Hard safety cap (18s max utterance)
+        val cap = Runnable {
+            if (sessionId == captureSessionSeq && isListening) {
+                finishRecordingAndTranscribe(sessionId)
+            }
+        }
+        maxRecordRunnable = cap
+        handler.postDelayed(cap, 18000L)
+    }
+
+    private fun finishRecordingAndTranscribe(sessionId: Int) {
+        if (sessionId != captureSessionSeq) return
+        captureSessionSeq++
+        isListening = false
+        val audioFile = recordedAudioFile
+        teardownRecorder(deleteFile = false)
+        auroraView.setVoiceLevel(0.14f)
+        setCapsuleStatus("Understanding...", true)
+
+        if (audioFile == null || !audioFile.exists() || audioFile.length() < 1200L) {
+            try { audioFile?.delete() } catch (_: Exception) {}
+            recordedAudioFile = null
+            if (silentRetryCount < 3) {
+                silentRetryCount++
+                scheduleAutoListen(350L)
+            }
+            return
+        }
+
+        val capturedBytes = try {
+            audioFile.readBytes()
         } catch (_: Exception) {
-            setCapsuleStatus("Paused · Tap mic", false)
+            ByteArray(0)
+        } finally {
+            try { audioFile.delete() } catch (_: Exception) {}
+            recordedAudioFile = null
+        }
+
+        if (capturedBytes.size < 1200) {
+            scheduleAutoListen(350L)
+            return
+        }
+
+        val dataUrl = "data:audio/mp4;base64," + Base64.encodeToString(capturedBytes, Base64.NO_WRAP)
+        networkExecutor.execute {
+            var transcript = ""
+            var conn: HttpURLConnection? = null
+            try {
+                val url = URL("${BuildConfig.NOVA_API_BASE_URL}/api/transcribe")
+                conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 9000
+                    readTimeout = 18000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json")
+                    SecureKeyStore.getSecret(applicationContext, "auth_bearer")?.let { token ->
+                        setRequestProperty("Authorization", "Bearer $token")
+                    }
+                }
+                val payload = JSONObject().apply {
+                    put("audioBase64", dataUrl)
+                    put("mimeType", "audio/mp4")
+                    put("language", "hi")
+                }
+                conn.outputStream.use { os ->
+                    os.write(payload.toString().toByteArray(Charsets.UTF_8))
+                }
+                if (conn.responseCode in 200..299) {
+                    val bodyStr = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    val obj = JSONObject(bodyStr)
+                    transcript = obj.optString("text", "").trim()
+                }
+            } catch (_: Exception) {
+                transcript = ""
+            } finally {
+                try { conn?.disconnect() } catch (_: Exception) {}
+            }
+
+            handler.post {
+                if (isClosing || isDestroyed || isBusy || hasLaunchedExternalApp) return@post
+                if (transcript.isBlank()) {
+                    if (silentRetryCount < 3) {
+                        silentRetryCount++
+                        setCapsuleStatus("Live · Listening", false)
+                        scheduleAutoListen(350L)
+                    } else {
+                        setCapsuleStatus("Paused · Tap mic", false)
+                        captionText.text = "Awaaz clear nahi aayi — mic tap karke dubara boliye."
+                    }
+                    return@post
+                }
+                silentRetryCount = 0
+                captionText.text = transcript
+                handleSpokenCommand(transcript)
+            }
         }
     }
 
@@ -1216,12 +1431,22 @@ class AssistOverlayActivity : AppCompatActivity() {
             return
         }
 
-        // 3b. Accessibility-service autonomous agent (Observe -> Plan -> Act -> Verify) when user enabled Accessibility
-        val wantsAgentControl = Regex(
+        // 3b. Accessibility-service autonomous multi-step agent (Observe -> Plan -> Act -> Verify)
+        // Route ANY multi-step app workflow (e.g., "WhatsApp kholo, Suman Kumar search karke Hi message bhejo")
+        // directly to DeviceAgentController so it doesn't stop after merely launching the app!
+        val mentionsApp = Regex(
+            "\\b(whatsapp|watsep|watsapp|whatsap|instagram|insta|ig|youtube|yt|telegram|spotify|maps|chrome|settings|play\\s*store|messages|sms)\\b|व्हाट्सएप|इंस्टाग्राम|यूट्यूब|टेलीग्राम|स्पॉटिफाई|मैप्स|सेटिंग्स",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(lower)
+        val hasFollowUpTask = Regex(
+            "\\b(search|find|dhundho|dhoondho|dekho|nikalo|message|massage|msg|dm|chat|text|bhejo|bhej|send|likho|play|bajao|chalao|comment|post|share|reply|profile|follow|like|tap|click|scroll|swipe|type|aur|phir|then|and|karke|kar\\s*ke|usko|usse|usme|isme)\\b|सर्च|ढूंढो|मैसेज|भेज|चलाओ|बजाओ|कमेंट|पोस्ट|शेयर|प्रोफाइल|करके|फिर|और",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(lower)
+        val wantsDirectControl = Regex(
             "\\b(tap|click|scroll|swipe|type|likho|comment|post|share|reply|back\\s*jao|go\\s*back|go\\s*home|recents|notifications|accessibility)\\b|क्लिक|स्क्रॉल|टाइप|वापस|कमेंट|पोस्ट|शेयर",
             RegexOption.IGNORE_CASE
         ).containsMatchIn(lower)
-        if (wantsAgentControl && XenoshAccessibilityService.isServiceEnabled()) {
+        if ((wantsDirectControl || (mentionsApp && hasFollowUpTask)) && XenoshAccessibilityService.isServiceEnabled()) {
             isBusy = true
             clearPendingAutoListen()
             cancelListening()
@@ -2203,22 +2428,14 @@ class AssistOverlayActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         isClosing = true
-        restoreRecognizerBeep()
         DeviceAgentController.removeListener(agentListener)
         handler.removeCallbacksAndMessages(null)
         cleanupScreenCapture()
+        teardownRecorder(deleteFile = true)
         try {
             networkExecutor.shutdownNow()
         } catch (_: Exception) {}
-        try {
-            speechRecognizer?.destroy()
-            speechRecognizer = null
-        } catch (_: Exception) {}
-        try {
-            tts?.stop()
-            tts?.shutdown()
-            tts = null
-        } catch (_: Exception) {}
+        releaseTtsPlayer()
         super.onDestroy()
     }
 }

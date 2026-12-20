@@ -219,7 +219,7 @@ export function isOfficialAuthorityHost(url: string): boolean {
 }
 
 const TECH_OR_DEV_QUERY_RE =
-  /\b(ai|llm|gpt|chatgpt|openai|claude|anthropic|gemini|deepseek|grok|llama|mistral|api|sdk|voice\s*id|elevenlabs|github|python|javascript|typescript|react|android|ios|iphone|samsung|apple|google|microsoft|nvidia|amd|intel|linux|firebase|cloud|software|app|model|release|changelog|update|version|bug|error|code|programming|startup|tech|tesla|spacex)\b/i;
+  /\b(ai|llm|gpt|chatgpt|openai|claude|anthropic|gemini|deepseek|grok|llama|mistral|api|sdk|voice\s*id|github|python|javascript|typescript|react|android|ios|iphone|samsung|apple|google|microsoft|nvidia|amd|intel|linux|firebase|cloud|software|app|model|release|changelog|update|version|bug|error|code|programming|startup|tech|tesla|spacex)\b/i;
 
 const QUERY_STOPWORDS = new Set([
   'the', 'is', 'are', 'was', 'were', 'in', 'of', 'to', 'for', 'on', 'at', 'by', 'from', 'with',
@@ -3155,7 +3155,7 @@ export async function searchWebWithMeta(
   const explicitYear = explicitYearMatch ? Number(explicitYearMatch[1]) : null;
   const wantsFresh = !explicitYear || explicitYear >= new Date().getFullYear();
   const isTechQuery = TECH_OR_DEV_QUERY_RE.test(`${precisionQuery} ${effectiveQuery} ${rawQuery}`);
-  const isDevApiQuery = /\b(api|sdk|voice\s*id|elevenlabs|firebase|android|react|error|bug|code|install|npm|gradle)\b/i.test(
+  const isDevApiQuery = /\b(api|sdk|voice\s*id|firebase|android|react|error|bug|code|install|npm|gradle)\b/i.test(
     `${precisionQuery} ${effectiveQuery} ${rawQuery}`
   );
 

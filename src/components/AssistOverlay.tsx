@@ -98,6 +98,13 @@ export const AssistOverlay: React.FC<AssistOverlayProps> = ({
   const [isMiniOrb, setIsMiniOrb] = useState(false);
   const [draft, setDraft] = useState('');
   const [orbPos, setOrbPos] = useState<{ x: number; y: number } | null>(null);
+  const [barSwipeOffset, setBarSwipeOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const barGestureRef = useRef<{
+    id: number;
+    startX: number;
+    startY: number;
+    moved: boolean;
+  } | null>(null);
   const dragRef = useRef<{
     id: number;
     startX: number;
@@ -112,6 +119,7 @@ export const AssistOverlay: React.FC<AssistOverlayProps> = ({
     if (!open) {
       setIsMiniOrb(false);
       setShowTextInput(false);
+      setBarSwipeOffset({ x: 0, y: 0 });
     }
   }, [open]);
 
@@ -343,9 +351,54 @@ export const AssistOverlay: React.FC<AssistOverlayProps> = ({
           </div>
         </div>
 
-        {/* Dynamic State- & Appearance-Reactive Blur-Glass Pill */}
-        <div className="relative">
-          {/* Outer diffused glowing aura */}
+        {/* Dynamic State- & Appearance-Reactive Frosted Glass Pill (Swipe L/R -> Orb, Swipe Up -> Full App) */}
+        <div
+          className="relative touch-pan-y select-none transition-transform duration-150 ease-out"
+          style={{
+            transform: `translate3d(${barSwipeOffset.x}px, ${barSwipeOffset.y}px, 0) scale(${
+              Math.abs(barSwipeOffset.x) > 12 || Math.abs(barSwipeOffset.y) > 12 ? 0.97 : 1
+            })`,
+          }}
+          onPointerDown={(e) => {
+            if ((e.target as HTMLElement)?.closest('input')) return;
+            barGestureRef.current = {
+              id: e.pointerId,
+              startX: e.clientX,
+              startY: e.clientY,
+              moved: false,
+            };
+          }}
+          onPointerMove={(e) => {
+            const g = barGestureRef.current;
+            if (!g || g.id !== e.pointerId) return;
+            const dx = e.clientX - g.startX;
+            const dy = e.clientY - g.startY;
+            if (Math.abs(dx) > 10 || Math.abs(dy) > 10) g.moved = true;
+            if (!g.moved) return;
+            setBarSwipeOffset({
+              x: Math.max(-72, Math.min(72, dx * 0.55)),
+              y: Math.max(-68, Math.min(18, dy * 0.55)),
+            });
+          }}
+          onPointerUp={(e) => {
+            const g = barGestureRef.current;
+            barGestureRef.current = null;
+            setBarSwipeOffset({ x: 0, y: 0 });
+            if (!g || g.id !== e.pointerId) return;
+            const dx = e.clientX - g.startX;
+            const dy = e.clientY - g.startY;
+            if (Math.abs(dx) >= 56 && Math.abs(dx) > Math.abs(dy)) {
+              setIsMiniOrb(true);
+            } else if (dy <= -56 && Math.abs(dy) > Math.abs(dx)) {
+              onExpandFullApp();
+            }
+          }}
+          onPointerCancel={() => {
+            barGestureRef.current = null;
+            setBarSwipeOffset({ x: 0, y: 0 });
+          }}
+        >
+          {/* Seamless perimeter edge-glow halo hugging the pill */}
           <div
             className={`xenosh-rainbow-halo ${active ? 'xenosh-rainbow-halo-active' : ''}`}
             aria-hidden="true"
@@ -357,7 +410,7 @@ export const AssistOverlay: React.FC<AssistOverlayProps> = ({
             />
           </div>
 
-          {/* Crisp 2px rotating border rim wrapping the frosted glass pill */}
+          {/* Crisp 1.5px glowing glass rim */}
           <div className="xenosh-rainbow-shell">
             <div
               className={`xenosh-rainbow-conic ${auraVariantClass} ${
@@ -366,7 +419,7 @@ export const AssistOverlay: React.FC<AssistOverlayProps> = ({
               aria-hidden="true"
             />
 
-            {/* Frosted dark translucent blur-glass capsule body */}
+            {/* Transparent frosted blur-glass capsule body matching app interior */}
             <div className="xenosh-blur-pill px-3.5 pt-2 pb-2.5">
               {/* Centered top grab handle (tap/click to shrink into floating orb!) */}
               <button

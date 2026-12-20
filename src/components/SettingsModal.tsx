@@ -39,6 +39,8 @@ import {
 import {
   DEFAULT_BOY_VOICE_URI,
   DEFAULT_GIRL_VOICE_URI,
+  STUDIO_BOY_VOICES,
+  STUDIO_GIRL_VOICES,
   getStudioVoiceShortName,
 } from '../utils/studioVoices.ts';
 import {
@@ -428,164 +430,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     [isOnline, testProvidersLive]
   );
 
-  // ElevenLabs API Key & Live Discovered Voices State (key is never stored in localStorage)
-  interface ElevenVoiceItem {
-    voiceId: string;
-    uri: string;
-    name: string;
-    gender: 'male' | 'female';
-    accent: string;
-    description: string;
-    isHindiFriendly: boolean;
-  }
-  const [elevenKeyInput, setElevenKeyInput] = useState('');
-  const [showElevenKey, setShowElevenKey] = useState(false);
-  const [elevenConfigured, setElevenConfigured] = useState(false);
-  const [elevenVerified, setElevenVerified] = useState(false);
-  const [elevenMaskedKey, setElevenMaskedKey] = useState<string | null>(null);
-  const [elevenSource, setElevenSource] = useState<'env' | 'vault' | null>(null);
-  const [elevenGirlVoices, setElevenGirlVoices] = useState<ElevenVoiceItem[]>([]);
-  const [elevenBoyVoices, setElevenBoyVoices] = useState<ElevenVoiceItem[]>([]);
-  const [elevenRecGirlId, setElevenRecGirlId] = useState<string | null>(null);
-  const [elevenRecBoyId, setElevenRecBoyId] = useState<string | null>(null);
-  const [elevenLoading, setElevenLoading] = useState(false);
-  const [elevenSaving, setElevenSaving] = useState(false);
-  const [elevenError, setElevenError] = useState<string | null>(null);
-  const [elevenNotice, setElevenNotice] = useState<string | null>(null);
-
-  // Stable ref for commitPatch so ElevenLabs hooks stay above `if (!isOpen) return null;`
-  const commitPatchRef = useRef<(patch: Partial<UserSettings>) => void>(() => {});
-
-  const applyElevenStatusPayload = useCallback(
-    (data: any, autoPickDefaults = false) => {
-      setElevenConfigured(Boolean(data?.configured));
-      setElevenVerified(Boolean(data?.verified));
-      setElevenMaskedKey(data?.maskedKey || null);
-      setElevenSource(data?.source || null);
-      const girls: ElevenVoiceItem[] = Array.isArray(data?.voices?.girl) ? data.voices.girl : [];
-      const boys: ElevenVoiceItem[] = Array.isArray(data?.voices?.boy) ? data.voices.boy : [];
-      setElevenGirlVoices(girls);
-      setElevenBoyVoices(boys);
-      setElevenRecGirlId(data?.recommendedGirlVoiceId || girls[0]?.voiceId || null);
-      setElevenRecBoyId(data?.recommendedBoyVoiceId || boys[0]?.voiceId || null);
-      setElevenError(data?.error || null);
-
-      if (autoPickDefaults && data?.verified) {
-        const bestGirlUri = data?.recommendedGirlVoiceId
-          ? `elevenlabs:${data.recommendedGirlVoiceId}`
-          : girls[0]?.uri;
-        const bestBoyUri = data?.recommendedBoyVoiceId
-          ? `elevenlabs:${data.recommendedBoyVoiceId}`
-          : boys[0]?.uri;
-        const patch: Partial<UserSettings> = {};
-        if (bestGirlUri) patch.femaleVoiceURI = bestGirlUri;
-        if (bestBoyUri) patch.maleVoiceURI = bestBoyUri;
-        if (bestGirlUri) {
-          patch.activeCharacter = 'jarvis-female';
-          patch.voiceURI = bestGirlUri;
-          patch.selectedVoiceId = bestGirlUri;
-        }
-        if (Object.keys(patch).length > 0) {
-          commitPatchRef.current(patch);
-        }
-      }
-    },
-    []
-  );
-
-  const fetchElevenLabsStatus = useCallback(
-    async (refresh = false) => {
-      if (!isOnline) return;
-      setElevenLoading(true);
-      setElevenError(null);
-      try {
-        const headers = await getAuthHeaders();
-        const res = await fetch(apiUrl(`/api/tts/status${refresh ? '?refresh=1' : ''}`), { headers });
-        if (res.ok) {
-          const data = await res.json();
-          applyElevenStatusPayload(data, false);
-        }
-      } catch {
-        setElevenError('Could not check ElevenLabs status.');
-      } finally {
-        setElevenLoading(false);
-      }
-    },
-    [isOnline, applyElevenStatusPayload]
-  );
-
-  useEffect(() => {
-    if (isOpen && page === 'voice') {
-      void fetchElevenLabsStatus(false);
-    }
-  }, [isOpen, page, fetchElevenLabsStatus]);
-
-  const handleSaveElevenKey = useCallback(async () => {
-    const trimmed = elevenKeyInput.trim();
-    if (!trimmed) {
-      setElevenError('Pehle apna ElevenLabs API key paste karein.');
-      return;
-    }
-    setElevenSaving(true);
-    setElevenError(null);
-    setElevenNotice(null);
-    try {
-      const headers = await getAuthHeaders();
-      const res = await fetch(apiUrl('/api/tts/config'), {
-        method: 'POST',
-        headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ apiKey: trimmed }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data?.success) {
-        setElevenError(data?.error || 'ElevenLabs key verify nahi ho saka.');
-        return;
-      }
-      setElevenKeyInput('');
-      setShowElevenKey(false);
-      applyElevenStatusPayload(data, true);
-      const pickedGirl = data?.voices?.girl?.[0]?.name;
-      setElevenNotice(
-        pickedGirl
-          ? `Connected! Best Girl voice "${pickedGirl}" select kar di gayi hai.`
-          : 'ElevenLabs API key verified aur connect ho gaya!'
-      );
-    } catch {
-      setElevenError('Server se connect nahi ho saka. Dobara try karein.');
-    } finally {
-      setElevenSaving(false);
-    }
-  }, [elevenKeyInput, applyElevenStatusPayload]);
-
-  const handleRemoveElevenKey = useCallback(async () => {
-    setElevenSaving(true);
-    setElevenError(null);
-    setElevenNotice(null);
-    try {
-      const headers = await getAuthHeaders();
-      const res = await fetch(apiUrl('/api/tts/config'), {
-        method: 'DELETE',
-        headers,
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setElevenError(data?.error || 'Key remove nahi ho saka.');
-        return;
-      }
-      setElevenNotice('ElevenLabs API key aur voice cache clear kar diya gaya.');
-      commitPatchRef.current({
-        femaleVoiceURI: DEFAULT_GIRL_VOICE_URI,
-        maleVoiceURI: DEFAULT_BOY_VOICE_URI,
-        voiceURI: DEFAULT_GIRL_VOICE_URI,
-        selectedVoiceId: DEFAULT_GIRL_VOICE_URI,
-      });
-      await fetchElevenLabsStatus(true);
-    } catch {
-      setElevenError('Key remove karne mein dikkat aayi.');
-    } finally {
-      setElevenSaving(false);
-    }
-  }, [fetchElevenLabsStatus]);
 
   useEffect(() => {
     if (isOpen && page === 'intelligence') {
@@ -601,7 +445,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setDraft(next);
     onSaveSettings(next);
   };
-  commitPatchRef.current = commitPatch;
 
   if (!isOpen) return null;
 
@@ -1550,228 +1393,97 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </div>
 
-              {/* ElevenLabs API Key Setup Card (Server-side AES-256-GCM Encrypted) */}
-              <div className="nova-settings-card rounded-[26px] p-4 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-black/[0.06] dark:bg-white/[0.08]">
-                      <KeyRound className="h-4 w-4 text-[#18181B] dark:text-white" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-[13.5px] font-semibold text-[#18181B] dark:text-white truncate">
-                        ElevenLabs Voice API
-                      </div>
-                      <div className="text-[11px] text-[#71717A] dark:text-[#9CA3AF] truncate">
-                        {elevenConfigured
-                          ? elevenVerified
-                            ? `Connected (${elevenMaskedKey || 'saved'}${elevenSource === 'env' ? ' · Secret' : ''})`
-                            : `Key saved (${elevenMaskedKey || 'saved'}) · Verification needed`
-                          : 'Not connected · Using device voice'}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span
-                      className={`h-2.5 w-2.5 rounded-full ${
-                        elevenConfigured && elevenVerified
-                          ? 'bg-emerald-500'
-                          : elevenConfigured
-                          ? 'bg-rose-500'
-                          : 'bg-zinc-400'
-                      }`}
-                    />
-                    {elevenConfigured && (
-                      <button
-                        type="button"
-                        onClick={() => void fetchElevenLabsStatus(true)}
-                        disabled={elevenLoading}
-                        className="rounded-xl p-1.5 text-[#52525B] dark:text-[#A1A1AA] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] cursor-pointer"
-                        title="Refresh ElevenLabs Voices"
-                      >
-                        <RefreshCw className={`h-3.5 w-3.5 ${elevenLoading ? 'animate-spin' : ''}`} />
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <div className="relative flex-1">
-                    <input
-                      type={showElevenKey ? 'text' : 'password'}
-                      value={elevenKeyInput}
-                      onChange={(e) => setElevenKeyInput(e.target.value)}
-                      placeholder={
-                        elevenConfigured
-                          ? 'Enter new ElevenLabs key to replace'
-                          : 'Paste ElevenLabs API key (sk_...)'
-                      }
-                      autoComplete="off"
-                      spellCheck={false}
-                      className="w-full rounded-2xl bg-black/[0.05] dark:bg-white/[0.07] px-3.5 py-2.5 pr-9 text-xs text-[#18181B] dark:text-white placeholder:text-[#71717A] outline-none focus:ring-2 focus:ring-[var(--nova-accent)]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowElevenKey((s) => !s)}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#71717A] hover:text-[#18181B] dark:hover:text-white cursor-pointer"
-                      aria-label="Toggle API key visibility"
-                    >
-                      {showElevenKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                    </button>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleSaveElevenKey()}
-                    disabled={elevenSaving || !elevenKeyInput.trim()}
-                    className="nova-accent-bg shrink-0 rounded-2xl px-4 py-2.5 text-xs font-semibold cursor-pointer disabled:opacity-50"
-                  >
-                    {elevenSaving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Save'}
-                  </button>
-                </div>
-
-                <div className="flex items-center justify-between gap-2 text-[11px] text-[#71717A] dark:text-[#9CA3AF]">
-                  <span>
-                    Stored encrypted on server only (never in browser).
-                  </span>
-                  {elevenConfigured && elevenSource === 'vault' && (
-                    <button
-                      type="button"
-                      onClick={() => void handleRemoveElevenKey()}
-                      disabled={elevenSaving}
-                      className="text-rose-500 hover:text-rose-400 font-medium cursor-pointer shrink-0"
-                    >
-                      Remove Key
-                    </button>
-                  )}
-                </div>
-
-                {elevenError && (
-                  <div className="flex items-start gap-2 rounded-2xl bg-rose-500/10 px-3 py-2 text-[11.5px] text-rose-600 dark:text-rose-300">
-                    <AlertCircle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
-                    <span>{elevenError}</span>
-                  </div>
-                )}
-                {elevenNotice && (
-                  <div className="flex items-start gap-2 rounded-2xl bg-emerald-500/10 px-3 py-2 text-[11.5px] text-emerald-700 dark:text-emerald-300">
-                    <Check className="h-3.5 w-3.5 mt-0.5 shrink-0" />
-                    <span>{elevenNotice}</span>
-                  </div>
-                )}
-              </div>
-
-              {/* Discovered ElevenLabs Voices, Model Tone & Speed */}
+              {/* Built-in Zero-Key Real Indian Neural Voices */}
               <div className="nova-settings-card rounded-[26px] p-4 space-y-4">
-                {elevenGirlVoices.length > 0 && (
-                  <div className="space-y-2.5">
-                    <div className="text-xs font-medium text-[#71717A] dark:text-[#9CA3AF]">
-                      Girl Voices (Ladki · From Your ElevenLabs)
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                      {elevenGirlVoices.slice(0, 9).map((v) => {
-                        const activeUri =
-                          (draft.activeCharacter || 'jarvis-female') === 'jarvis-female'
-                            ? draft.femaleVoiceURI || draft.voiceURI || DEFAULT_GIRL_VOICE_URI
-                            : '';
-                        const selected =
-                          (draft.activeCharacter || 'jarvis-female') === 'jarvis-female' &&
-                          (activeUri === v.uri ||
-                            (activeUri === DEFAULT_GIRL_VOICE_URI && v.voiceId === elevenRecGirlId));
-                        return (
-                          <button
-                            key={v.voiceId}
-                            type="button"
-                            onClick={() =>
-                              commitPatch({
-                                activeCharacter: 'jarvis-female',
-                                voiceURI: v.uri,
-                                selectedVoiceId: v.uri,
-                                femaleVoiceURI: v.uri,
-                              })
-                            }
-                            className={`rounded-2xl px-2.5 py-2.5 text-center cursor-pointer transition-all ${
-                              selected
-                                ? 'nova-settings-tile-active'
-                                : 'nova-settings-tile text-[#3F3F46] dark:text-[#E4E4E7]'
-                            }`}
-                          >
-                            <div className="text-xs font-semibold leading-tight truncate">{v.name}</div>
-                            <div className="text-[10px] opacity-70 mt-0.5 leading-tight truncate">
-                              {v.voiceId === elevenRecGirlId
-                                ? 'Best Girl'
-                                : v.isHindiFriendly
-                                ? 'Hindi Ready'
-                                : v.accent}
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
+                <div className="space-y-2.5">
+                  <div className="text-xs font-medium text-[#71717A] dark:text-[#9CA3AF]">
+                    Girl Voices (AI Studio · Hindi / Hinglish)
                   </div>
-                )}
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {STUDIO_GIRL_VOICES.map((v) => {
+                      const activeUri =
+                        (draft.activeCharacter || 'jarvis-female') === 'jarvis-female'
+                          ? draft.femaleVoiceURI || draft.voiceURI || DEFAULT_GIRL_VOICE_URI
+                          : '';
+                      const selected =
+                        (draft.activeCharacter || 'jarvis-female') === 'jarvis-female' &&
+                        activeUri === v.uri;
+                      return (
+                        <button
+                          key={v.uri}
+                          type="button"
+                          onClick={() =>
+                            commitPatch({
+                              activeCharacter: 'jarvis-female',
+                              voiceURI: v.uri,
+                              selectedVoiceId: v.uri,
+                              femaleVoiceURI: v.uri,
+                            })
+                          }
+                          className={`rounded-2xl px-2.5 py-2.5 text-center cursor-pointer transition-all ${
+                            selected
+                              ? 'nova-settings-tile-active'
+                              : 'nova-settings-tile text-[#3F3F46] dark:text-[#E4E4E7]'
+                          }`}
+                        >
+                          <div className="text-xs font-semibold leading-tight truncate">{v.shortName}</div>
+                          <div className="text-[10px] opacity-70 mt-0.5 leading-tight truncate">
+                            {v.tag}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
 
-                {elevenBoyVoices.length > 0 && (
-                  <div className="space-y-2.5">
-                    <div className="text-xs font-medium text-[#71717A] dark:text-[#9CA3AF]">
-                      Boy Voices (Ladka · From Your ElevenLabs)
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                      {elevenBoyVoices.slice(0, 9).map((v) => {
-                        const activeUri =
-                          draft.activeCharacter === 'jarvis-male'
-                            ? draft.maleVoiceURI || draft.voiceURI || DEFAULT_BOY_VOICE_URI
-                            : '';
-                        const selected =
-                          draft.activeCharacter === 'jarvis-male' &&
-                          (activeUri === v.uri ||
-                            (activeUri === DEFAULT_BOY_VOICE_URI && v.voiceId === elevenRecBoyId));
-                        return (
-                          <button
-                            key={v.voiceId}
-                            type="button"
-                            onClick={() =>
-                              commitPatch({
-                                activeCharacter: 'jarvis-male',
-                                voiceURI: v.uri,
-                                selectedVoiceId: v.uri,
-                                maleVoiceURI: v.uri,
-                              })
-                            }
-                            className={`rounded-2xl px-2.5 py-2.5 text-center cursor-pointer transition-all ${
-                              selected
-                                ? 'nova-settings-tile-active'
-                                : 'nova-settings-tile text-[#3F3F46] dark:text-[#E4E4E7]'
-                            }`}
-                          >
-                            <div className="text-xs font-semibold leading-tight truncate">{v.name}</div>
-                            <div className="text-[10px] opacity-70 mt-0.5 leading-tight truncate">
-                              {v.voiceId === elevenRecBoyId
-                                ? 'Best Boy'
-                                : v.isHindiFriendly
-                                ? 'Hindi Ready'
-                                : v.accent}
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
+                <div className="space-y-2.5">
+                  <div className="text-xs font-medium text-[#71717A] dark:text-[#9CA3AF]">
+                    Boy Voices (AI Studio · Hindi / Hinglish)
                   </div>
-                )}
-
-                {elevenGirlVoices.length === 0 && elevenBoyVoices.length === 0 && (
-                  <div className="rounded-2xl bg-black/[0.03] dark:bg-white/[0.04] px-3.5 py-3 text-xs text-[#71717A] dark:text-[#9CA3AF]">
-                    {elevenLoading
-                      ? 'Loading voices from ElevenLabs...'
-                      : 'Upar apna ElevenLabs API key save karein — app automatically aapke account ki best Girl aur Boy voices yahan dikha dega.'}
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {STUDIO_BOY_VOICES.map((v) => {
+                      const activeUri =
+                        draft.activeCharacter === 'jarvis-male'
+                          ? draft.maleVoiceURI || draft.voiceURI || DEFAULT_BOY_VOICE_URI
+                          : '';
+                      const selected =
+                        draft.activeCharacter === 'jarvis-male' && activeUri === v.uri;
+                      return (
+                        <button
+                          key={v.uri}
+                          type="button"
+                          onClick={() =>
+                            commitPatch({
+                              activeCharacter: 'jarvis-male',
+                              voiceURI: v.uri,
+                              selectedVoiceId: v.uri,
+                              maleVoiceURI: v.uri,
+                            })
+                          }
+                          className={`rounded-2xl px-2.5 py-2.5 text-center cursor-pointer transition-all ${
+                            selected
+                              ? 'nova-settings-tile-active'
+                              : 'nova-settings-tile text-[#3F3F46] dark:text-[#E4E4E7]'
+                          }`}
+                        >
+                          <div className="text-xs font-semibold leading-tight truncate">{v.shortName}</div>
+                          <div className="text-[10px] opacity-70 mt-0.5 leading-tight truncate">
+                            {v.tag}
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
-                )}
+                </div>
 
                 <div className="space-y-2">
                   <div className="text-xs font-medium text-[#71717A] dark:text-[#9CA3AF]">
-                    Voice Model
+                    Voice Tone
                   </div>
                   <div className="grid grid-cols-3 gap-2">
                     {(
                       [
-                        { id: 'nova-studio', label: 'Flash Fast' },
+                        { id: 'nova-studio', label: 'Natural' },
                         { id: 'nova-expressive', label: 'Expressive' },
                         { id: 'nova-calm', label: 'Calm Soft' },
                       ] as Array<{ id: VoiceTonePreset; label: string }>
@@ -1792,23 +1504,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
 
-                {/* Speed Slider */}
-                <div className="space-y-1.5">
-                  <div className="flex justify-between text-xs">
-                    <span className="text-[#52525B] dark:text-[#A1A1AA]">Speaking Speed</span>
-                    <span className="font-medium text-[#18181B] dark:text-white">
-                      {Number(draft.voiceRate || 1).toFixed(2)}x
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min="0.75"
-                    max="1.2"
-                    step="0.05"
-                    value={Math.max(0.75, Math.min(1.2, Number(draft.voiceRate || 1)))}
-                    onChange={(e) => commitPatch({ voiceRate: parseFloat(e.target.value) })}
-                    className="w-full accent-[var(--nova-accent)] cursor-pointer"
-                  />
+                <div className="flex items-center justify-between rounded-2xl px-3.5 py-2.5 nova-settings-tile text-xs">
+                  <span className="text-[#52525B] dark:text-[#A1A1AA]">Playback Mode</span>
+                  <span className="font-medium text-[#18181B] dark:text-white">
+                    Native 1.0x · Pure Gemini TTS
+                  </span>
                 </div>
 
                 {(() => {
@@ -1816,16 +1516,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   const activeUri = isMale
                     ? draft.maleVoiceURI || DEFAULT_BOY_VOICE_URI
                     : draft.femaleVoiceURI || DEFAULT_GIRL_VOICE_URI;
-                  const discoveredMatch = (isMale ? elevenBoyVoices : elevenGirlVoices).find(
-                    (v) => v.uri === activeUri
+                  const activeName = getStudioVoiceShortName(
+                    isMale ? 'jarvis-male' : 'jarvis-female',
+                    activeUri
                   );
-                  const activeName =
-                    discoveredMatch?.name ||
-                    (isMale ? elevenBoyVoices[0]?.name : elevenGirlVoices[0]?.name) ||
-                    getStudioVoiceShortName(
-                      isMale ? 'jarvis-male' : 'jarvis-female',
-                      activeUri
-                    );
                   return (
                     <button
                       type="button"

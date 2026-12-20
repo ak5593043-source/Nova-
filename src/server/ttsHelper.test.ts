@@ -7,9 +7,9 @@ import {
   splitSpeechIntoChunks,
 } from './ttsHelper.ts';
 import {
-  isValidElevenLabsVoiceId,
-  extractElevenLabsVoiceId,
-} from './elevenLabsService.ts';
+  resolveNovaVoicePreset,
+  getNovaVoiceCatalog,
+} from './neuralTtsService.ts';
 import {
   setUserProviderKey,
   getUserProviderKey,
@@ -53,7 +53,7 @@ test('detectSpeechLanguage identifies Hindi, Hinglish, and English accurately', 
 test('splitSpeechIntoChunks preserves long replies completely without truncation', () => {
   const parts = Array.from(
     { length: 40 },
-    (_, i) => `Section ${i + 1}: This is a detailed long explanation sentence for ElevenLabs voice output.`
+    (_, i) => `Section ${i + 1}: This is a detailed long explanation sentence for Neural TTS voice output.`
   );
   parts.push('Final ending sentence guaranteed spoken.');
   const longText = parts.join(' ');
@@ -67,22 +67,29 @@ test('splitSpeechIntoChunks preserves long replies completely without truncation
   assert.ok(combined.includes('Final ending sentence guaranteed spoken.'));
 });
 
-test('ElevenLabs voice ID validation rejects path traversal and accepts valid IDs', () => {
-  assert.equal(isValidElevenLabsVoiceId('EXAVITQu4vr4xnSDxMaL'), true);
-  assert.equal(isValidElevenLabsVoiceId('../../etc/passwd'), false);
-  assert.equal(isValidElevenLabsVoiceId('short'), false);
-  assert.equal(extractElevenLabsVoiceId('elevenlabs:EXAVITQu4vr4xnSDxMaL'), 'EXAVITQu4vr4xnSDxMaL');
-  assert.equal(extractElevenLabsVoiceId('elevenlabs:../../bad'), null);
+test('AI Studio voice preset resolution returns Zoya and Arjun defaults safely', () => {
+  const catalog = getNovaVoiceCatalog();
+  assert.equal(catalog.recommendedGirlVoiceId, 'gemini-kore');
+  assert.equal(catalog.recommendedBoyVoiceId, 'gemini-puck');
+  assert.equal(catalog.girl.length, 8);
+  assert.equal(catalog.boy.length, 4);
+  assert.equal(resolveNovaVoicePreset('nova:gemini-kore', 'female').engineVoice, 'Kore');
+  assert.equal(resolveNovaVoicePreset('nova:gemini-aoede', 'female').engineVoice, 'Aoede');
+  assert.equal(resolveNovaVoicePreset('nova:gemini-leda', 'female').engineVoice, 'Leda');
+  assert.equal(resolveNovaVoicePreset('nova:gemini-puck', 'male').engineVoice, 'Puck');
+  assert.equal(resolveNovaVoicePreset('../../etc/passwd', 'female').voiceId, 'gemini-kore');
+  assert.equal(resolveNovaVoicePreset('nova:swara', 'female').voiceId, 'gemini-kore');
+  assert.equal(resolveNovaVoicePreset('nova:madhur', 'male').voiceId, 'gemini-puck');
 });
 
-test('Encrypted key vault stores, masks, scrubs, and removes ElevenLabs keys per account', () => {
-  const fakeKey = 'sk_test_fake_elevenlabs_key_1234567890';
-  const saved = setUserProviderKey('elevenlabs', fakeKey, 'user:test_el');
+test('Encrypted key vault stores, masks, scrubs, and removes provider keys per account', () => {
+  const fakeKey = 'gsk_test_fake_groq_key_1234567890';
+  const saved = setUserProviderKey('groq', fakeKey, 'user:test_vault');
   assert.equal(saved.maskedKey, '••••7890');
-  assert.equal(getUserProviderKey('elevenlabs', 'user:test_el'), fakeKey);
-  assert.equal(getUserProviderKey('elevenlabs', 'user:other'), null);
-  assert.equal(getUserProviderKeyMeta('elevenlabs', 'user:test_el').hasUserKey, true);
-  assert.equal(scrubSecretsFromText(`Error with ${fakeKey}`, 'user:test_el').includes(fakeKey), false);
-  assert.equal(removeUserProviderKey('elevenlabs', 'user:test_el'), true);
-  assert.equal(getUserProviderKey('elevenlabs', 'user:test_el'), null);
+  assert.equal(getUserProviderKey('groq', 'user:test_vault'), fakeKey);
+  assert.equal(getUserProviderKey('groq', 'user:other'), null);
+  assert.equal(getUserProviderKeyMeta('groq', 'user:test_vault').hasUserKey, true);
+  assert.equal(scrubSecretsFromText(`Error with ${fakeKey}`, 'user:test_vault').includes(fakeKey), false);
+  assert.equal(removeUserProviderKey('groq', 'user:test_vault'), true);
+  assert.equal(getUserProviderKey('groq', 'user:test_vault'), null);
 });

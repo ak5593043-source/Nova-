@@ -47,6 +47,8 @@ class NovaWebBridge(
     private val onStopAgentTask: () -> Unit,
     private val onConfirmAgentAction: (Boolean) -> Unit,
     private val onGetAgentStatus: () -> String,
+    private val onIsPhoneSilent: () -> Boolean = { false },
+    private val onSetPreferredVoice: (String, String) -> Unit = { _, _ -> },
 ) {
     @JavascriptInterface
     fun startGoogleSignIn() {
@@ -251,6 +253,16 @@ class NovaWebBridge(
     @JavascriptInterface
     fun getAgentStatus(): String {
         return onGetAgentStatus()
+    }
+
+    @JavascriptInterface
+    fun isPhoneSilent(): Boolean {
+        return onIsPhoneSilent()
+    }
+
+    @JavascriptInterface
+    fun setPreferredVoice(voiceUri: String, characterId: String) {
+        onSetPreferredVoice(voiceUri, characterId)
     }
 
     @JavascriptInterface

@@ -8,8 +8,8 @@ test('applyLocalVoicePrecision repairs common phonetic Hinglish/tech ASR slips a
     'NOVA ka auto voice precision on karo aur Firebase login thik karo'
   );
   assert.equal(
-    applyLocalVoicePrecision('haan haan haan 11 lab se tara voice connect karo'),
-    'haan ElevenLabs se tara voice connect karo'
+    applyLocalVoicePrecision('haan haan haan get hub pe watsapp code push karo'),
+    'haan GitHub pe WhatsApp code push karo'
   );
   assert.equal(
     applyLocalVoicePrecision('keybord khule to chat bar upar aaye'),

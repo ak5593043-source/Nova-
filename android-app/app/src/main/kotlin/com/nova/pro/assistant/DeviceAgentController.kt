@@ -53,7 +53,7 @@ object DeviceAgentController {
     private const val MAX_SSE_RETRIES = 2
 
     private val CLIENT_EXTERNAL_RISK_REGEX = Regex(
-        "\\b(send|post|publish|comment|reply|share|repost|retweet|tweet|submit|dm|message|pay|buy|order|purchase|checkout|transfer|send\\s*money|delete|uninstall|deactivate|remove\\s*account|upload|confirm\\s*order|place\\s*order)\\b|भेज|पोस्ट|कमेंट|शेयर|पेमेंट|डिलीट|खरीद",
+        "\\b(send|post|publish|comment|reply|share|repost|retweet|tweet|submit|pay|buy|order|purchase|checkout|transfer|send\\s*money|delete|uninstall|deactivate|remove\\s*account|upload|confirm\\s*order|place\\s*order|send\\s*message|send\\s*dm)\\b|भेज|पोस्ट|कमेंट|शेयर|पेमेंट|डिलीट|खरीद",
         RegexOption.IGNORE_CASE
     )
 
@@ -215,7 +215,15 @@ object DeviceAgentController {
                         "Xenosh Agent · Step $stepNum",
                         "Observing screen for: $cleanGoal"
                     )
-                    val beforeState = observeSvc.captureCompactScreenState()
+                    var beforeState = observeSvc.captureCompactScreenState()
+                    // Cold-start guard: if an app just launched and only 0-1 nodes rendered yet, wait & re-observe once
+                    if (beforeState.optJSONArray("nodes")?.length() ?: 0 <= 1 &&
+                        beforeState.optString("blockedReason", "").isBlank()
+                    ) {
+                        delay(850L)
+                        if (stoppedFlag.get() || !isActive) break
+                        beforeState = observeSvc.captureCompactScreenState()
+                    }
                     val blockedReason = beforeState.optString("blockedReason", "")
                     if (blockedReason.isNotBlank()) {
                         stepsArray.put(makeStepObj(stepNum, "observe", "security_gate", blockedReason, "error"))
@@ -357,10 +365,10 @@ object DeviceAgentController {
                     emitState("running", "act", cleanGoal, "Step $stepNum: $reasoning", stepsArray)
                     val (ok, detail) = executeTool(appCtx, actSvc, tool, args)
 
-                    // Brief settle delay for animations/transitions
-                    val waitMs = if (tool == "launch_app") 1150L else if (tool == "wait") {
-                        args.optLong("ms", 700L).coerceIn(250L, 2500L)
-                    } else 520L
+                    // Brief settle delay for animations/transitions (longer for cold-start app launches like WhatsApp)
+                    val waitMs = if (tool == "launch_app") 1850L else if (tool == "wait") {
+                        args.optLong("ms", 750L).coerceIn(250L, 2500L)
+                    } else 680L
                     delay(waitMs)
 
                     awaitIfPaused()
@@ -443,6 +451,7 @@ object DeviceAgentController {
                     }
                     if (resolvedPkg.isBlank()) return false to "Unknown app: $appName"
                     val launch = context.packageManager.getLaunchIntentForPackage(resolvedPkg)
+                        ?: if (resolvedPkg == "com.whatsapp") context.packageManager.getLaunchIntentForPackage("com.whatsapp.w4b") else null
                         ?: return false to "$appName is not installed."
                     launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     context.startActivity(launch)

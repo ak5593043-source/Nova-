@@ -3,6 +3,8 @@ package com.nova.pro.assistant
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.app.KeyguardManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Path
@@ -271,13 +273,39 @@ class XenoshAccessibilityService : AccessibilityService() {
                 text.isNotEmpty() || desc.isNotEmpty() || clickable || editable || scrollable || checkable
             )
 
+            // Synthesize child text labels onto empty clickable rows (e.g., WhatsApp/Instagram chat items)
+            var effectiveText = text
+            if (effectiveText.isEmpty() && desc.isEmpty() && clickable && !editable && !isSensitive) {
+                val collected = mutableListOf<String>()
+                fun collectChildText(n: AccessibilityNodeInfo?, lvl: Int) {
+                    if (n == null || lvl > 2 || collected.size >= 3) return
+                    val ct = try {
+                        n.text?.toString()?.replace(Regex("[\\r\\n\\t]+"), " ")?.trim().orEmpty()
+                    } catch (_: Exception) { "" }
+                    if (ct.isNotEmpty() && !n.isPassword) {
+                        collected.add(ct.take(36))
+                    }
+                    val cc = try { n.childCount } catch (_: Exception) { 0 }
+                    for (j in 0 until minOf(cc, 6)) {
+                        collectChildText(try { n.getChild(j) } catch (_: Exception) { null }, lvl + 1)
+                    }
+                }
+                val cc = try { node.childCount } catch (_: Exception) { 0 }
+                for (j in 0 until minOf(cc, 6)) {
+                    collectChildText(try { node.getChild(j) } catch (_: Exception) { null }, 1)
+                }
+                if (collected.isNotEmpty()) {
+                    effectiveText = collected.joinToString(" · ").take(MAX_TEXT_LEN)
+                }
+            }
+
             if (meaningful) {
                 val id = nextId++
                 nodeRefMap[id] = node
                 val obj = JSONObject().apply {
                     put("id", id)
                     put("cls", try { node.className?.toString()?.substringAfterLast(".")?.take(36) } catch (_: Exception) { null } ?: "View")
-                    if (text.isNotEmpty()) put("text", text)
+                    if (effectiveText.isNotEmpty()) put("text", effectiveText)
                     if (desc.isNotEmpty()) put("desc", desc)
                     if (resId.isNotEmpty()) put("resId", resId)
                     put("bounds", JSONArray(listOf(bounds.left, bounds.top, bounds.right, bounds.bottom)))
@@ -429,7 +457,11 @@ class XenoshAccessibilityService : AccessibilityService() {
             return false to "Blocked: refusing to type into a password, PIN, or OTP field."
         }
         return try {
-            target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            // Focus + click first so Compose/WebView/WhatsApp inputs accept SET_TEXT reliably
+            if (!target.isFocused) {
+                target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            }
             if (clearFirst) {
                 val clearArgs = Bundle().apply {
                     putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
@@ -439,7 +471,21 @@ class XenoshAccessibilityService : AccessibilityService() {
             val args = Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
             }
-            val ok = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            var ok = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            if (!ok) {
+                // Fast clipboard paste fallback for custom editors that ignore ACTION_SET_TEXT
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                val previousClip = try { cm?.primaryClip } catch (_: Exception) { null }
+                try {
+                    cm?.setPrimaryClip(ClipData.newPlainText("Xenosh Input", text))
+                    target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                    ok = target.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+                } finally {
+                    if (previousClip != null) {
+                        try { cm?.setPrimaryClip(previousClip) } catch (_: Exception) {}
+                    }
+                }
+            }
             ok to if (ok) "Entered text into field" else "Could not enter text into field"
         } catch (_: Exception) {
             false to "Text field changed during typing."
@@ -504,15 +550,21 @@ class XenoshAccessibilityService : AccessibilityService() {
         }
         val needle = labelFallback?.trim()?.lowercase().orEmpty()
         if (needle.isNotEmpty()) {
+            var startsMatch: AccessibilityNodeInfo? = null
+            var containsMatch: AccessibilityNodeInfo? = null
             for (n in nodeRefMap.values) {
                 try {
                     val t = n.text?.toString()?.lowercase().orEmpty()
                     val d = n.contentDescription?.toString()?.lowercase().orEmpty()
-                    if (t == needle || d == needle || t.contains(needle) || d.contains(needle)) {
-                        return n
+                    if (t == needle || d == needle) return n
+                    if (startsMatch == null && (t.startsWith(needle) || d.startsWith(needle))) {
+                        startsMatch = n
+                    } else if (containsMatch == null && (t.contains(needle) || d.contains(needle))) {
+                        containsMatch = n
                     }
                 } catch (_: Exception) {}
             }
+            return startsMatch ?: containsMatch
         }
         return null
     }

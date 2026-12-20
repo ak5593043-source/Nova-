@@ -76,13 +76,12 @@ import {
   detectSpeechLanguage,
 } from './src/server/ttsHelper.ts';
 import {
-  resolveElevenLabsApiKey,
-  fetchElevenLabsVoices,
-  clearElevenLabsVoiceCache,
-  synthesizeElevenLabsSpeech,
-  extractElevenLabsVoiceId,
-  type ElevenLabsModelId,
-} from './src/server/elevenLabsService.ts';
+  clearTtsModelCooldowns,
+  resolveNovaVoicePreset,
+  getNovaVoiceCatalog,
+  synthesizeNovaSpeech,
+  mergeWavBuffers,
+} from './src/server/neuralTtsService.ts';
 import { runDailyToolsForQuery } from './src/server/dailyTools.ts';
 import {
   generatePdfBuffer,
@@ -289,10 +288,10 @@ app.post('/api/providers/config', async (req: Request, res: Response) => {
     accountId = requestAccount.accountId;
 
     const rawId = String(req.body?.providerId || '').trim().toLowerCase();
-    if (!isConfigurableProviderId(rawId) || rawId === 'elevenlabs') {
+    if (!isConfigurableProviderId(rawId)) {
       return res.status(400).json({
         success: false,
-        error: 'Invalid providerId. Supported chat providers: groq, gemini, mistral. Use /api/tts/config for ElevenLabs.',
+        error: 'Invalid providerId. Supported chat providers: groq, gemini, mistral.',
       });
     }
 
@@ -350,7 +349,7 @@ app.delete('/api/providers/config/:providerId', async (req: Request, res: Respon
     accountId = requestAccount.accountId;
 
     const rawId = String(req.params?.providerId || '').trim().toLowerCase();
-    if (!isConfigurableProviderId(rawId) || rawId === 'elevenlabs') {
+    if (!isConfigurableProviderId(rawId)) {
       return res.status(400).json({
         success: false,
         error: 'Invalid providerId.',
@@ -953,9 +952,8 @@ interface CachedTtsEntry {
   format: string;
   voice: string;
   gender: 'male' | 'female';
-  provider: 'elevenlabs';
+  provider: 'edge-neural' | 'gemini-tts';
   engineVoice: string;
-  modelId: ElevenLabsModelId;
   detectedLanguage: string;
   cachedAt: number;
 }
@@ -1001,211 +999,52 @@ function clearAccountTtsAudioCache(accountId?: string): number {
   return removed;
 }
 
-// ElevenLabs Voice Status & Discovered Girl/Boy Voices (never exposes raw API key)
-app.get('/api/tts/status', async (req: Request, res: Response) => {
-  const requestAccount = await resolveRequestAccountVerified(req);
-  const keyInfo = resolveElevenLabsApiKey(requestAccount.accountId);
-  if (!keyInfo) {
-    return res.json({
-      success: true,
-      configured: false,
-      provider: 'elevenlabs',
-      source: null,
-      maskedKey: null,
-      updatedAt: null,
-      voices: { girl: [], boy: [] },
-      recommendedGirlVoiceId: null,
-      recommendedBoyVoiceId: null,
-      cachedEntries: TTS_AUDIO_CACHE.size,
-    });
-  }
-
-  const refresh = req.query.refresh === '1';
-  const catalogResult = await fetchElevenLabsVoices(
-    keyInfo.apiKey,
-    requestAccount.accountId,
-    refresh
-  );
-
-  if (!catalogResult.ok) {
-    return res.json({
-      success: true,
-      configured: true,
-      verified: false,
-      provider: 'elevenlabs',
-      source: keyInfo.source,
-      maskedKey: keyInfo.maskedKey,
-      updatedAt: keyInfo.updatedAt,
-      error: catalogResult.message,
-      errorCode: catalogResult.code,
-      voices: { girl: [], boy: [] },
-      recommendedGirlVoiceId: null,
-      recommendedBoyVoiceId: null,
-      cachedEntries: TTS_AUDIO_CACHE.size,
-    });
-  }
-
+// Built-in Zero-Key Indian Neural Voice Status & Catalog
+app.get('/api/tts/status', (_req: Request, res: Response) => {
+  const catalog = getNovaVoiceCatalog();
   return res.json({
     success: true,
     configured: true,
     verified: true,
-    provider: 'elevenlabs',
-    source: keyInfo.source,
-    maskedKey: keyInfo.maskedKey,
-    updatedAt: keyInfo.updatedAt,
+    provider: 'neural',
+    source: 'builtin',
+    maskedKey: null,
+    updatedAt: null,
     voices: {
-      girl: catalogResult.catalog.girl,
-      boy: catalogResult.catalog.boy,
+      girl: catalog.girl,
+      boy: catalog.boy,
     },
-    recommendedGirlVoiceId: catalogResult.catalog.recommendedGirlVoiceId,
-    recommendedBoyVoiceId: catalogResult.catalog.recommendedBoyVoiceId,
+    recommendedGirlVoiceId: catalog.recommendedGirlVoiceId,
+    recommendedBoyVoiceId: catalog.recommendedBoyVoiceId,
     cachedEntries: TTS_AUDIO_CACHE.size,
   });
 });
 
-// Fetch live ElevenLabs voices for the current account
-app.get('/api/tts/voices', async (req: Request, res: Response) => {
-  const requestAccount = await resolveRequestAccountVerified(req);
-  const keyInfo = resolveElevenLabsApiKey(requestAccount.accountId);
-  if (!keyInfo) {
-    return res.status(400).json({
-      success: false,
-      error: 'ElevenLabs API key is not configured yet.',
-    });
-  }
-
-  const refresh = req.query.refresh === '1';
-  const catalogResult = await fetchElevenLabsVoices(
-    keyInfo.apiKey,
-    requestAccount.accountId,
-    refresh
-  );
-  if (!catalogResult.ok) {
-    return res.status(502).json({
-      success: false,
-      error: catalogResult.message,
-      errorCode: catalogResult.code,
-    });
-  }
-
+// Built-in Zero-Key Indian Neural Voices list
+app.get('/api/tts/voices', (_req: Request, res: Response) => {
+  const catalog = getNovaVoiceCatalog();
   return res.json({
     success: true,
     voices: {
-      girl: catalogResult.catalog.girl,
-      boy: catalogResult.catalog.boy,
+      girl: catalog.girl,
+      boy: catalog.boy,
     },
-    recommendedGirlVoiceId: catalogResult.catalog.recommendedGirlVoiceId,
-    recommendedBoyVoiceId: catalogResult.catalog.recommendedBoyVoiceId,
+    recommendedGirlVoiceId: catalog.recommendedGirlVoiceId,
+    recommendedBoyVoiceId: catalog.recommendedBoyVoiceId,
   });
-});
-
-// Save & verify ElevenLabs API Key (encrypted AES-256-GCM in server memory, never logged or returned)
-app.post('/api/tts/config', async (req: Request, res: Response) => {
-  let accountId = 'guest:local';
-  try {
-    const authz = await authorizeProviderConfigRequest(req);
-    if (!authz.allowed) {
-      return res.status(authz.status).json({ success: false, error: authz.error });
-    }
-    const requestAccount = authz.identity
-      ? {
-          accountId: `user:${authz.identity.uid}`,
-          uid: authz.identity.uid,
-          email: authz.identity.email,
-          isAuthenticated: true,
-        }
-      : await resolveRequestAccountVerified(req);
-    accountId = requestAccount.accountId;
-
-    const keyCheck = validateApiKeyInput(req.body?.apiKey);
-    if (!keyCheck.ok) {
-      return res.status(400).json({ success: false, error: keyCheck.error });
-    }
-
-    // Verify key directly with ElevenLabs BEFORE committing it to the encrypted vault
-    clearElevenLabsVoiceCache(accountId);
-    const catalogResult = await fetchElevenLabsVoices(keyCheck.key, accountId, true);
-    if (!catalogResult.ok) {
-      return res.status(catalogResult.code === 'invalid_key' ? 401 : 502).json({
-        success: false,
-        error: catalogResult.message,
-        errorCode: catalogResult.code,
-      });
-    }
-
-    const saved = setUserProviderKey('elevenlabs', keyCheck.key, accountId);
-    clearAccountTtsAudioCache(accountId);
-
-    return res.json({
-      success: true,
-      configured: true,
-      verified: true,
-      provider: 'elevenlabs',
-      source: 'vault',
-      maskedKey: saved.maskedKey,
-      updatedAt: saved.updatedAt,
-      voices: {
-        girl: catalogResult.catalog.girl,
-        boy: catalogResult.catalog.boy,
-      },
-      recommendedGirlVoiceId: catalogResult.catalog.recommendedGirlVoiceId,
-      recommendedBoyVoiceId: catalogResult.catalog.recommendedBoyVoiceId,
-    });
-  } catch (err: any) {
-    return res.status(500).json({
-      success: false,
-      error: scrubSecretsFromText(
-        extractCleanErrorMessage(err?.message || 'Failed to save ElevenLabs API key.'),
-        accountId
-      ),
-    });
-  }
-});
-
-// Remove ElevenLabs API Key and wipe cached audio/voices
-app.delete('/api/tts/config', async (req: Request, res: Response) => {
-  try {
-    const authz = await authorizeProviderConfigRequest(req);
-    if (!authz.allowed) {
-      return res.status(authz.status).json({ success: false, error: authz.error });
-    }
-    const requestAccount = authz.identity
-      ? {
-          accountId: `user:${authz.identity.uid}`,
-          uid: authz.identity.uid,
-          email: authz.identity.email,
-          isAuthenticated: true,
-        }
-      : await resolveRequestAccountVerified(req);
-
-    const removed = removeUserProviderKey('elevenlabs', requestAccount.accountId);
-    clearElevenLabsVoiceCache(requestAccount.accountId);
-    clearAccountTtsAudioCache(requestAccount.accountId);
-
-    return res.json({
-      success: true,
-      removed,
-      configured: Boolean(process.env.ELEVENLABS_API_KEY?.trim()),
-    });
-  } catch (err: any) {
-    return res.status(500).json({
-      success: false,
-      error: extractCleanErrorMessage(err?.message || 'Failed to remove ElevenLabs API key.'),
-    });
-  }
 });
 
 app.post('/api/tts/clear-cache', (_req: Request, res: Response) => {
   const clearedEntries = TTS_AUDIO_CACHE.size;
   TTS_AUDIO_CACHE.clear();
-  clearElevenLabsVoiceCache();
+  clearTtsModelCooldowns();
   res.json({ success: true, clearedEntries });
 });
 
 app.post('/api/cache/clear', (_req: Request, res: Response) => {
   const ttsEntries = TTS_AUDIO_CACHE.size;
   TTS_AUDIO_CACHE.clear();
-  clearElevenLabsVoiceCache();
+  clearTtsModelCooldowns();
   const searchEntries = clearSearchCache();
   const visualEntries = clearVisualCache();
   res.json({
@@ -1219,10 +1058,9 @@ app.post('/api/cache/clear', (_req: Request, res: Response) => {
   });
 });
 
-// Dedicated ElevenLabs TTS Proxy (Flash v2.5 default for fast Hindi/Hinglish/English, Multilingual v2 optional)
+// AI Studio (Gemini 3.8 TTS) Proxy — 8 Girl & 4 Boy voices with seamless WAV merging
 app.post('/api/tts', async (req: Request, res: Response) => {
   try {
-    const requestAccount = await resolveRequestAccountVerified(req);
     const {
       text,
       voiceTone,
@@ -1240,61 +1078,18 @@ app.post('/api/tts', async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'Text contains no vocalizable content.' });
     }
 
-    const keyInfo = resolveElevenLabsApiKey(requestAccount.accountId);
-    if (!keyInfo) {
-      return res.json({
-        fallbackToBrowser: true,
-        reason: 'missing_key',
-        message: 'ElevenLabs API key not connected. Add it in Settings → Voice.',
-      });
-    }
-
     const isMale = characterId === 'jarvis-male';
     const gender: 'male' | 'female' = isMale ? 'male' : 'female';
     const detectedLanguage = detectSpeechLanguage(cleanedText);
-    const modelId: ElevenLabsModelId =
-      voiceTone === 'nova-expressive' || voiceTone === 'nova-calm'
-        ? 'eleven_multilingual_v2'
-        : 'eleven_flash_v2_5';
-
-    // Resolve voice ID from the user's real ElevenLabs account catalog
-    const catalogResult = await fetchElevenLabsVoices(keyInfo.apiKey, requestAccount.accountId);
-    if (!catalogResult.ok) {
-      return res.json({
-        fallbackToBrowser: true,
-        reason: catalogResult.code,
-        message: catalogResult.message,
-      });
-    }
-
-    const requestedVoiceId = extractElevenLabsVoiceId(
-      typeof voiceName === 'string' ? voiceName : undefined
+    const preset = resolveNovaVoicePreset(
+      typeof voiceName === 'string' ? voiceName : undefined,
+      gender
     );
-    const pool = isMale ? catalogResult.catalog.boy : catalogResult.catalog.girl;
-    const allVoices = [...catalogResult.catalog.girl, ...catalogResult.catalog.boy];
-    const matchedRequested =
-      requestedVoiceId && !requestedVoiceId.toLowerCase().startsWith('auto-')
-        ? allVoices.find((v) => v.voiceId === requestedVoiceId)
-        : undefined;
-
-    const chosenVoice =
-      (matchedRequested && matchedRequested.gender === gender ? matchedRequested : undefined) ||
-      pool[0] ||
-      allVoices[0];
-
-    if (!chosenVoice) {
-      return res.json({
-        fallbackToBrowser: true,
-        reason: 'no_voices',
-        message: 'No voices found on this ElevenLabs account.',
-      });
-    }
-
-    const numericSpeed = Math.max(0.75, Math.min(1.2, Number(speed || 1.0) || 1.0));
-    const displayLabel = `ElevenLabs · ${chosenVoice.name}`;
+    const numericSpeed = Math.max(0.75, Math.min(1.25, Number(speed || 1.0) || 1.0));
+    const toneStr = typeof voiceTone === 'string' ? voiceTone : 'nova-studio';
     const cacheKey =
       cleanedText.length <= 420
-        ? `${requestAccount.accountId}|${chosenVoice.voiceId}|${modelId}|${numericSpeed.toFixed(2)}|${voiceTone || 'nova-studio'}|${cleanedText}`
+        ? `v12_gemini|${preset.voiceId}|${toneStr}|${cleanedText}`
         : null;
 
     if (cacheKey) {
@@ -1308,70 +1103,56 @@ app.post('/api/tts', async (req: Request, res: Response) => {
           gender: cached.gender,
           provider: cached.provider,
           engineVoice: cached.engineVoice,
-          modelId: cached.modelId,
           detectedLanguage: cached.detectedLanguage,
           cached: true,
         });
       }
     }
 
-    const chunks = splitSpeechIntoChunks(cleanedText, 480, 12000);
+    const chunks = splitSpeechIntoChunks(cleanedText, 1200, 12000);
     if (chunks.length === 0) {
       return res.status(400).json({ error: 'Text contains no vocalizable content.' });
     }
 
-    let activeVoice = chosenVoice;
-    let activeDisplayLabel = displayLabel;
     const buffers: Buffer[] = [];
+    let resolvedFormat: 'audio/wav' = 'audio/wav';
+    let resolvedProvider: 'gemini-tts' = 'gemini-tts';
+    let resolvedModel = '';
+    let resolvedEngineVoice = preset.engineVoice;
+    let resolvedLabel = `Xenosh · ${preset.name}`;
+
     for (const chunk of chunks) {
-      let synth = await synthesizeElevenLabsSpeech({
-        apiKey: keyInfo.apiKey,
-        accountId: requestAccount.accountId,
+      const synth = await synthesizeNovaSpeech({
         text: chunk,
-        voiceId: activeVoice.voiceId,
-        modelId,
+        preset,
         speed: numericSpeed,
-        voiceTone: typeof voiceTone === 'string' ? voiceTone : undefined,
+        voiceTone: toneStr,
       });
-      if (!synth.ok && synth.code === 'paid_plan_required') {
-        const premadeFallback = pool.find(
-          (v) => v.category === 'premade' && v.voiceId !== activeVoice.voiceId
-        );
-        if (premadeFallback) {
-          activeVoice = premadeFallback;
-          activeDisplayLabel = `ElevenLabs · ${activeVoice.name}`;
-          synth = await synthesizeElevenLabsSpeech({
-            apiKey: keyInfo.apiKey,
-            accountId: requestAccount.accountId,
-            text: chunk,
-            voiceId: activeVoice.voiceId,
-            modelId,
-            speed: numericSpeed,
-            voiceTone: typeof voiceTone === 'string' ? voiceTone : undefined,
-          });
-        }
-      }
       if (!synth.ok) {
         return res.json({
           fallbackToBrowser: true,
-          reason: synth.code,
+          reason: synth.code || 'tts_unavailable',
           message: synth.message,
         });
       }
+      resolvedFormat = synth.format;
+      resolvedProvider = synth.provider;
+      resolvedModel = synth.model;
+      resolvedEngineVoice = synth.engineVoice;
+      resolvedLabel = `Xenosh · ${synth.displayLabel}`;
       buffers.push(synth.audio);
     }
 
-    const merged = Buffer.concat(buffers);
+    const merged = mergeWavBuffers(buffers);
     const audioBase64 = merged.toString('base64');
-    if (cacheKey) {
+    if (cacheKey && chunks.length === 1) {
       setCachedTtsEntry(cacheKey, {
         audioBase64,
-        format: 'audio/mpeg',
-        voice: activeDisplayLabel,
-        gender: activeVoice.gender,
-        provider: 'elevenlabs',
-        engineVoice: activeVoice.voiceId,
-        modelId,
+        format: resolvedFormat,
+        voice: resolvedLabel,
+        gender: preset.gender,
+        provider: resolvedProvider,
+        engineVoice: resolvedEngineVoice,
         detectedLanguage,
         cachedAt: Date.now(),
       });
@@ -1380,22 +1161,19 @@ app.post('/api/tts', async (req: Request, res: Response) => {
     return res.json({
       success: true,
       audioBase64,
-      format: 'audio/mpeg',
-      voice: activeDisplayLabel,
-      gender: activeVoice.gender,
-      provider: 'elevenlabs',
-      engineVoice: activeVoice.voiceId,
-      modelId,
+      format: resolvedFormat,
+      voice: resolvedLabel,
+      gender: preset.gender,
+      provider: resolvedProvider,
+      model: resolvedModel,
+      engineVoice: resolvedEngineVoice,
       detectedLanguage,
-      ...(activeVoice.voiceId !== chosenVoice.voiceId
-        ? { note: `Using free-tier voice ${activeVoice.name}` }
-        : {}),
     });
   } catch {
     return res.json({
       fallbackToBrowser: true,
       reason: 'upstream_error',
-      message: 'ElevenLabs temporarily unavailable; falling back to device voice.',
+      message: 'Neural voice temporarily unavailable; falling back to device voice.',
     });
   }
 });
