@@ -1,5 +1,5 @@
-import React from 'react';
-import { Mic, Maximize2, X, ScanEye, Check, Loader2 } from 'lucide-react';
+import React, { useState } from 'react';
+import { Mic, Maximize2, X, ScanEye, CheckCircle2, Loader2, Keyboard, Send } from 'lucide-react';
 
 export interface AssistStepItem {
   id: string;
@@ -19,16 +19,33 @@ interface AssistOverlayProps {
   steps?: AssistStepItem[];
   onMicTap: () => void;
   onSeeScreen?: () => void;
+  onSendText?: (text: string) => void;
   onExpandFullApp: () => void;
   onClose: () => void;
 }
 
+const CapsuleWaveform: React.FC<{ active: boolean; violet?: boolean }> = ({ active, violet }) => {
+  const heights = [0.45, 0.92, 0.65, 1.0, 0.5];
+  const delays = ['0ms', '100ms', '200ms', '75ms', '165ms'];
+  return (
+    <span className="inline-flex items-center gap-[2px] h-4" aria-hidden="true">
+      {heights.map((h, i) => (
+        <span
+          key={i}
+          className={`w-[2.5px] rounded-full ${active ? 'xenosh-wave-bar' : 'opacity-45'} ${
+            violet ? 'bg-violet-300' : 'bg-sky-300'
+          }`}
+          style={{ height: `${Math.round(h * 14)}px`, animationDelay: delays[i] }}
+        />
+      ))}
+    </span>
+  );
+};
+
 /**
- * Compact floating Google-AI-Assistant-style bottom capsule (`rounded-full` pill)
- * with a sweeping cyan-indigo-violet-rose aurora glow hugging the bottom edge.
- * Stays open in hands-free continuous live conversation mode without revealing
- * the full app, and renders a slim step-by-step progress tray above the capsule
- * when chained commands execute.
+ * Compact floating Liquid Glass bottom capsule (`rounded-full` pill)
+ * with translucent dark glass, real backdrop blur, electric blue & violet ambient glow,
+ * animated voice waveform during listening, optional inline text input, and slim step tray.
  */
 export const AssistOverlay: React.FC<AssistOverlayProps> = ({
   open,
@@ -42,14 +59,27 @@ export const AssistOverlay: React.FC<AssistOverlayProps> = ({
   steps = [],
   onMicTap,
   onSeeScreen,
+  onSendText,
   onExpandFullApp,
   onClose,
 }) => {
+  const [showTextInput, setShowTextInput] = useState(false);
+  const [draft, setDraft] = useState('');
+
   if (!open) return null;
 
   const active = isListening || isSpeaking || isThinking || isScreenBusy;
   const displayCaption = (transcriptText || replyText || '').trim();
   const hasSteps = steps.length > 0;
+
+  const handleTextSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = draft.trim();
+    if (!cleaned || !onSendText) return;
+    onSendText(cleaned);
+    setDraft('');
+    setShowTextInput(false);
+  };
 
   return (
     <div
@@ -63,9 +93,9 @@ export const AssistOverlay: React.FC<AssistOverlayProps> = ({
         className="relative w-full max-w-[540px] mx-auto px-3 pb-4 sm:pb-6"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Slim live step-by-step execution tray (only visible when multi-step commands run) */}
+        {/* Slim live step-by-step execution tray */}
         {hasSteps && (
-          <div className="mb-2 mx-2 rounded-2xl border border-indigo-400/25 bg-[#0b1220]/90 px-3.5 py-2 shadow-[0_6px_28px_rgba(15,23,42,0.55)] backdrop-blur-md">
+          <div className="mb-2 mx-1.5 rounded-[20px] xenosh-liquid-glass px-3.5 py-2.5 xenosh-panel-enter">
             <div className="flex flex-col gap-1.5">
               {steps.map((step, idx) => (
                 <div
@@ -74,9 +104,9 @@ export const AssistOverlay: React.FC<AssistOverlayProps> = ({
                 >
                   <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full">
                     {step.status === 'done' ? (
-                      <Check className="h-3.5 w-3.5 text-emerald-400" />
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
                     ) : step.status === 'running' ? (
-                      <Loader2 className="h-3.5 w-3.5 text-sky-400 animate-spin" />
+                      <Loader2 className="h-3.5 w-3.5 text-sky-300 animate-spin" />
                     ) : (
                       <span className="h-1.5 w-1.5 rounded-full bg-slate-500" />
                     )}
@@ -98,37 +128,73 @@ export const AssistOverlay: React.FC<AssistOverlayProps> = ({
           </div>
         )}
 
-        {/* Main floating bottom capsule */}
-        <div className="relative overflow-hidden rounded-full border border-indigo-400/40 bg-[#0b1220]/92 backdrop-blur-xl shadow-[0_8px_38px_rgba(79,70,229,0.36)] pl-3.5 pr-2 py-2 flex items-center gap-2.5">
-          {/* Glowing aurora top micro-border */}
-          <div
-            className={`pointer-events-none absolute inset-x-4 top-0 h-[1.5px] bg-gradient-to-r from-sky-400 via-indigo-400 to-pink-400 ${
-              active ? 'opacity-100 animate-pulse' : 'opacity-50'
-            }`}
-          />
+        {/* Optional inline Liquid Glass text input bar */}
+        {showTextInput && onSendText && (
+          <form
+            onSubmit={handleTextSubmit}
+            className="mb-2 mx-1 flex items-center gap-1.5 rounded-full xenosh-liquid-capsule pl-3.5 pr-1.5 py-1.5 xenosh-panel-enter"
+          >
+            <input
+              type="text"
+              autoFocus
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder="Type a command or question..."
+              className="flex-1 min-w-0 bg-transparent text-[13px] text-white placeholder:text-slate-400 focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={!draft.trim()}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-tr from-sky-500 to-violet-500 text-white disabled:opacity-40 transition-opacity"
+              aria-label="Send message"
+            >
+              <Send className="h-3.5 w-3.5" />
+            </button>
+          </form>
+        )}
 
-          {/* Pulsing Assistant orb dot */}
+        {/* Main floating bottom Liquid Glass capsule */}
+        <div className="xenosh-liquid-capsule relative overflow-hidden rounded-full pl-3.5 pr-2 py-2 flex items-center gap-2.5">
+          {/* Subtle animated ambient blue/violet glow inside capsule */}
+          <div className="pointer-events-none xenosh-liquid-aura absolute inset-0 rounded-full" />
+
+          {/* Animated top response beam */}
+          <div className="pointer-events-none absolute inset-x-5 top-0 h-[1.5px] overflow-hidden rounded-full bg-white/10">
+            {active ? (
+              <div className="xenosh-response-beam" />
+            ) : (
+              <div className="h-full w-full bg-gradient-to-r from-sky-400/50 via-violet-400/50 to-sky-400/50" />
+            )}
+          </div>
+
+          {/* Pulsing orb or live voice waveform */}
           <div className="relative flex h-8 w-8 shrink-0 items-center justify-center">
-            <span
-              className={`absolute inset-0 rounded-full bg-gradient-to-tr from-sky-400 via-indigo-500 to-pink-500 blur-[6px] transition-opacity duration-300 ${
-                active ? 'opacity-80 animate-pulse' : 'opacity-40'
-              }`}
-            />
-            <span
-              className={`relative h-4 w-4 rounded-full bg-gradient-to-tr from-sky-300 via-violet-400 to-pink-400 transition-transform duration-300 ${
-                isListening ? 'scale-110' : isSpeaking ? 'scale-105 animate-pulse' : 'scale-95'
-              }`}
-            />
+            {isListening || isSpeaking ? (
+              <CapsuleWaveform active violet={isSpeaking && !isListening} />
+            ) : (
+              <>
+                <span
+                  className={`absolute inset-0 rounded-full bg-gradient-to-tr from-sky-400 via-indigo-500 to-violet-500 blur-[7px] transition-opacity duration-300 ${
+                    active ? 'opacity-85 animate-pulse' : 'opacity-45'
+                  }`}
+                />
+                <span
+                  className={`relative h-4 w-4 rounded-full bg-gradient-to-tr from-sky-300 via-indigo-400 to-violet-400 transition-transform duration-300 ${
+                    active ? 'scale-105' : 'scale-95'
+                  }`}
+                />
+              </>
+            )}
           </div>
 
           {/* Compact two-line status + live caption */}
-          <div className="min-w-0 flex-1 py-0.5">
+          <div className="relative min-w-0 flex-1 py-0.5">
             <div className="flex items-center gap-1.5">
-              <span className="text-[10.5px] font-medium tracking-wide text-sky-300/95 truncate">
+              <span className="text-[10.5px] font-medium tracking-wide text-sky-200 truncate">
                 {statusLabel}
               </span>
               {isThinking && (
-                <Loader2 className="h-2.5 w-2.5 shrink-0 text-indigo-300 animate-spin" />
+                <Loader2 className="h-2.5 w-2.5 shrink-0 text-violet-300 animate-spin" />
               )}
             </div>
             <p className="text-[13.5px] leading-snug text-white/95 truncate">
@@ -136,8 +202,24 @@ export const AssistOverlay: React.FC<AssistOverlayProps> = ({
             </p>
           </div>
 
-          {/* Compact capsule controls: See Screen, Live Mic, Expand, Close */}
-          <div className="flex items-center gap-1 shrink-0">
+          {/* Touch-friendly capsule controls */}
+          <div className="relative flex items-center gap-1 shrink-0">
+            {onSendText && (
+              <button
+                type="button"
+                onClick={() => setShowTextInput((prev) => !prev)}
+                className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
+                  showTextInput
+                    ? 'bg-sky-500/30 text-sky-100'
+                    : 'bg-white/10 text-slate-200 hover:bg-white/20 hover:text-white'
+                }`}
+                title="Type a command"
+                aria-label="Toggle text input"
+              >
+                <Keyboard className="h-3.5 w-3.5" />
+              </button>
+            )}
+
             {onSeeScreen && (
               <button
                 type="button"
@@ -160,7 +242,7 @@ export const AssistOverlay: React.FC<AssistOverlayProps> = ({
               onClick={onMicTap}
               className={`flex h-9 w-9 items-center justify-center rounded-full transition-all duration-200 ${
                 isListening
-                  ? 'bg-gradient-to-tr from-sky-500 via-indigo-500 to-pink-500 text-white shadow-[0_0_18px_rgba(99,102,241,0.75)] scale-105'
+                  ? 'bg-gradient-to-tr from-sky-500 via-indigo-500 to-violet-500 text-white shadow-[0_0_20px_rgba(56,189,248,0.65)] scale-105'
                   : 'bg-white/12 text-indigo-100 hover:bg-white/22'
               }`}
               aria-label={isListening ? 'Mute mic' : 'Resume listening'}
@@ -189,11 +271,11 @@ export const AssistOverlay: React.FC<AssistOverlayProps> = ({
           </div>
         </div>
 
-        {/* Sweeping bottom aurora glow underneath the capsule */}
-        <div className="pointer-events-none relative mx-6 -mt-1 h-2.5 rounded-b-full overflow-hidden">
+        {/* Electric blue & violet bottom ambient glow */}
+        <div className="pointer-events-none relative mx-6 -mt-1 h-3 rounded-b-full overflow-hidden">
           <div
-            className={`absolute inset-0 bg-gradient-to-r from-sky-400 via-indigo-500 via-60% to-pink-500 blur-md transition-all duration-300 ${
-              active ? 'opacity-95 animate-pulse scale-x-105' : 'opacity-55'
+            className={`absolute inset-0 bg-gradient-to-r from-sky-400 via-indigo-500 to-violet-500 blur-md transition-all duration-300 ${
+              active ? 'opacity-90 animate-pulse scale-x-105' : 'opacity-50'
             }`}
           />
         </div>

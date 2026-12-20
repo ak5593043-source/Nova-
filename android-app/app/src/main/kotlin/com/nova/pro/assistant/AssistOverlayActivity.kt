@@ -38,12 +38,14 @@ import android.util.Base64
 import android.util.DisplayMetrics
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -99,6 +101,19 @@ class AssistOverlayActivity : AppCompatActivity() {
     private lateinit var dockStack: LinearLayout
     private lateinit var stepTray: LinearLayout
     private lateinit var capsuleCard: LinearLayout
+    private lateinit var taskTrackerCard: LinearLayout
+    private lateinit var taskTrackerHeader: LinearLayout
+    private lateinit var taskTrackerBody: LinearLayout
+    private lateinit var taskTrackerFooter: LinearLayout
+    private lateinit var taskTrackerTitle: TextView
+    private lateinit var taskTrackerSubtitle: TextView
+    private lateinit var taskTrackerProgress: ProgressBar
+    private lateinit var taskTrackerStepsBox: LinearLayout
+    private lateinit var taskTrackerMiniBtn: TextView
+    private lateinit var taskTrackerCollapseBtn: TextView
+    private var isTrackerExpanded = true
+    private var isTrackerMinimized = false
+    private var trackerStatusTopPx = 0
     private lateinit var statusDot: View
     private lateinit var statusText: TextView
     private lateinit var captionText: TextView
@@ -280,17 +295,17 @@ class AssistOverlayActivity : AppCompatActivity() {
             }
         }
 
-        // Slim live step-by-step execution tray (hidden when idle)
+        // Slim live step-by-step execution tray (Liquid Glass style, hidden when idle)
         val trayBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(18).toFloat()
-            setColor(Color.parseColor("#EC0B1220"))
-            setStroke(dp(1), Color.parseColor("#446366F1"))
+            cornerRadius = dp(20).toFloat()
+            setColor(Color.parseColor("#D6080D1A"))
+            setStroke(dp(1), Color.parseColor("#5538BDF8"))
         }
         stepTray = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = trayBg
-            setPadding(dp(14), dp(8), dp(14), dp(8))
+            setPadding(dp(14), dp(10), dp(14), dp(10))
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -303,12 +318,12 @@ class AssistOverlayActivity : AppCompatActivity() {
         }
         dockStack.addView(stepTray)
 
-        // Sleek floating bottom CAPSULE (true pill shape!)
+        // Sleek floating bottom Liquid Glass CAPSULE (true pill shape!)
         val capsuleBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(999).toFloat()
-            setColor(Color.parseColor("#F00B1220"))
-            setStroke(dp(1), Color.parseColor("#66818CF8"))
+            setColor(Color.parseColor("#D8080D1A"))
+            setStroke(dp(1), Color.parseColor("#6638BDF8"))
         }
 
         capsuleCard = LinearLayout(this).apply {
@@ -406,16 +421,215 @@ class AssistOverlayActivity : AppCompatActivity() {
         bottomDock.addView(dockStack)
         root.addView(bottomDock)
 
-        ViewCompat.setOnApplyWindowInsetsListener(bottomDock) { v, insets ->
+        // Upper-left draggable Liquid Glass Live Task Tracker (hidden when idle)
+        taskTrackerCard = buildUpperLeftTaskTracker(root)
+        root.addView(taskTrackerCard)
+
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val navBottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+            val statusTop = insets.getInsets(
+                WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.displayCutout()
+            ).top
+            trackerStatusTopPx = statusTop
             val lp = dockStack.layoutParams as FrameLayout.LayoutParams
             lp.bottomMargin = dp(16) + navBottom
             dockStack.layoutParams = lp
-            v.setPadding(0, 0, 0, 0)
+            val tlp = taskTrackerCard.layoutParams as FrameLayout.LayoutParams
+            if (taskTrackerCard.translationY == 0f) {
+                tlp.topMargin = dp(14) + statusTop
+                taskTrackerCard.layoutParams = tlp
+            }
             insets
         }
 
         setContentView(root)
+    }
+
+    private fun buildUpperLeftTaskTracker(root: FrameLayout): LinearLayout {
+        val cardBg = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(
+                Color.parseColor("#D80B1222"),
+                Color.parseColor("#D4070B16"),
+                Color.parseColor("#D8110E22")
+            )
+        ).apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(20).toFloat()
+            setStroke(dp(1), Color.parseColor("#5C93C5FD"))
+        }
+
+        val maxW = (resources.displayMetrics.widthPixels - dp(32)).coerceAtMost(dp(298))
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = cardBg
+            elevation = dp(18).toFloat()
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(
+                maxW,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.START
+            ).apply {
+                leftMargin = dp(12)
+                topMargin = dp(42)
+            }
+            setOnClickListener { /* consume taps so background doesn't dismiss */ }
+        }
+
+        // Draggable header bar
+        taskTrackerHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(9), dp(8), dp(7))
+        }
+
+        val titleCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        taskTrackerTitle = TextView(this).apply {
+            text = "OBSERVE · 0%"
+            setTextColor(Color.parseColor("#BAE6FD"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            maxLines = 1
+        }
+        taskTrackerSubtitle = TextView(this).apply {
+            text = "Xenosh Live Task"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            maxLines = 1
+        }
+        titleCol.addView(taskTrackerTitle)
+        titleCol.addView(taskTrackerSubtitle)
+        taskTrackerHeader.addView(titleCol)
+
+        taskTrackerCollapseBtn = makeTinyTrackerBtn("▾") {
+            isTrackerExpanded = !isTrackerExpanded
+            isTrackerMinimized = false
+            taskTrackerBody.visibility = if (isTrackerExpanded) View.VISIBLE else View.GONE
+            taskTrackerFooter.visibility = if (isTrackerExpanded) View.VISIBLE else View.GONE
+            taskTrackerCollapseBtn.text = if (isTrackerExpanded) "▾" else "▸"
+        }
+        taskTrackerMiniBtn = makeTinyTrackerBtn("—") {
+            isTrackerMinimized = !isTrackerMinimized
+            if (isTrackerMinimized) {
+                taskTrackerBody.visibility = View.GONE
+                taskTrackerFooter.visibility = View.GONE
+                taskTrackerProgress.visibility = View.GONE
+                taskTrackerSubtitle.visibility = View.GONE
+                taskTrackerMiniBtn.text = "⤢"
+                card.layoutParams = (card.layoutParams as FrameLayout.LayoutParams).apply {
+                    width = ViewGroup.LayoutParams.WRAP_CONTENT
+                }
+            } else {
+                taskTrackerProgress.visibility = View.VISIBLE
+                taskTrackerSubtitle.visibility = View.VISIBLE
+                taskTrackerBody.visibility = if (isTrackerExpanded) View.VISIBLE else View.GONE
+                taskTrackerFooter.visibility = if (isTrackerExpanded) View.VISIBLE else View.GONE
+                taskTrackerMiniBtn.text = "—"
+                card.layoutParams = (card.layoutParams as FrameLayout.LayoutParams).apply {
+                    width = maxW
+                }
+            }
+        }
+        val closeTrackerBtn = makeTinyTrackerBtn("✕") {
+            val st = try {
+                JSONObject(DeviceAgentController.getStatusJson()).optString("status", "idle")
+            } catch (_: Exception) { "idle" }
+            if (st == "running" || st == "paused" || st == "awaiting_confirmation") {
+                taskTrackerMiniBtn.performClick()
+            } else {
+                card.visibility = View.GONE
+            }
+        }
+        taskTrackerHeader.addView(taskTrackerCollapseBtn)
+        taskTrackerHeader.addView(taskTrackerMiniBtn)
+        taskTrackerHeader.addView(closeTrackerBtn)
+
+        // Smooth drag-to-reposition clamped to screen bounds
+        var dX = 0f
+        var dY = 0f
+        var downRawX = 0f
+        var downRawY = 0f
+        taskTrackerHeader.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    dX = card.translationX - event.rawX
+                    dY = card.translationY - event.rawY
+                    downRawX = event.rawX
+                    downRawY = event.rawY
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val maxTx = (root.width - card.width - dp(16)).coerceAtLeast(0).toFloat()
+                    val maxTy = (root.height - card.height - dp(110) - trackerStatusTopPx).coerceAtLeast(0).toFloat()
+                    card.translationX = (event.rawX + dX).coerceIn(0f, maxTx)
+                    card.translationY = (event.rawY + dY).coerceIn(0f, maxTy)
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    val moved = kotlin.math.abs(event.rawX - downRawX) + kotlin.math.abs(event.rawY - downRawY)
+                    moved > dp(6)
+                }
+                else -> false
+            }
+        }
+        card.addView(taskTrackerHeader)
+
+        // Live progress bar
+        taskTrackerProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(4)
+            ).apply {
+                leftMargin = dp(12)
+                rightMargin = dp(12)
+                bottomMargin = dp(6)
+            }
+        }
+        card.addView(taskTrackerProgress)
+
+        // Expandable workflow steps & confirmation area
+        taskTrackerBody = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(2), dp(12), dp(8))
+        }
+        taskTrackerStepsBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        taskTrackerBody.addView(taskTrackerStepsBox)
+        card.addView(taskTrackerBody)
+
+        // Control footer (Pause / Resume / Emergency Stop / Recovery)
+        taskTrackerFooter = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(4), dp(10), dp(10))
+        }
+        card.addView(taskTrackerFooter)
+
+        return card
+    }
+
+    private fun makeTinyTrackerBtn(symbol: String, onClick: () -> Unit): TextView {
+        val bg = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor("#1AFFFFFF"))
+        }
+        return TextView(this).apply {
+            text = symbol
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#E2E8F0"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            background = bg
+            layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply {
+                leftMargin = dp(4)
+            }
+            setOnClickListener { onClick() }
+        }
     }
 
     private fun makeCapsuleIconButton(
@@ -779,11 +993,8 @@ class AssistOverlayActivity : AppCompatActivity() {
             return
         }
         if (lower.contains("accessibility") && !XenoshAccessibilityService.isServiceEnabled()) {
-            captionText.text = "Accessibility Service off hai — Settings me jaakar Xenosh enable karein."
-            try {
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            } catch (_: Exception) {}
-            speakAndAutoListen("Accessibility settings khol di hai — Xenosh ko on karein.")
+            showAccessibilityDisclosureCard(trimmed)
+            speakAndAutoListen("Accessibility service abhi band hai. Screen par instruction di gayi hai.")
             return
         }
 
@@ -1512,61 +1723,104 @@ class AssistOverlayActivity : AppCompatActivity() {
             .start()
     }
 
+    private fun showAccessibilityDisclosureCard(goal: String) {
+        isTrackerMinimized = false
+        isTrackerExpanded = true
+        taskTrackerCard.visibility = View.VISIBLE
+        taskTrackerProgress.visibility = View.VISIBLE
+        taskTrackerProgress.progress = 0
+        taskTrackerSubtitle.visibility = View.VISIBLE
+        taskTrackerBody.visibility = View.VISIBLE
+        taskTrackerFooter.visibility = View.VISIBLE
+        taskTrackerTitle.text = "ACCESS DISCLOSURE"
+        taskTrackerSubtitle.text = "Explicit consent required"
+        taskTrackerStepsBox.removeAllViews()
+
+        val lines = listOf(
+            "• Reads visible screen layout only while a task runs.",
+            "• Zero background monitoring when idle; Stop notification visible.",
+            "• Passwords, PINs, OTPs, banking, UPI & auth screens are blocked.",
+            "Android 16 sideloaded APK: Settings → Apps → Xenosh → ⋮ → Allow restricted settings"
+        )
+        lines.forEachIndexed { idx, line ->
+            taskTrackerStepsBox.addView(TextView(this).apply {
+                text = line
+                setTextColor(Color.parseColor(if (idx == 3) "#BAE6FD" else "#E2E8F0"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                setPadding(0, dp(2), 0, dp(3))
+            })
+        }
+
+        taskTrackerFooter.removeAllViews()
+        taskTrackerFooter.addView(makeTrayPill("Not now", "#26FFFFFF", "#E2E8F0") {
+            taskTrackerCard.visibility = View.GONE
+        })
+        taskTrackerFooter.addView(makeTrayPill("Open Settings", "#CC0EA5E9", "#FFFFFF") {
+            try {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (_: Exception) {}
+        })
+        captionText.text = "Task ready: ${goal.take(60)} — enable Accessibility first."
+    }
+
     private fun renderAgentPayload(payload: JSONObject) {
         val status = payload.optString("status", "idle")
         if (status == "idle") return
-        val phase = payload.optString("phase", status).uppercase(Locale.ROOT)
+        val phase = payload.optString("phase", status).lowercase(Locale.ROOT)
         val message = payload.optString("message", "")
+        val goal = payload.optString("goal", "Live Phone Task")
+        val pct = payload.optInt("progressPct", if (status == "done") 100 else 15).coerceIn(0, 100)
 
-        setCapsuleStatus("$phase · Agent", status == "running")
+        setCapsuleStatus("${phase.uppercase(Locale.ROOT)} · $pct%", status == "running")
         if (message.isNotBlank()) captionText.text = message.take(180)
 
-        stepTray.removeAllViews()
-        stepTray.visibility = View.VISIBLE
+        // Update upper-left draggable Liquid Glass task tracker
+        taskTrackerCard.visibility = View.VISIBLE
+        taskTrackerTitle.text = "${phase.uppercase(Locale.ROOT)} · $pct%"
+        taskTrackerSubtitle.text = goal.take(42)
+        taskTrackerProgress.progress = pct
+        taskTrackerStepsBox.removeAllViews()
 
-        // Control row: Pause / Resume / Emergency Stop
-        val ctrlRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END or Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, dp(4))
+        val workflowLabels = listOf(
+            "observe" to "Observe screen state",
+            "plan" to "Plan next safe step",
+            "show" to "Show steps to user",
+            "confirm" to "User approval if sensitive",
+            "act" to "Execute approved action",
+            "verify" to "Verify screen result",
+            "complete" to "Task completed"
+        )
+        val activeIdx = when {
+            status == "done" -> workflowLabels.size
+            phase == "observe" -> 0
+            phase == "plan" -> 1
+            phase == "show" -> 2
+            status == "awaiting_confirmation" || phase == "confirm" -> 3
+            phase == "act" -> 4
+            phase == "verify" -> 5
+            else -> 4
         }
-        if (status == "running") {
-            ctrlRow.addView(makeTrayPill("Pause", "#33F59E0B", "#FDE68A") {
-                DeviceAgentController.pause()
-            })
-        } else if (status == "paused") {
-            ctrlRow.addView(makeTrayPill("Resume", "#3310B981", "#A7F3D0") {
-                DeviceAgentController.resume()
-            })
-        }
-        if (status == "running" || status == "paused" || status == "awaiting_confirmation") {
-            ctrlRow.addView(makeTrayPill("Stop", "#CCDC2626", "#FFFFFF") {
-                DeviceAgentController.emergencyStop(applicationContext)
-                isBusy = false
-            })
-        }
-        if (ctrlRow.childCount > 0) stepTray.addView(ctrlRow)
-
-        // Mandatory confirmation buttons before externally visible actions
-        val confirmObj = payload.optJSONObject("pendingConfirmation")
-        if (status == "awaiting_confirmation" && confirmObj != null) {
-            val cRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.END or Gravity.CENTER_VERTICAL
-                setPadding(0, dp(2), 0, dp(4))
+        workflowLabels.forEachIndexed { idx, (_, label) ->
+            val (icon, colorHex) = when {
+                idx < activeIdx -> "✓" to "#6EE7B7"
+                idx == activeIdx && (status == "error" || phase == "blocked") -> "✕" to "#FDA4AF"
+                idx == activeIdx -> "●" to "#38BDF8"
+                else -> "○" to "#64748B"
             }
-            cRow.addView(makeTrayPill("Cancel", "#26FFFFFF", "#E2E8F0") {
-                DeviceAgentController.resolveConfirmation(false)
+            taskTrackerStepsBox.addView(TextView(this).apply {
+                text = "$icon $label"
+                setTextColor(Color.parseColor(colorHex))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                typeface = if (idx == activeIdx) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                maxLines = 1
+                setPadding(0, dp(2), 0, dp(2))
             })
-            cRow.addView(makeTrayPill("Approve", "#D910B981", "#052E16") {
-                DeviceAgentController.resolveConfirmation(true)
-            })
-            stepTray.addView(cRow)
         }
 
+        // Latest real executed Android actions
         val stepsArr = payload.optJSONArray("steps")
-        if (stepsArr != null) {
-            val start = (stepsArr.length() - 4).coerceAtLeast(0)
+        if (stepsArr != null && stepsArr.length() > 0) {
+            val start = (stepsArr.length() - 3).coerceAtLeast(0)
             for (i in start until stepsArr.length()) {
                 val st = stepsArr.optJSONObject(i) ?: continue
                 val icon = when (st.optString("status")) {
@@ -1579,12 +1833,52 @@ class AssistOverlayActivity : AppCompatActivity() {
                     "error" -> "#FDA4AF"
                     else -> "#FFFFFF"
                 }
-                stepTray.addView(TextView(this).apply {
-                    text = "$icon #${st.optInt("step", i + 1)} ${st.optString("summary")}"
+                taskTrackerStepsBox.addView(TextView(this).apply {
+                    text = "  $icon #${st.optInt("step", i + 1)} ${st.optString("summary")}"
                     setTextColor(Color.parseColor(color))
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
                     maxLines = 1
-                    setPadding(0, dp(2), 0, dp(2))
+                    setPadding(0, dp(1), 0, dp(1))
+                })
+            }
+        }
+
+        // Control footer (Approve/Cancel, Pause/Resume, Emergency Stop, Recovery)
+        taskTrackerFooter.removeAllViews()
+        val confirmObj = payload.optJSONObject("pendingConfirmation")
+        if (status == "awaiting_confirmation" && confirmObj != null) {
+            taskTrackerFooter.addView(makeTrayPill("Cancel", "#26FFFFFF", "#E2E8F0") {
+                DeviceAgentController.resolveConfirmation(false)
+            })
+            taskTrackerFooter.addView(makeTrayPill("Approve", "#D910B981", "#052E16") {
+                DeviceAgentController.resolveConfirmation(true)
+            })
+        } else {
+            if (status == "running") {
+                taskTrackerFooter.addView(makeTrayPill("Pause", "#33F59E0B", "#FDE68A") {
+                    DeviceAgentController.pause()
+                })
+            } else if (status == "paused") {
+                taskTrackerFooter.addView(makeTrayPill("Resume", "#3310B981", "#A7F3D0") {
+                    DeviceAgentController.resume()
+                })
+            }
+            if (status == "running" || status == "paused" || status == "awaiting_confirmation") {
+                taskTrackerFooter.addView(makeTrayPill("Stop", "#CCDC2626", "#FFFFFF") {
+                    DeviceAgentController.emergencyStop(applicationContext)
+                    isBusy = false
+                })
+            }
+            if (status == "error" && !XenoshAccessibilityService.isServiceEnabled()) {
+                taskTrackerFooter.addView(makeTrayPill("Settings", "#CC0EA5E9", "#FFFFFF") {
+                    try {
+                        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    } catch (_: Exception) {}
+                })
+            }
+            if (status == "done" || status == "stopped" || status == "error") {
+                taskTrackerFooter.addView(makeTrayPill("Close", "#26FFFFFF", "#E2E8F0") {
+                    taskTrackerCard.visibility = View.GONE
                 })
             }
         }

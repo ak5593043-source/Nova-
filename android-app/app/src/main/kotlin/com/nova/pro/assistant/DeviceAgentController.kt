@@ -129,6 +129,22 @@ object DeviceAgentController {
         confirmSignal = null
     }
 
+    private fun computeProgressPct(status: String, phase: String, completedSteps: Int): Int {
+        if (status == "done") return 100
+        val stageBase = when (phase) {
+            "observe" -> 14
+            "plan" -> 28
+            "show" -> 42
+            "confirm" -> 54
+            "act" -> 68
+            "verify" -> 82
+            else -> 0
+        }
+        val stepBoost = (completedSteps * 4).coerceAtMost(14)
+        // Never falsely report 100% until finish_task explicitly sets status="done"
+        return (stageBase + stepBoost).coerceIn(0, 96)
+    }
+
     fun startTask(context: Context, goal: String) {
         val cleanGoal = goal.trim().take(600)
         if (cleanGoal.isEmpty()) return
@@ -138,7 +154,9 @@ object DeviceAgentController {
                 put("status", "error")
                 put("phase", "error")
                 put("goal", cleanGoal)
-                put("message", "Enable Xenosh Accessibility Service in Android Settings first.")
+                put("progressPct", 0)
+                put("accessibilityEnabled", false)
+                put("message", "Enable Xenosh Accessibility Service in Android Settings first. On Android 16 sideloaded APKs: Settings → Apps → Xenosh → ⋮ → Allow restricted settings.")
                 put("steps", JSONArray())
             })
             return
@@ -289,6 +307,8 @@ object DeviceAgentController {
                             put("status", "awaiting_confirmation")
                             put("phase", "confirm")
                             put("goal", cleanGoal)
+                            put("progressPct", computeProgressPct("awaiting_confirmation", "confirm", stepsArray.length()))
+                            put("accessibilityEnabled", true)
                             put("message", summary)
                             put("steps", snapshotSteps(stepsArray))
                             put("pendingConfirmation", JSONObject().apply {
@@ -606,11 +626,17 @@ object DeviceAgentController {
         message: String,
         steps: JSONArray
     ) {
+        var doneCount = 0
+        for (i in 0 until steps.length()) {
+            if (steps.optJSONObject(i)?.optString("status") == "done") doneCount++
+        }
         emit(JSONObject().apply {
             put("status", status)
             put("phase", phase)
             put("goal", goal)
             put("message", message)
+            put("progressPct", computeProgressPct(status, phase, doneCount))
+            put("accessibilityEnabled", XenoshAccessibilityService.isServiceEnabled())
             put("steps", snapshotSteps(steps))
         })
     }

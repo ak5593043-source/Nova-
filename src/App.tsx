@@ -171,6 +171,8 @@ export default function App() {
   const [assistSteps, setAssistSteps] = useState<AssistStepItem[]>([]);
   const [assistScreenBusy, setAssistScreenBusy] = useState<boolean>(false);
   const [agentLiveState, setAgentLiveState] = useState<AgentLiveState>({ status: 'idle' });
+  const [showAccessibilityConsent, setShowAccessibilityConsent] = useState<boolean>(false);
+  const [pendingAgentGoal, setPendingAgentGoal] = useState<string | null>(null);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
 
   // Chat Lock state (session-unlocked IDs + Security Question protected PIN modal)
@@ -3514,6 +3516,11 @@ export default function App() {
         onSeeScreen={() => {
           void handleAssistSeeScreen();
         }}
+        onSendText={(text) => {
+          lastInputModeRef.current = 'text';
+          setAssistReplyText('');
+          handleSendTriggerRef.current(text, 'text');
+        }}
         onExpandFullApp={() => {
           assistOverlayOpenRef.current = false;
           setAssistOverlayOpen(false);
@@ -3531,6 +3538,78 @@ export default function App() {
       />
       <AgentControlBar
         state={agentLiveState}
+        isListening={isListening}
+        isSpeaking={playbackState === 'playing' || playbackState === 'loading'}
+        accessibilityEnabled={(() => {
+          try {
+            const bridge = (window as any)?.NovaAndroidBridge;
+            return typeof bridge?.isAccessibilityEnabled === 'function'
+              ? Boolean(bridge.isAccessibilityEnabled())
+              : true;
+          } catch {
+            return true;
+          }
+        })()}
+        showConsent={showAccessibilityConsent}
+        onAcceptConsent={() => {
+          try {
+            localStorage.setItem('xenosh_accessibility_consent_v1', 'accepted');
+          } catch {}
+          setShowAccessibilityConsent(false);
+          const goalToRun = pendingAgentGoal || agentLiveState.goal;
+          setPendingAgentGoal(null);
+          if (goalToRun) {
+            try {
+              (window as any)?.NovaAndroidBridge?.startAgentTask?.(goalToRun);
+            } catch {}
+          }
+        }}
+        onDismissConsent={() => {
+          setShowAccessibilityConsent(false);
+          setPendingAgentGoal(null);
+        }}
+        onOpenAccessibilitySettings={() => {
+          try {
+            (window as any)?.NovaAndroidBridge?.openAccessibilitySettings?.();
+          } catch {}
+        }}
+        onMicTap={handleToggleLiveMic}
+        onSendCommand={(command) => {
+          const bridge = (window as any)?.NovaAndroidBridge;
+          const hasConsented = (() => {
+            try {
+              return localStorage.getItem('xenosh_accessibility_consent_v1') === 'accepted';
+            } catch {
+              return false;
+            }
+          })();
+          if (typeof bridge?.startAgentTask === 'function' && !hasConsented) {
+            setPendingAgentGoal(command);
+            setShowAccessibilityConsent(true);
+            return;
+          }
+          if (typeof bridge?.startAgentTask === 'function') {
+            try {
+              bridge.startAgentTask(command);
+              return;
+            } catch {}
+          }
+          lastInputModeRef.current = 'text';
+          handleSendTriggerRef.current(command, 'text');
+        }}
+        onRetry={() => {
+          const goal = agentLiveState.goal;
+          if (!goal) return;
+          try {
+            const bridge = (window as any)?.NovaAndroidBridge;
+            if (typeof bridge?.isAccessibilityEnabled === 'function' && !bridge.isAccessibilityEnabled()) {
+              setPendingAgentGoal(goal);
+              setShowAccessibilityConsent(true);
+              return;
+            }
+            bridge?.startAgentTask?.(goal);
+          } catch {}
+        }}
         onPause={() => {
           try {
             (window as any)?.NovaAndroidBridge?.pauseAgentTask?.();
