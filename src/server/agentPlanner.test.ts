@@ -92,3 +92,22 @@ test('AGENT_TOOLS exposes required OpenRing-adapted tools including confirmation
     assert.ok(names.includes(required), `Missing tool: ${required}`);
   }
 });
+
+test('assessActionRisk blocks automation inside banking, UPI, authenticator, and lock-screen apps', () => {
+  const bankScreen = sanitizeScreenState({
+    packageName: 'com.phonepe.app',
+    nodes: [{ id: 1, cls: 'Button', text: 'Continue', click: true }],
+  });
+  const res1 = assessActionRisk('tap_node', { node_id: 1 }, bankScreen);
+  assert.equal(res1.riskLevel, 'blocked');
+  assert.equal(res1.requiresConfirmation, true);
+
+  const authScreen = sanitizeScreenState({
+    packageName: 'com.google.android.apps.authenticator2',
+    nodes: [{ id: 2, cls: 'TextView', text: '123 456' }],
+  });
+  assert.equal(assessActionRisk('tap_node', { node_id: 2 }, authScreen).riskLevel, 'blocked');
+
+  const launcher = sanitizeScreenState({ packageName: 'com.transsion.hilauncher', nodes: [] });
+  assert.equal(assessActionRisk('launch_app', { package_name: 'net.one97.paytm' }, launcher).riskLevel, 'blocked');
+});

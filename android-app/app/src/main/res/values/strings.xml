@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Xenosh</string>
-    <string name="xenosh_accessibility_desc">Lets Xenosh read screen layout and perform user-approved taps, scrolling, typing, and navigation during your voice agent tasks. Password and OTP fields are redacted and externally visible actions always ask for confirmation first.</string>
+    <string name="xenosh_accessibility_desc">Lets Xenosh read the current screen layout and perform taps, scrolling, typing, and navigation strictly during tasks you explicitly start. Zero background monitoring occurs when idle. A live notification with Emergency Stop appears while active. Passwords, PINs, OTPs, lock screens, and banking/UPI/authenticator apps are blocked, and externally visible actions always ask for confirmation first.</string>
 </resources>

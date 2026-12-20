@@ -638,7 +638,7 @@ class MainActivity : AppCompatActivity() {
             onStartAgentTask = { goal -> DeviceAgentController.startTask(this@MainActivity, goal) },
             onPauseAgentTask = { DeviceAgentController.pause() },
             onResumeAgentTask = { DeviceAgentController.resume() },
-            onStopAgentTask = { DeviceAgentController.emergencyStop() },
+            onStopAgentTask = { DeviceAgentController.emergencyStop(applicationContext) },
             onConfirmAgentAction = { approved -> DeviceAgentController.resolveConfirmation(approved) },
             onGetAgentStatus = { DeviceAgentController.getStatusJson() },
         )

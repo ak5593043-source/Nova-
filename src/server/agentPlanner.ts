@@ -69,6 +69,9 @@ const EXTERNAL_ACTION_PATTERN =
 const PASSWORD_FIELD_PATTERN =
   /\b(password|passcode|pin|otp|cvv|card\s*number|upi\s*pin|verification\s*code)\b/i;
 
+const BLOCKED_SENSITIVE_PACKAGE_PATTERN =
+  /(upi|bank|banking|paytm|phonepe|tez|nbu\.paisa|bhim|cred\.app|icici|hdfc|sbi|axis|kotak|authenticator|authy|bitwarden|keepass|1password|lastpass|dashlane|wallet|metamask|binance|coinbase|zerodha|groww|angelbroking|systemui|keyguard)/i;
+
 /**
  * Sanitizes untrusted Android Accessibility node data before sending to Gemini:
  * - Redacts password / OTP values completely.
@@ -157,6 +160,18 @@ export function assessActionRisk(
       riskLevel: 'confirm',
       requiresConfirmation: true,
       reason: String(args?.action_summary || 'Confirm this externally visible action before proceeding.'),
+    };
+  }
+
+  // Never automate banking, UPI, crypto, authenticator, password manager, or lock-screen apps
+  if (
+    BLOCKED_SENSITIVE_PACKAGE_PATTERN.test(screen.packageName || '') ||
+    (tool === 'launch_app' && BLOCKED_SENSITIVE_PACKAGE_PATTERN.test(String(args?.package_name || args?.app_name || '')))
+  ) {
+    return {
+      riskLevel: 'blocked',
+      requiresConfirmation: true,
+      reason: 'Refusing automated interaction inside a banking, payment, authenticator, password, or lock-screen app.',
     };
   }
 

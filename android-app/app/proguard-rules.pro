@@ -8,6 +8,8 @@
 -keep class com.nova.pro.assistant.XenoshAccessibilityService { *; }
 -keep class com.nova.pro.assistant.ScreenCaptureService { *; }
 -keep class com.nova.pro.assistant.NovaReminderReceiver { *; }
+-keep class com.nova.pro.assistant.AgentStopReceiver { *; }
+-keep class com.nova.pro.assistant.AgentNotificationHelper { *; }
 -keep class com.nova.pro.assistant.AssistOverlayActivity { *; }
 -keep class com.nova.pro.assistant.AssistAuroraView { *; }
 -keep class com.nova.pro.assistant.DeviceAgentController { *; }

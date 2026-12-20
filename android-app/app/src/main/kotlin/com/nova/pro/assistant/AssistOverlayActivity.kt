@@ -1541,7 +1541,7 @@ class AssistOverlayActivity : AppCompatActivity() {
         }
         if (status == "running" || status == "paused" || status == "awaiting_confirmation") {
             ctrlRow.addView(makeTrayPill("Stop", "#CCDC2626", "#FFFFFF") {
-                DeviceAgentController.emergencyStop()
+                DeviceAgentController.emergencyStop(applicationContext)
                 isBusy = false
             })
         }

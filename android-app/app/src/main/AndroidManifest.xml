@@ -5,10 +5,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
-    <!-- Optional: Voice dictation, NOVA Voice Mode & tactile haptic feedback -->
+    <!-- Optional: Voice dictation & NOVA Voice Mode -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
-    <uses-permission android:name="android.permission.VIBRATE" />
 
     <!-- Optional: Phone control (alarms, timers, local reminder notifications) -->
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
@@ -87,8 +86,6 @@
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode"
             android:exported="true"
             android:launchMode="singleTask"
-            android:showWhenLocked="true"
-            android:turnScreenOn="true"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -119,6 +116,11 @@
         <!-- High-priority receiver for reminders scheduled by Xenosh voice/chat -->
         <receiver
             android:name=".NovaReminderReceiver"
+            android:exported="false" />
+
+        <!-- Internal 1-tap Emergency Stop receiver for active Accessibility agent notification -->
+        <receiver
+            android:name=".AgentStopReceiver"
             android:exported="false" />
 
         <!-- Ephemeral foreground service for single-frame user-approved screen snapshot -->

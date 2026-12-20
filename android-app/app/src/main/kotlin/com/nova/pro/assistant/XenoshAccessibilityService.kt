@@ -2,6 +2,8 @@ package com.nova.pro.assistant
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.app.KeyguardManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.Path
 import android.graphics.Rect
@@ -17,6 +19,7 @@ import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * OpenRing-adapted (MIT) Android AccessibilityService for Xenosh/Jarvis.
@@ -41,7 +44,10 @@ class XenoshAccessibilityService : AccessibilityService() {
         var lastPackageName: String = ""
             private set
 
+        private val _taskActive = AtomicBoolean(false)
+
         fun isServiceEnabled(): Boolean = instance != null
+        fun isTaskActive(): Boolean = _taskActive.get()
 
         private const val MAX_NODES = 80
         private const val MAX_DEPTH = 16
@@ -49,37 +55,68 @@ class XenoshAccessibilityService : AccessibilityService() {
 
         private val SENSITIVE_FIELD_REGEX =
             Regex("\\b(password|passwd|passcode|pin|otp|cvv|cvc|card\\s*number|upi\\s*pin|verification\\s*code)\\b", RegexOption.IGNORE_CASE)
+
+        // Never read or automate banking, UPI, crypto, password manager, authenticator, or lock-screen packages
+        private val BLOCKED_SENSITIVE_PACKAGES = Regex(
+            "(upi|bank|banking|paytm|phonepe|tez|nbu\\.paisa|bhim|cred\\.app|icici|hdfc|sbi|axis|kotak|authenticator|authy|bitwarden|keepass|1password|lastpass|dashlane|wallet|metamask|binance|coinbase|zerodha|groww|angelbroking|systemui|keyguard)",
+            RegexOption.IGNORE_CASE
+        )
+
+        fun isSensitiveAppPackage(pkg: String): Boolean {
+            if (pkg.isBlank()) return false
+            return BLOCKED_SENSITIVE_PACKAGES.containsMatchIn(pkg)
+        }
     }
 
     private val nodeRefMap = ConcurrentHashMap<Int, AccessibilityNodeInfo>()
 
+    fun setTaskActive(active: Boolean) {
+        _taskActive.set(active)
+        if (!active) {
+            clearCachedNodes()
+            lastPackageName = ""
+        }
+    }
+
+    fun isDeviceLocked(): Boolean {
+        return try {
+            val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+            km?.isKeyguardLocked == true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
+        _taskActive.set(false)
         instance = this
         _connectedFlow.value = true
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        // Zero hidden background monitoring: ignore ALL events when no explicit user task is active!
+        if (!_taskActive.get()) return
         val pkg = event?.packageName?.toString()?.trim().orEmpty()
-        if (pkg.isNotEmpty() && pkg != packageName) {
+        if (pkg.isNotEmpty() && pkg != packageName && !isSensitiveAppPackage(pkg)) {
             lastPackageName = pkg
         }
     }
 
     override fun onInterrupt() {
         // Respect system interruption cleanly; avoid stale node refs
-        clearCachedNodes()
+        setTaskActive(false)
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
-        clearCachedNodes()
+        setTaskActive(false)
         instance = null
         _connectedFlow.value = false
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
-        clearCachedNodes()
+        setTaskActive(false)
         instance = null
         _connectedFlow.value = false
         super.onDestroy()
@@ -153,16 +190,44 @@ class XenoshAccessibilityService : AccessibilityService() {
     /**
      * Builds a compact semantic JSON snapshot of the active screen for the
      * Observe phase of the Observe -> Plan -> Act -> Verify loop.
+     * Strictly gated to explicit user-requested tasks on unlocked, non-financial screens.
      */
     fun captureCompactScreenState(): JSONObject {
         clearCachedNodes()
-        val root = findTargetWindowRoot()
         val (screenW, screenH) = getScreenDimensions()
+        if (!_taskActive.get()) {
+            return JSONObject().apply {
+                put("packageName", "idle")
+                put("blockedReason", "No explicit user task is active.")
+                put("screenWidth", screenW)
+                put("screenHeight", screenH)
+                put("nodes", JSONArray())
+            }
+        }
+        if (isDeviceLocked()) {
+            return JSONObject().apply {
+                put("packageName", "locked")
+                put("blockedReason", "Device is locked. Automation is blocked on the lock screen.")
+                put("screenWidth", screenW)
+                put("screenHeight", screenH)
+                put("nodes", JSONArray())
+            }
+        }
+        val root = findTargetWindowRoot()
 
         val pkgName = try {
             root?.packageName?.toString().orEmpty().ifBlank { lastPackageName.ifBlank { "unknown" } }
         } catch (_: Exception) {
             lastPackageName.ifBlank { "unknown" }
+        }
+        if (isSensitiveAppPackage(pkgName)) {
+            return JSONObject().apply {
+                put("packageName", pkgName)
+                put("blockedReason", "Sensitive banking, payment, authenticator, or password app detected. Automation refused.")
+                put("screenWidth", screenW)
+                put("screenHeight", screenH)
+                put("nodes", JSONArray())
+            }
         }
         val nodesArray = JSONArray()
         var nextId = 1
@@ -286,6 +351,10 @@ class XenoshAccessibilityService : AccessibilityService() {
     }
 
     fun tapNodeOrCoords(nodeId: Int?, labelFallback: String?, x: Float?, y: Float?): Pair<Boolean, String> {
+        if (!_taskActive.get()) return false to "Blocked: no active user-requested task."
+        if (isDeviceLocked()) return false to "Blocked: unlock your device first."
+        val activePkg = try { findTargetWindowRoot()?.packageName?.toString().orEmpty() } catch (_: Exception) { "" }
+        if (isSensitiveAppPackage(activePkg)) return false to "Blocked: refusing automation inside sensitive app."
         val target = resolveNode(nodeId, labelFallback)
         if (target != null) {
             val resId = try { target.viewIdResourceName?.substringAfterLast("/").orEmpty() } catch (_: Exception) { "" }
@@ -315,6 +384,10 @@ class XenoshAccessibilityService : AccessibilityService() {
     }
 
     fun longPressNodeOrCoords(nodeId: Int?, labelFallback: String?, x: Float?, y: Float?): Pair<Boolean, String> {
+        if (!_taskActive.get()) return false to "Blocked: no active user-requested task."
+        if (isDeviceLocked()) return false to "Blocked: unlock your device first."
+        val activePkg = try { findTargetWindowRoot()?.packageName?.toString().orEmpty() } catch (_: Exception) { "" }
+        if (isSensitiveAppPackage(activePkg)) return false to "Blocked: refusing automation inside sensitive app."
         val target = resolveNode(nodeId, labelFallback)
         if (target != null) {
             val resId = try { target.viewIdResourceName?.substringAfterLast("/").orEmpty() } catch (_: Exception) { "" }
@@ -344,6 +417,10 @@ class XenoshAccessibilityService : AccessibilityService() {
     }
 
     fun typeTextIntoNode(nodeId: Int?, text: String, clearFirst: Boolean): Pair<Boolean, String> {
+        if (!_taskActive.get()) return false to "Blocked: no active user-requested task."
+        if (isDeviceLocked()) return false to "Blocked: unlock your device first."
+        val activePkg = try { findTargetWindowRoot()?.packageName?.toString().orEmpty() } catch (_: Exception) { "" }
+        if (isSensitiveAppPackage(activePkg)) return false to "Blocked: refusing typing inside sensitive app."
         val target = nodeId?.let { nodeRefMap[it] } ?: findFirstEditableNode()
             ?: return false to "No editable text field found on screen."
         val resId = try { target.viewIdResourceName?.substringAfterLast("/").orEmpty() } catch (_: Exception) { "" }
@@ -380,6 +457,8 @@ class XenoshAccessibilityService : AccessibilityService() {
     }
 
     fun scrollDirection(direction: String, nodeId: Int?): Pair<Boolean, String> {
+        if (!_taskActive.get()) return false to "Blocked: no active user-requested task."
+        if (isDeviceLocked()) return false to "Blocked: unlock your device first."
         val dir = direction.lowercase()
         val node = nodeId?.let { nodeRefMap[it] } ?: findFirstScrollableNode()
         if (node != null && (dir == "down" || dir == "up")) {
@@ -405,6 +484,8 @@ class XenoshAccessibilityService : AccessibilityService() {
     }
 
     fun performGlobalNav(action: String): Pair<Boolean, String> {
+        if (!_taskActive.get()) return false to "Blocked: no active user-requested task."
+        if (isDeviceLocked()) return false to "Blocked: unlock your device first."
         val code = when (action.lowercase()) {
             "back" -> GLOBAL_ACTION_BACK
             "home" -> GLOBAL_ACTION_HOME

@@ -105,7 +105,7 @@ object DeviceAgentController {
         })
     }
 
-    fun emergencyStop() {
+    fun emergencyStop(context: Context? = null) {
         stoppedFlag.set(true)
         pausedFlag.set(false)
         resumeSignal?.complete(Unit)
@@ -114,6 +114,8 @@ object DeviceAgentController {
         confirmSignal = null
         activeJob?.cancel()
         activeJob = null
+        XenoshAccessibilityService.instance?.setTaskActive(false)
+        context?.let { AgentNotificationHelper.cancel(it.applicationContext) }
         emit(JSONObject(lastSnapshotJson).apply {
             put("status", "stopped")
             put("phase", "stopped")
@@ -154,6 +156,14 @@ object DeviceAgentController {
         val stepsArray = JSONArray()
         val historyArray = JSONArray()
 
+        // Explicitly activate the Accessibility task gate & display transparent live notification with Stop button
+        XenoshAccessibilityService.instance?.setTaskActive(true)
+        AgentNotificationHelper.showActiveTask(
+            appCtx,
+            "Xenosh Phone Agent Active",
+            "Task: $cleanGoal"
+        )
+
         activeJob = scope.launch {
             try {
                 emitState("running", "observe", cleanGoal, "Starting task: $cleanGoal", stepsArray)
@@ -178,10 +188,23 @@ object DeviceAgentController {
                         completed = true
                         break
                     }
+                    observeSvc.setTaskActive(true)
 
                     // 1. OBSERVE
                     emitState("running", "observe", cleanGoal, "Step $stepNum: Observing screen...", stepsArray)
+                    AgentNotificationHelper.showActiveTask(
+                        appCtx,
+                        "Xenosh Agent · Step $stepNum",
+                        "Observing screen for: $cleanGoal"
+                    )
                     val beforeState = observeSvc.captureCompactScreenState()
+                    val blockedReason = beforeState.optString("blockedReason", "")
+                    if (blockedReason.isNotBlank()) {
+                        stepsArray.put(makeStepObj(stepNum, "observe", "security_gate", blockedReason, "error"))
+                        emitState("stopped", "blocked", cleanGoal, blockedReason, stepsArray)
+                        completed = true
+                        break
+                    }
                     val beforeFp = observeSvc.computeScreenFingerprint(beforeState)
 
                     // 2. PLAN (server /api/agent/step SSE with retries & deterministic fast-path)
@@ -367,6 +390,8 @@ object DeviceAgentController {
             } catch (e: Exception) {
                 emitState("error", "error", cleanGoal, e.message ?: "Agent loop error.", stepsArray)
             } finally {
+                XenoshAccessibilityService.instance?.setTaskActive(false)
+                AgentNotificationHelper.cancel(appCtx)
                 confirmSignal = null
                 activeJob = null
             }
