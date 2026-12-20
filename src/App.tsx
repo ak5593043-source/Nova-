@@ -6,6 +6,7 @@ import { ChatInput, type ImageAspectOption } from './components/ChatInput.tsx';
 import { EmptyState } from './components/EmptyState.tsx';
 import { SettingsModal, type SettingsTabId } from './components/SettingsModal.tsx';
 import { JarvisSphere } from './components/JarvisSphere.tsx';
+import { AssistOverlay } from './components/AssistOverlay.tsx';
 import { ChatPinModal, type ChatPinModalMode } from './components/ChatPinModal.tsx';
 import { SourcesDrawer } from './components/SourcesDrawer.tsx';
 import { ProjectsModal } from './components/ProjectsModal.tsx';
@@ -159,9 +160,12 @@ export default function App() {
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabId>('general');
   const [activeSources, setActiveSources] = useState<SearchSource[] | null>(null);
 
-  const [sphereModeOpen, setSphereModeOpen] = useState<boolean>(() => isAssistantQueryLaunch());
+  const [sphereModeOpen, setSphereModeOpen] = useState<boolean>(false);
   const sphereModeOpenRef = useRef(sphereModeOpen);
   sphereModeOpenRef.current = sphereModeOpen;
+  const [assistOverlayOpen, setAssistOverlayOpen] = useState<boolean>(() => isAssistantQueryLaunch());
+  const assistOverlayOpenRef = useRef(assistOverlayOpen);
+  assistOverlayOpenRef.current = assistOverlayOpen;
   const [showScrollBottom, setShowScrollBottom] = useState(false);
 
   // Chat Lock state (session-unlocked IDs + Security Question protected PIN modal)
@@ -526,7 +530,7 @@ export default function App() {
       micReopenTimerRef.current = setTimeout(() => {
         micReopenTimerRef.current = null;
         if (
-          sphereModeOpenRef.current &&
+          (sphereModeOpenRef.current || assistOverlayOpenRef.current) &&
           !userMutedMicRef.current &&
           !isStreamingRef.current
         ) {
@@ -577,6 +581,10 @@ export default function App() {
       if (text && text.trim()) {
         const spokenText = text.trim();
         lastInputModeRef.current = 'voice';
+        if (assistOverlayOpenRef.current) {
+          assistOverlayOpenRef.current = false;
+          setAssistOverlayOpen(false);
+        }
         setClearInputSignal((n) => n + 1);
         setTimeout(() => {
           handleSendTrigger(spokenText, 'voice');
@@ -668,44 +676,63 @@ export default function App() {
     }
   }, [isListening, playbackState, clearSpeechError, clearMicReopenTimer, playVoiceGreetingAndListen]);
 
-  // Auto-open voice mode if launched via /?assistant=1, /?voice=1, or Android Power-button Digital Assistant
+  // Auto-open floating bottom Assistant Overlay if launched via /?assistant=1, /?voice=1, or Android Digital Assistant
   useEffect(() => {
-    const wakeStraightIntoListening = () => {
+    const wakeStraightIntoOverlay = () => {
       unlockAudioPlaybackRef.current();
       clearSpeechError();
       clearMicReopenTimer();
       userMutedMicRef.current = false;
       setIsMicMuted(false);
-      sphereModeOpenRef.current = true;
-      setSphereModeOpen(true);
+      sphereModeOpenRef.current = false;
+      setSphereModeOpen(false);
+      assistOverlayOpenRef.current = true;
+      setAssistOverlayOpen(true);
       stop();
       setTimeout(() => {
-        if (sphereModeOpenRef.current && !userMutedMicRef.current) {
+        if (assistOverlayOpenRef.current && !userMutedMicRef.current) {
           void startListening();
         }
       }, 180);
     };
 
-    (window as any).__onNovaAssistLaunch = wakeStraightIntoListening;
+    const handleNativeOverlayPrompt = (rawPrompt: string) => {
+      const clean = String(rawPrompt || '').trim();
+      if (!clean) return;
+      lastInputModeRef.current = 'voice';
+      assistOverlayOpenRef.current = false;
+      setAssistOverlayOpen(false);
+      setTimeout(() => {
+        handleSendTriggerRef.current(clean, 'voice');
+      }, 120);
+    };
+
+    (window as any).__onNovaAssistLaunch = wakeStraightIntoOverlay;
+    (window as any).__onNovaAssistPrompt = handleNativeOverlayPrompt;
 
     let timer: ReturnType<typeof setTimeout> | null = null;
     if (isAssistantQueryLaunch()) {
       userMutedMicRef.current = false;
       setIsMicMuted(false);
-      sphereModeOpenRef.current = true;
-      setSphereModeOpen(true);
+      assistOverlayOpenRef.current = true;
+      setAssistOverlayOpen(true);
       timer = setTimeout(() => {
-        playVoiceGreetingAndListen();
-      }, 240);
+        if (assistOverlayOpenRef.current && !userMutedMicRef.current) {
+          void startListening();
+        }
+      }, 220);
     }
 
     return () => {
       if (timer) clearTimeout(timer);
-      if ((window as any).__onNovaAssistLaunch === wakeStraightIntoListening) {
+      if ((window as any).__onNovaAssistLaunch === wakeStraightIntoOverlay) {
         delete (window as any).__onNovaAssistLaunch;
       }
+      if ((window as any).__onNovaAssistPrompt === handleNativeOverlayPrompt) {
+        delete (window as any).__onNovaAssistPrompt;
+      }
     };
-  }, [clearSpeechError, clearMicReopenTimer, stop, startListening, playVoiceGreetingAndListen]);
+  }, [clearSpeechError, clearMicReopenTimer, stop, startListening]);
 
   // Persist conversations locally per active account UID (debounced during streaming to keep 60–120fps silky smooth)
   const latestConversationsRef = useRef(conversations);
@@ -3240,6 +3267,32 @@ export default function App() {
         onPauseSpeaking={pause}
         onResumeSpeaking={resume}
         onStopSpeaking={stop}
+      />
+      <AssistOverlay
+        open={assistOverlayOpen}
+        isListening={isListening}
+        isSpeaking={playbackState === 'playing' || playbackState === 'loading'}
+        transcriptText={interimTranscript || transcript}
+        statusLabel={
+          isListening
+            ? 'Listening...'
+            : playbackState === 'playing'
+            ? 'Speaking...'
+            : 'Xenosh Assistant'
+        }
+        getAudioLevel={getAudioLevel}
+        onMicTap={handleToggleLiveMic}
+        onExpandFullApp={() => {
+          assistOverlayOpenRef.current = false;
+          setAssistOverlayOpen(false);
+        }}
+        onClose={() => {
+          assistOverlayOpenRef.current = false;
+          setAssistOverlayOpen(false);
+          clearMicReopenTimer();
+          cancelListening();
+          stop();
+        }}
       />
     </div>
   );

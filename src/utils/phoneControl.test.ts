@@ -116,3 +116,53 @@ test('parsePhoneCommand keeps power-button Digital Assistant setup and gracefull
   assert.equal(parsePhoneCommand('lock screen', fixedNow), null);
 });
 
+test('parsePhoneCommand parses Instagram profile/search/DM, YouTube, Maps, Spotify, Web search, and multi-step chains', () => {
+  const fixedNow = new Date('2026-12-19T10:00:00');
+
+  const igProfile = parsePhoneCommand('Instagram open karo aur virat.kohli search karo', fixedNow);
+  assert.ok(igProfile);
+  assert.equal(igProfile.type, 'instagram_action');
+  assert.equal(igProfile.username, 'virat.kohli');
+
+  const igSearchName = parsePhoneCommand('Instagram kholo aur Rahul Sharma search karo', fixedNow);
+  assert.ok(igSearchName);
+  assert.equal(igSearchName.type, 'instagram_action');
+  assert.equal(igSearchName.instagramMode, 'search');
+  assert.ok(igSearchName.query?.toLowerCase().includes('rahul'));
+
+  const igDm = parsePhoneCommand('Instagram kholo aur @rahul_sharma ko message bhejo hello bhai', fixedNow);
+  assert.ok(igDm);
+  assert.equal(igDm.type, 'instagram_action');
+  assert.equal(igDm.instagramMode, 'dm');
+  assert.equal(igDm.username, 'rahul_sharma');
+  assert.ok(igDm.message?.toLowerCase().includes('hello'));
+
+  const ytSearch = parsePhoneCommand('YouTube kholo aur Arijit Singh songs search karo', fixedNow);
+  assert.ok(ytSearch);
+  assert.equal(ytSearch.type, 'youtube_search');
+  assert.ok(ytSearch.query?.toLowerCase().includes('arijit'));
+
+  const mapsNav = parsePhoneCommand('Google Maps kholo aur Delhi airport directions dikhao', fixedNow);
+  assert.ok(mapsNav);
+  assert.equal(mapsNav.type, 'maps_search');
+  assert.equal(mapsNav.navigate, true);
+  assert.ok(mapsNav.query?.toLowerCase().includes('delhi'));
+
+  const spotify = parsePhoneCommand('Spotify kholo aur lo-fi beats bajao', fixedNow);
+  assert.ok(spotify);
+  assert.equal(spotify.type, 'spotify_search');
+  assert.ok(spotify.query?.toLowerCase().includes('lo-fi'));
+
+  const web = parsePhoneCommand('Chrome kholo aur today weather search karo', fixedNow);
+  assert.ok(web);
+  assert.equal(web.type, 'web_search');
+  assert.ok(web.query?.toLowerCase().includes('weather'));
+
+  const chain = parsePhoneCommand('Torch on karo aur volume badhao', fixedNow);
+  assert.ok(chain);
+  assert.equal(chain.type, 'chain');
+  assert.equal(chain.steps?.length, 2);
+  assert.equal(chain.steps?.[0].type, 'flashlight');
+  assert.equal(chain.steps?.[1].type, 'volume');
+});
+

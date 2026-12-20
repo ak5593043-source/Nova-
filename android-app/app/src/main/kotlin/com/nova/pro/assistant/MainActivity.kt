@@ -85,6 +85,123 @@ class MainActivity : AppCompatActivity() {
         private const val LOCAL_APP_HOST = "appassets.androidplatform.net"
         private const val LOCAL_APP_ENTRY_URL = "https://$LOCAL_APP_HOST/index.html"
         const val ACTION_XENOSH_VOICE_ASSIST = "com.nova.pro.assistant.ACTION_VOICE_ASSIST"
+        const val EXTRA_PROMPT_TEXT = "com.nova.pro.assistant.EXTRA_PROMPT_TEXT"
+
+        fun launchInstagramIntent(context: Context, mode: String, target: String, message: String): Boolean {
+            val clean = target.trim().removePrefix("@")
+            val handleOnly = clean.isNotEmpty() && !clean.contains(" ") && Regex("^[a-zA-Z0-9._]{2,30}$").matches(clean)
+            val candidates = mutableListOf<Intent>()
+            if (mode == "dm" && handleOnly) {
+                candidates.add(Intent(Intent.ACTION_VIEW, Uri.parse("https://ig.me/m/${Uri.encode(clean)}")).apply {
+                    setPackage("com.instagram.android")
+                })
+                candidates.add(Intent(Intent.ACTION_VIEW, Uri.parse("https://ig.me/m/${Uri.encode(clean)}")))
+            }
+            if (handleOnly) {
+                candidates.add(Intent(Intent.ACTION_VIEW, Uri.parse("http://instagram.com/_u/${Uri.encode(clean)}")).apply {
+                    setPackage("com.instagram.android")
+                })
+                candidates.add(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.instagram.com/${Uri.encode(clean)}/")))
+            } else {
+                candidates.add(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.instagram.com/explore/search/keyword/?q=${Uri.encode(clean)}")))
+                context.packageManager.getLaunchIntentForPackage("com.instagram.android")?.let {
+                    candidates.add(it)
+                }
+            }
+            for (intent in candidates) {
+                try {
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(intent)
+                    return true
+                } catch (_: Exception) {}
+            }
+            return false
+        }
+
+        fun launchYouTubeSearchIntent(context: Context, query: String): Boolean {
+            val q = Uri.encode(query.trim())
+            val candidates = listOf(
+                Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$q")).apply {
+                    setPackage("com.google.android.youtube")
+                },
+                Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$q"))
+            )
+            for (intent in candidates) {
+                try {
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(intent)
+                    return true
+                } catch (_: Exception) {}
+            }
+            return false
+        }
+
+        fun launchMapsSearchIntent(context: Context, query: String, navigate: Boolean): Boolean {
+            val q = Uri.encode(query.trim())
+            val primaryUri = if (navigate) Uri.parse("google.navigation:q=$q") else Uri.parse("geo:0,0?q=$q")
+            val webUri = if (navigate) {
+                Uri.parse("https://www.google.com/maps/dir/?api=1&destination=$q")
+            } else {
+                Uri.parse("https://www.google.com/maps/search/?api=1&query=$q")
+            }
+            val candidates = listOf(
+                Intent(Intent.ACTION_VIEW, primaryUri).apply { setPackage("com.google.android.apps.maps") },
+                Intent(Intent.ACTION_VIEW, webUri)
+            )
+            for (intent in candidates) {
+                try {
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(intent)
+                    return true
+                } catch (_: Exception) {}
+            }
+            return false
+        }
+
+        fun launchSpotifySearchIntent(context: Context, query: String): Boolean {
+            val q = Uri.encode(query.trim())
+            val candidates = listOf(
+                Intent(Intent.ACTION_VIEW, Uri.parse("spotify:search:$q")).apply { setPackage("com.spotify.music") },
+                Intent(Intent.ACTION_VIEW, Uri.parse("https://open.spotify.com/search/$q"))
+            )
+            for (intent in candidates) {
+                try {
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(intent)
+                    return true
+                } catch (_: Exception) {}
+            }
+            return false
+        }
+
+        fun launchWebSearchIntent(context: Context, query: String): Boolean {
+            val q = Uri.encode(query.trim())
+            return try {
+                context.startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=$q"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        fun launchTelegramIntent(context: Context, username: String): Boolean {
+            val u = Uri.encode(username.trim().removePrefix("@"))
+            val candidates = listOf(
+                Intent(Intent.ACTION_VIEW, Uri.parse("tg://resolve?domain=$u")),
+                Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/$u"))
+            )
+            for (intent in candidates) {
+                try {
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(intent)
+                    return true
+                } catch (_: Exception) {}
+            }
+            return false
+        }
     }
 
     private lateinit var rootContainer: FrameLayout
@@ -110,6 +227,7 @@ class MainActivity : AppCompatActivity() {
     private var hasTriggeredInitialKeyboard = false
     private var pendingInitialKeyboard = false
     private var pendingAssistAutoListen = false
+    private var pendingPromptText: String? = null
     private var isWebViewDestroyed = false
 
     private val fileChooserLauncher = registerForActivityResult(
@@ -235,6 +353,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleAssistIntent(incoming: Intent?) {
+        val prompt = incoming?.getStringExtra(EXTRA_PROMPT_TEXT)?.trim().orEmpty()
+        if (prompt.isNotEmpty()) {
+            pendingPromptText = prompt
+            pendingInitialKeyboard = false
+            hasTriggeredInitialKeyboard = true
+            flushPendingAssistLaunch()
+            return
+        }
         val action = incoming?.action ?: return
         if (action == Intent.ACTION_ASSIST ||
             action == Intent.ACTION_VOICE_COMMAND ||
@@ -248,9 +374,24 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun flushPendingAssistLaunch() {
-        if (!pendingAssistAutoListen || !hasPageLoaded || isWebViewDestroyed || !::webView.isInitialized) {
+        if (!hasPageLoaded || isWebViewDestroyed || !::webView.isInitialized) {
             return
         }
+        val prompt = pendingPromptText
+        if (!prompt.isNullOrBlank()) {
+            pendingPromptText = null
+            val quoted = JSONObject.quote(prompt)
+            runOnUiThread {
+                if (!isWebViewDestroyed && ::webView.isInitialized) {
+                    webView.evaluateJavascript(
+                        "window.__onNovaAssistPrompt && window.__onNovaAssistPrompt($quoted);",
+                        null
+                    )
+                }
+            }
+            return
+        }
+        if (!pendingAssistAutoListen) return
         pendingAssistAutoListen = false
         runOnUiThread {
             if (!isWebViewDestroyed && ::webView.isInitialized) {
@@ -466,6 +607,12 @@ class MainActivity : AppCompatActivity() {
             onAdjustVolume = { action -> adjustNativeVolume(action) },
             onOpenSystemSettings = { settingKey -> openNativeSettings(settingKey) },
             onOpenAssistantSettings = { openNativeAssistantSettings() },
+            onOpenInstagramAction = { mode, target, msg -> launchInstagramIntent(this@MainActivity, mode, target, msg) },
+            onSearchYouTube = { query -> launchYouTubeSearchIntent(this@MainActivity, query) },
+            onSearchMaps = { query, nav -> launchMapsSearchIntent(this@MainActivity, query, nav) },
+            onSearchSpotify = { query -> launchSpotifySearchIntent(this@MainActivity, query) },
+            onSearchWeb = { query -> launchWebSearchIntent(this@MainActivity, query) },
+            onOpenTelegram = { username, _ -> launchTelegramIntent(this@MainActivity, username) },
         )
         wv.addJavascriptInterface(bridge, "NovaAndroidBridge")
 
@@ -505,7 +652,7 @@ class MainActivity : AppCompatActivity() {
                 injectRuntimeConfig(view)
                 flushPendingGoogleAuthToWeb()
                 notifyWebKeyboardState(lastImeVisible, lastNavBottomCssPx, lastImeBottomCssPx, lastStatusTopCssPx)
-                if (pendingAssistAutoListen) {
+                if (pendingAssistAutoListen || !pendingPromptText.isNullOrBlank()) {
                     flushPendingAssistLaunch()
                 } else if (!hasTriggeredInitialKeyboard) {
                     scheduleInitialKeyboardOpen()

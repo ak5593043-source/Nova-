@@ -30,6 +30,12 @@ class NovaWebBridge(
     private val onAdjustVolume: (String) -> Boolean,
     private val onOpenSystemSettings: (String) -> Boolean,
     private val onOpenAssistantSettings: () -> Boolean,
+    private val onOpenInstagramAction: (String, String, String) -> Boolean,
+    private val onSearchYouTube: (String) -> Boolean,
+    private val onSearchMaps: (String, Boolean) -> Boolean,
+    private val onSearchSpotify: (String) -> Boolean,
+    private val onSearchWeb: (String) -> Boolean,
+    private val onOpenTelegram: (String, String) -> Boolean,
 ) {
     @JavascriptInterface
     fun startGoogleSignIn() {
@@ -149,6 +155,36 @@ class NovaWebBridge(
     @JavascriptInterface
     fun openAssistantSettings(): Boolean {
         return onOpenAssistantSettings()
+    }
+
+    @JavascriptInterface
+    fun openInstagramAction(mode: String, target: String, message: String): Boolean {
+        return onOpenInstagramAction(mode, target, message)
+    }
+
+    @JavascriptInterface
+    fun searchYouTube(query: String): Boolean {
+        return onSearchYouTube(query)
+    }
+
+    @JavascriptInterface
+    fun searchMaps(query: String, navigate: Boolean): Boolean {
+        return onSearchMaps(query, navigate)
+    }
+
+    @JavascriptInterface
+    fun searchSpotify(query: String): Boolean {
+        return onSearchSpotify(query)
+    }
+
+    @JavascriptInterface
+    fun searchWeb(query: String): Boolean {
+        return onSearchWeb(query)
+    }
+
+    @JavascriptInterface
+    fun openTelegram(username: String, message: String): Boolean {
+        return onOpenTelegram(username, message)
     }
 
     @JavascriptInterface

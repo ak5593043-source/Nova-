@@ -11,12 +11,19 @@ export type PhoneCommandType =
   | 'alarm'
   | 'timer'
   | 'whatsapp'
+  | 'instagram_action'
+  | 'youtube_search'
+  | 'maps_search'
+  | 'spotify_search'
+  | 'web_search'
+  | 'telegram_chat'
   | 'call'
   | 'sms'
   | 'open_app'
   | 'open_settings'
   | 'flashlight'
   | 'volume'
+  | 'chain'
   | 'accessibility_setup'
   | 'assistant_setup'
   | 'system_action';
@@ -34,10 +41,16 @@ export interface ParsedPhoneCommand {
   label?: string;
   // Timer
   seconds?: number;
-  // WhatsApp / Call / SMS
+  // WhatsApp / Call / SMS / Telegram / Instagram
   phone?: string;
   contactName?: string;
+  username?: string;
+  query?: string;
   message?: string;
+  instagramMode?: 'profile' | 'search' | 'dm';
+  navigate?: boolean;
+  // Multi-step chained commands ("Instagram kholo aur Rahul search karo aur 8 baje remind karo")
+  steps?: ParsedPhoneCommand[];
   // App / Settings / Accessibility action
   appKey?: string;
   appLabel?: string;
@@ -235,9 +248,44 @@ function extractPhoneDigits(text: string): string | undefined {
  * asks to control the phone, send a WhatsApp message, or set a reminder/alarm/timer.
  * Returns null for regular Q&A / chat messages so normal AI conversation stays untouched.
  */
-export function parsePhoneCommand(rawText: string, now = new Date()): ParsedPhoneCommand | null {
+function extractInstagramHandle(raw: string): { username?: string; query: string } {
+  const atMatch = /@([a-zA-Z0-9._]{2,30})/.exec(raw);
+  if (atMatch) {
+    return { username: atMatch[1].replace(/\.+$/, ''), query: atMatch[1].replace(/\.+$/, '') };
+  }
+  const cleaned = raw
+    .replace(
+      /\b(instagram|insta|ig|open|kholo|khol|chalu|karo|usme|isme|mein|me|par|pe|ka|ki|ke|ko|profile|account|id|user|username|name|naam|search|dhundho|dhoondho|find|dekho|nikalo|aur|phir|uske\s*baad|then|and|usse|usko|ise|message|massage|msg|dm|bhejo|bhej\s*do|send|karna|hai)\b|इंस्टाग्राम|खोलो|सर्च|मैसेज|भेजो|प्रोफाइल|नाम|को|में|और/gi,
+      ' '
+    )
+    .replace(/[,:;!?]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const handleLike = /^[a-zA-Z0-9._]{2,30}$/.test(cleaned) && (/[._\d]/.test(cleaned) || cleaned.length >= 3);
+  return {
+    username: handleLike && !/\s/.test(cleaned) ? cleaned.toLowerCase() : undefined,
+    query: cleaned,
+  };
+}
+
+function extractMessageAfterVerb(text: string): string {
+  const m =
+    /\b(?:message|massage|msg|dm|bhejo|bhej\s*do|send|likho|bolna|bolo)\s*(?:karo|karna|bhejo|send)?\s*(?:ki|that|:|-)?\s+([\s\S]+)$/i.exec(
+      text
+    ) || /मैसेज\s*(?:भेजो|करो|लिखो)?\s*(?:कि|:|-)?\s*([\s\S]+)$/i.exec(text);
+  if (!m) return '';
+  return m[1]
+    .replace(/^(?:ki|that|karna\s*hai|bhejna\s*hai|kar\s*do|pe|par|se|usko|ise|unhe)\s+/i, '')
+    .replace(/\b(?:on|pe|par|se)?\s*(?:instagram|insta|ig|whatsapp|watsep|watsapp|whatsap|telegram)\b/gi, '')
+    .replace(/\b(?:karna|bhejna|bhejni|karni|likhna|kar\s*do|bhej\s*do|hai|he|h)\s*$/i, '')
+    .replace(/^(?:karna|bhejna|hai|he|se|pe|par)\b\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function parseSinglePhoneCommand(rawText: string, now = new Date()): ParsedPhoneCommand | null {
   const text = String(rawText || '').trim();
-  if (!text || text.length < 4 || text.length > 260) return null;
+  if (!text || text.length < 3 || text.length > 420) return null;
   const lower = text.toLowerCase();
 
   // 1. List / clear reminders
@@ -464,6 +512,148 @@ export function parsePhoneCommand(rawText: string, now = new Date()): ParsedPhon
 
   // 10. Open Settings panels ("Wi-Fi settings kholo", "Bluetooth open karo")
   const hasOpenVerb = /\b(open|kholo|khol|chalu|start|launch|show)\b|खोलो|खोल/i.test(lower);
+
+  // 10a. Rich Instagram Profile / Search / DM deep-link commands
+  const mentionsInstagram = /\b(instagram|insta|ig)\b|इंस्टाग्राम/i.test(lower);
+  const wantsSearch = /\b(search|find|dhundho|dhoondho|dekho|profile|account|id|nikalo)\b|सर्च|ढूंढो|प्रोफाइल/i.test(lower);
+  const wantsDm = /\b(message|massage|msg|dm|chat|text|bhejo|bhej)\b|मैसेज|भेजो/i.test(lower);
+  if (mentionsInstagram && (wantsSearch || wantsDm)) {
+    const preMessageText = wantsDm
+      ? text.split(/\b(?:aur|phir|then|and|uske\s*baad)?\s*(?:usse|usko|ise|ko)?\s*(?:message|massage|msg|dm|bhejo|send)\b|मैसेज/i)[0] || text
+      : text;
+    const { username, query } = extractInstagramHandle(preMessageText);
+    const msg = wantsDm ? extractMessageAfterVerb(text) : '';
+    const cleanMsg =
+      msg && !/^(karo|karna|karna hai|bhejo|bhejna|hai|he|search|profile|usko|ise|message|msg)$/i.test(msg)
+        ? msg
+        : '';
+    const targetDisplay = username ? `@${username}` : query;
+    const mode: 'profile' | 'search' | 'dm' = wantsDm ? 'dm' : username ? 'profile' : 'search';
+
+    if (!targetDisplay) {
+      return {
+        type: 'open_app',
+        appKey: 'instagram',
+        appLabel: 'Instagram',
+        replyText: 'Instagram khol raha hoon. Kiska username ya naam search karna hai?',
+      };
+    }
+
+    return {
+      type: 'instagram_action',
+      instagramMode: mode,
+      username,
+      query: query || username,
+      message: cleanMsg || undefined,
+      replyText:
+        mode === 'dm'
+          ? cleanMsg
+            ? `Instagram par ${targetDisplay} open kar raha hoon aur message "${cleanMsg}" clipboard par copy kar diya hai — bas chat khulne par paste karke Send tap kar dijiye!`
+            : `Instagram par ${targetDisplay} search/DM khol raha hoon — profile select karke aap direct message bhej sakte ho!`
+          : mode === 'profile'
+          ? `Instagram par ${targetDisplay} ki profile open kar raha hoon!`
+          : `Instagram par "${targetDisplay}" search kar raha hoon!`,
+    };
+  }
+
+  // 10b. YouTube search ("YouTube kholo aur Arijit Singh search karo", "YouTube pe coding video chalao")
+  if (
+    /\b(youtube|yt|you\s*tube)\b|यूट्यूब/i.test(lower) &&
+    /\b(search|play|bajao|chalao|dikhao|dhundho|find|dekho|lagao|sunao)\b|सर्च|चलाओ|बजाओ|दिखाओ/i.test(lower)
+  ) {
+    const q = text
+      .replace(/\b(youtube|yt|you\s*tube|open|kholo|khol|chalu|karo|aur|phir|then|and|pe|par|mein|me|search|play|bajao|chalao|dikhao|dhundho|find|dekho|lagao|sunao|video|videos|song|songs|gaana|gana)\b|यूट्यूब|खोलो|सर्च|चलाओ|बजाओ|दिखाओ|पर|में|और/gi, ' ')
+      .replace(/[,:;!?]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (q.length >= 2) {
+      return {
+        type: 'youtube_search',
+        query: q,
+        replyText: `YouTube par "${q}" search kar raha hoon!`,
+      };
+    }
+  }
+
+  // 10c. Google Maps search / navigation ("Maps kholo aur nearest hospital dikhao", "navigate to Delhi airport")
+  if (
+    /\b(google\s*maps|maps|map|direction|directions|navigate|rasta|route)\b|मैप्स|रास्ता/i.test(lower) &&
+    (/\b(search|find|dikhao|batao|to|ka|ki|ke|open|kholo|navigate|direction|directions|route|near|nearest)\b|खोलो|सर्च|दिखाओ/i.test(lower))
+  ) {
+    const nav = /\b(navigate|direction|directions|rasta|route)\b|रास्ता/i.test(lower);
+    const q = text
+      .replace(/\b(google\s*maps|maps|map|open|kholo|khol|aur|phir|then|and|pe|par|mein|me|search|find|dikhao|batao|navigate|direction|directions|route|rasta|to|for|ka|ki|ke|karo)\b|मैप्स|खोलो|सर्च|दिखाओ|रास्ता|और/gi, ' ')
+      .replace(/[,:;!?]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (q.length >= 2) {
+      return {
+        type: 'maps_search',
+        query: q,
+        navigate: nav,
+        replyText: nav
+          ? `Google Maps mein "${q}" ke liye directions khol raha hoon!`
+          : `Google Maps par "${q}" search kar raha hoon!`,
+      };
+    }
+  }
+
+  // 10d. Spotify search ("Spotify kholo aur lo-fi beats bajao")
+  if (
+    /\bspotify\b|स्पॉटिफाई/i.test(lower) &&
+    /\b(search|play|bajao|chalao|sunao|lagao|find)\b|सर्च|बजाओ|चलाओ/i.test(lower)
+  ) {
+    const q = text
+      .replace(/\b(spotify|open|kholo|khol|aur|phir|then|and|pe|par|mein|me|search|play|bajao|chalao|sunao|lagao|find|karo|song|songs|music|gaana|gana)\b|स्पॉटिफाई|खोलो|सर्च|बजाओ|चलाओ|और/gi, ' ')
+      .replace(/[,:;!?]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (q.length >= 2) {
+      return {
+        type: 'spotify_search',
+        query: q,
+        replyText: `Spotify par "${q}" search kar raha hoon!`,
+      };
+    }
+  }
+
+  // 10e. Telegram profile/message
+  if (
+    /\btelegram\b|टेलीग्राम/i.test(lower) &&
+    /\b(search|message|massage|msg|chat|bhejo|send|open|kholo)\b|सर्च|मैसेज|भेजो/i.test(lower)
+  ) {
+    const at = /@([a-zA-Z0-9_]{3,32})/.exec(text);
+    const msg = extractMessageAfterVerb(text);
+    if (at) {
+      return {
+        type: 'telegram_chat',
+        username: at[1],
+        message: msg || undefined,
+        replyText: `Telegram par @${at[1]} open kar raha hoon!`,
+      };
+    }
+  }
+
+  // 10f. Google / Chrome web search ("Google par Virat Kohli search karo", "Chrome kholo aur weather search karo")
+  if (
+    (/\b(google|chrome|browser|web)\b|गूगल|क्रोम/i.test(lower) &&
+      /\b(search|find|dhundho|batao|dekho|kya\s*hai)\b|सर्च|ढूंढो/i.test(lower)) ||
+    (/\bsearch\s+(?:for\s+)?/i.test(lower) && !mentionsInstagram && !/\b(youtube|maps|spotify)\b/i.test(lower))
+  ) {
+    const q = text
+      .replace(/\b(google|chrome|browser|web|open|kholo|khol|aur|phir|then|and|pe|par|mein|me|search|for|find|dhundho|dekho|karo|on)\b|गूगल|क्रोम|खोलो|सर्च|ढूंढो|पर|में|और/gi, ' ')
+      .replace(/[,:;!?]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (q.length >= 2) {
+      return {
+        type: 'web_search',
+        query: q,
+        replyText: `Google par "${q}" search kar raha hoon!`,
+      };
+    }
+  }
+
   if (hasOpenVerb) {
     for (const sp of SETTINGS_PANELS) {
       if (sp.aliases.test(lower)) {
@@ -489,6 +679,102 @@ export function parsePhoneCommand(rawText: string, now = new Date()): ParsedPhon
   }
 
   return null;
+}
+
+/**
+ * Parses both single natural commands AND long multi-step chained commands
+ * (e.g. "Instagram kholo aur rahul_sharma search karo aur usko hello message karo",
+ *  "Torch on karo aur volume badhao", "YouTube kholo aur Arijit Singh songs search karo").
+ */
+export function parsePhoneCommand(rawText: string, now = new Date()): ParsedPhoneCommand | null {
+  const text = String(rawText || '').trim();
+  if (!text || text.length < 3 || text.length > 500) return null;
+
+  // 1. Try whole-sentence rich match first (keeps cohesive Instagram / YouTube / Maps / WhatsApp phrases intact!)
+  const whole = parseSinglePhoneCommand(text, now);
+  if (
+    whole &&
+    whole.type !== 'open_app' &&
+    whole.type !== 'open_settings'
+  ) {
+    // Check if user ALSO tacked on another independent action (e.g. "Instagram search X aur torch on karo")
+    const parts = text
+      .split(/\s+(?:aur|phir|then|uske\s*baad|and)\s+|,\s*|और\s+|फिर\s+/i)
+      .map((p) => p.trim())
+      .filter((p) => p.length >= 3);
+    if (parts.length >= 2) {
+      const subCmds: ParsedPhoneCommand[] = [];
+      for (const p of parts) {
+        const sub = parseSinglePhoneCommand(p, now);
+        if (sub && sub.type !== 'open_app') subCmds.push(sub);
+      }
+      const uniqueTypes = new Set(subCmds.map((c) => c.type));
+      if (subCmds.length >= 2 && uniqueTypes.size >= 2) {
+        return {
+          type: 'chain',
+          steps: subCmds,
+          replyText: subCmds.map((s) => s.replyText).join(' '),
+        };
+      }
+    }
+    return whole;
+  }
+
+  // 2. Otherwise split multi-step commands ("torch on karo aur volume badhao", "Instagram kholo, Rahul search karo")
+  const segments = text
+    .split(/\s+(?:aur|phir|then|uske\s*baad|and)\s+|,\s*|और\s+|फिर\s+/i)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 3);
+
+  if (segments.length >= 2) {
+    const parsedSteps: ParsedPhoneCommand[] = [];
+    let activeAppHint = '';
+    for (const seg of segments) {
+      let candidate = parseSinglePhoneCommand(seg, now);
+      if (!candidate && activeAppHint) {
+        // Carry app context across steps ("Instagram kholo" -> "rahul search karo" -> "message karo hello")
+        candidate = parseSinglePhoneCommand(`${activeAppHint} ${seg}`, now);
+      }
+      if (candidate) {
+        if (candidate.type === 'open_app' && candidate.appKey) {
+          activeAppHint = candidate.appLabel || candidate.appKey;
+        }
+        parsedSteps.push(candidate);
+      }
+    }
+    if (parsedSteps.length >= 2) {
+      // Collapse [open_app(instagram), instagram_action(...)] into just the richer instagram_action step!
+      const deduped: ParsedPhoneCommand[] = [];
+      for (const step of parsedSteps) {
+        const prev = deduped[deduped.length - 1];
+        if (
+          prev &&
+          prev.type === 'open_app' &&
+          ((prev.appKey === 'instagram' && step.type === 'instagram_action') ||
+            (prev.appKey === 'youtube' && step.type === 'youtube_search') ||
+            (prev.appKey === 'maps' && step.type === 'maps_search') ||
+            (prev.appKey === 'spotify' && step.type === 'spotify_search') ||
+            (prev.appKey === 'chrome' && step.type === 'web_search') ||
+            (prev.appKey === 'telegram' && step.type === 'telegram_chat') ||
+            (prev.appKey === 'whatsapp' && step.type === 'whatsapp'))
+        ) {
+          deduped[deduped.length - 1] = step;
+        } else {
+          deduped.push(step);
+        }
+      }
+      if (deduped.length === 1) {
+        return deduped[0];
+      }
+      return {
+        type: 'chain',
+        steps: deduped,
+        replyText: deduped.map((s) => s.replyText).join(' '),
+      };
+    }
+  }
+
+  return whole;
 }
 
 function getAndroidBridge(): any | null {
@@ -592,6 +878,149 @@ export function executePhoneCommand(
         window.location.href = `sms:${cleanPhone}?body=${encodeURIComponent(msg)}`;
       } catch {}
       return { executed: true };
+    }
+
+    case 'chain': {
+      const steps = cmd.steps || [];
+      let anyExecuted = false;
+      for (const step of steps) {
+        const res = executePhoneCommand(step, onScheduleReminder, onClearReminders);
+        if (res.executed) anyExecuted = true;
+      }
+      return { executed: anyExecuted };
+    }
+
+    case 'instagram_action': {
+      const mode = cmd.instagramMode || 'search';
+      const target = (cmd.username || cmd.query || '').trim();
+      const msg = (cmd.message || '').trim();
+      if (msg && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(msg).catch(() => {});
+      }
+      if (bridge && typeof bridge.openInstagramAction === 'function') {
+        const ok = Boolean(bridge.openInstagramAction(mode, target, msg));
+        if (ok) return { executed: true };
+      }
+      const cleanUser = (cmd.username || '').replace(/^@/, '').trim();
+      const url =
+        mode === 'dm' && cleanUser
+          ? `https://ig.me/m/${encodeURIComponent(cleanUser)}`
+          : cleanUser
+          ? `https://www.instagram.com/${encodeURIComponent(cleanUser)}/`
+          : `https://www.instagram.com/explore/search/keyword/?q=${encodeURIComponent(target)}`;
+      try {
+        const a = document.createElement('a');
+        a.href = url;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      } catch {}
+      return { executed: true, detail: url };
+    }
+
+    case 'youtube_search': {
+      const q = (cmd.query || '').trim();
+      if (!q) return { executed: false };
+      if (bridge && typeof bridge.searchYouTube === 'function') {
+        const ok = Boolean(bridge.searchYouTube(q));
+        if (ok) return { executed: true };
+      }
+      const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`;
+      try {
+        const a = document.createElement('a');
+        a.href = url;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      } catch {}
+      return { executed: true, detail: url };
+    }
+
+    case 'maps_search': {
+      const q = (cmd.query || '').trim();
+      if (!q) return { executed: false };
+      if (bridge && typeof bridge.searchMaps === 'function') {
+        const ok = Boolean(bridge.searchMaps(q, Boolean(cmd.navigate)));
+        if (ok) return { executed: true };
+      }
+      const url = cmd.navigate
+        ? `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(q)}`
+        : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
+      try {
+        const a = document.createElement('a');
+        a.href = url;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      } catch {}
+      return { executed: true, detail: url };
+    }
+
+    case 'spotify_search': {
+      const q = (cmd.query || '').trim();
+      if (!q) return { executed: false };
+      if (bridge && typeof bridge.searchSpotify === 'function') {
+        const ok = Boolean(bridge.searchSpotify(q));
+        if (ok) return { executed: true };
+      }
+      const url = `https://open.spotify.com/search/${encodeURIComponent(q)}`;
+      try {
+        const a = document.createElement('a');
+        a.href = url;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      } catch {}
+      return { executed: true, detail: url };
+    }
+
+    case 'web_search': {
+      const q = (cmd.query || '').trim();
+      if (!q) return { executed: false };
+      if (bridge && typeof bridge.searchWeb === 'function') {
+        const ok = Boolean(bridge.searchWeb(q));
+        if (ok) return { executed: true };
+      }
+      const url = `https://www.google.com/search?q=${encodeURIComponent(q)}`;
+      try {
+        const a = document.createElement('a');
+        a.href = url;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      } catch {}
+      return { executed: true, detail: url };
+    }
+
+    case 'telegram_chat': {
+      const u = (cmd.username || '').replace(/^@/, '').trim();
+      const msg = (cmd.message || '').trim();
+      if (!u) return { executed: false };
+      if (bridge && typeof bridge.openTelegram === 'function') {
+        const ok = Boolean(bridge.openTelegram(u, msg));
+        if (ok) return { executed: true };
+      }
+      const url = `https://t.me/${encodeURIComponent(u)}`;
+      try {
+        const a = document.createElement('a');
+        a.href = url;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      } catch {}
+      return { executed: true, detail: url };
     }
 
     case 'accessibility_setup': {

@@ -19,37 +19,33 @@ export interface VerifiedVoice {
   lang: string;
   isFemale: boolean;
   isNeural: boolean;
-  provider: 'gemini' | 'browser' | 'edge';
+  provider: 'elevenlabs' | 'browser';
   voiceURI?: string;
 }
 
 export function detectLanguage(text: string): 'hi' | 'hinglish' | 'en' {
   if (!text) return 'en';
-  if (/[\u0900-\u097F]/.test(text)) {
-    return 'hi';
-  }
-  const hinglishTokens =
-    /\b(kya|hai|hain|batao|kaise|kaisa|kaisi|haan|nahi|mera|meri|mere|mujhe|hum|aap|tum|theek|shukriya|dost|namaste|achha|accha|karo|karna|raha|rahi|samajh|suno|bhai|bolo|khol|bana|likho)\b/i;
-  if (hinglishTokens.test(text)) {
+  if (/[\u0900-\u097F]/.test(text)) return 'hi';
+  if (
+    /\b(kya|hai|hain|batao|kaise|kaisa|kaisi|haan|nahi|nhi|mera|meri|mere|mujhe|hum|aap|tum|theek|shukriya|dost|namaste|achha|accha|karo|karna|raha|rahi|samajh|suno|bhai|bolo|khol|bana|likho|bhej|bhejo)\b/i.test(
+      text
+    )
+  ) {
     return 'hinglish';
   }
   return 'en';
 }
 
-function selectSupportedRecorderMime(): string {
+export function getVoiceDisplayLabel(characterId?: CharacterId, voiceURI?: string): string {
+  return getStudioVoiceDisplayLabel(characterId, voiceURI);
+}
+
+function selectRecorderMime(): string {
   if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
     return '';
   }
-  const candidates = [
-    'audio/webm;codecs=opus',
-    'audio/webm',
-    'audio/mp4',
-    'audio/ogg;codecs=opus',
-  ];
-  for (const mime of candidates) {
-    if (MediaRecorder.isTypeSupported(mime)) {
-      return mime;
-    }
+  for (const mime of ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus']) {
+    if (MediaRecorder.isTypeSupported(mime)) return mime;
   }
   return '';
 }
@@ -63,50 +59,45 @@ function blobToBase64(blob: Blob): Promise<string> {
   });
 }
 
-function base64ToObjectUrl(base64: string, mimeType: string): { url: string; isObjectUrl: boolean } {
+function base64ToAudioUrl(base64: string, mimeType: string): { url: string; isObjectUrl: boolean } {
   try {
-    if (typeof atob === 'function' && typeof Blob !== 'undefined' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+    if (typeof atob === 'function' && typeof Blob !== 'undefined' && typeof URL?.createObjectURL === 'function') {
       const binary = atob(base64);
-      const len = binary.length;
-      const bytes = new Uint8Array(len);
-      for (let i = 0; i < len; i++) {
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
         bytes[i] = binary.charCodeAt(i);
       }
-      const blob = new Blob([bytes], { type: mimeType || 'audio/wav' });
-      return { url: URL.createObjectURL(blob), isObjectUrl: true };
+      return { url: URL.createObjectURL(new Blob([bytes], { type: mimeType || 'audio/mpeg' })), isObjectUrl: true };
     }
   } catch {
     // Fallback to inline data URI if Blob decoding is unavailable
   }
-  return { url: `data:${mimeType || 'audio/wav'};base64,${base64}`, isObjectUrl: false };
+  return { url: `data:${mimeType || 'audio/mpeg'};base64,${base64}`, isObjectUrl: false };
 }
 
-export function getVoiceDisplayLabel(characterId?: CharacterId, voiceURI?: string): string {
-  return getStudioVoiceDisplayLabel(characterId, voiceURI);
+function matchesMaleVoiceName(name: string): boolean {
+  return /\b(male|man|madhur|prabhat|ravi|hemant|david|mark|george|daniel|alex|guy|andrew|ryan|james|matthew|chris|brian|william)\b/i.test(
+    name
+  );
 }
 
-function resolveRequestedVoiceURI(characterId: CharacterId, requestedURI?: string): string {
-  return normalizeStudioVoiceURIForCharacter(characterId, requestedURI);
+function matchesFemaleVoiceName(name: string): boolean {
+  return (
+    !matchesMaleVoiceName(name) &&
+    /\b(female|woman|swara|neerja|kalpana|heera|kavya|nisha|riya|ava|emma|jenny|aria|samantha|zira|victoria|karen|moira|tessa|susan|hazel)\b/i.test(
+      name
+    )
+  );
 }
 
-function isServerTtsGenderMismatch(characterId: CharacterId, data: any): boolean {
-  const isMaleRequested = characterId === 'jarvis-male';
-  const serverGender = typeof data?.gender === 'string' ? data.gender.toLowerCase() : '';
-  if (isMaleRequested) {
-    if (serverGender === 'male') return false;
-    if (serverGender === 'female') return true;
-    const voiceLabel = String(data?.voice || '').trim();
-    if (!voiceLabel) return true;
-    if (/\b(nova|sweet|meera|tara|diya|zoya|ananya|swara|neerja|girl|female|aoede|sulafat|leda|kore|zephyr)\b/i.test(voiceLabel)) {
-      return true;
-    }
-    const confirmedMale = /\b(samar|arjun|rohan|vikram|kabir|aarav|boy|male|madhur|prabhat|charon|orus|alnilam|fenrir|puck|jarvis)\b/i.test(
-      voiceLabel
-    );
-    return !confirmedMale;
-  }
-  if (serverGender === 'male') return true;
-  return false;
+type PreparedChunk =
+  | { kind: 'audio'; url: string; isObjectUrl: boolean; label: string; text: string }
+  | { kind: 'device'; text: string; lang: 'hi' | 'hinglish' | 'en' }
+  | { kind: 'skip' };
+
+interface QueueItem {
+  text: string;
+  preparedPromise: Promise<PreparedChunk> | null;
 }
 
 export function useSpeech(options?: {
@@ -132,118 +123,107 @@ export function useSpeech(options?: {
   const [activeMessageId, setActiveMessageId] = useState<string | null>(null);
   const [speechSupported, setSpeechSupported] = useState({ stt: false, tts: false });
   const [speechError, setSpeechError] = useState<string | null>(null);
-
   const [verifiedVoices, setVerifiedVoices] = useState<VerifiedVoice[]>([]);
   const [activeVoiceName, setActiveVoiceName] = useState<string>(() =>
     getVoiceDisplayLabel(options?.characterId, options?.voiceURI)
   );
 
+  // Live option refs (avoid stale closures across async callbacks)
+  const characterIdRef = useRef<CharacterId>(options?.characterId || 'jarvis-female');
+  characterIdRef.current = options?.characterId || 'jarvis-female';
+  const voiceURIRef = useRef<string | undefined>(options?.voiceURI);
+  voiceURIRef.current = options?.voiceURI;
+  const voiceToneRef = useRef<string>(options?.voiceTone || 'nova-studio');
+  voiceToneRef.current = options?.voiceTone || 'nova-studio';
+  const rateRef = useRef<number>(options?.rate ?? 1.0);
+  rateRef.current = options?.rate ?? 1.0;
+  const pitchRef = useRef<number>(options?.pitch ?? 1.0);
+  pitchRef.current = options?.pitch ?? 1.0;
+  const volumeRef = useRef<number>(options?.volume ?? 1.0);
+  volumeRef.current = options?.volume ?? 1.0;
+  const preferNeuralRef = useRef<boolean>(options?.preferNeuralVoice ?? true);
+  preferNeuralRef.current = options?.preferNeuralVoice ?? true;
+  const autoVoicePrecisionRef = useRef<boolean>(options?.autoVoicePrecision !== false);
+  autoVoicePrecisionRef.current = options?.autoVoicePrecision !== false;
+  const languageRef = useRef<string | undefined>(options?.language);
+  languageRef.current = options?.language;
+  const isOnlineRef = useRef<boolean | undefined>(options?.isOnline);
+  isOnlineRef.current = options?.isOnline;
+  const onCompleteRef = useRef(options?.onTranscriptComplete);
+  onCompleteRef.current = options?.onTranscriptComplete;
+  const onEmptyRef = useRef(options?.onEmptyTranscript);
+  onEmptyRef.current = options?.onEmptyTranscript;
+
+  // Audio playback state refs
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const playbackStateRef = useRef<PlaybackState>('idle');
+  playbackStateRef.current = playbackState;
+  const audioUnlockedRef = useRef(false);
+  const wakeLockRef = useRef<any>(null);
+  const blobUrlsRef = useRef<Set<string>>(new Set());
+  const abortControllersRef = useRef<Set<AbortController>>(new Set());
+  const endCallbackRef = useRef<(() => void) | null>(null);
+  const errorCallbackRef = useRef<(() => void) | null>(null);
+
+  // Unified streaming/chunked speech queue refs
+  const speechGenRef = useRef(0);
+  const nativeSessionRef = useRef(0);
+  const queueRef = useRef<QueueItem[]>([]);
+  const streamOpenRef = useRef(false);
+  const streamEndedRef = useRef(false);
+  const drainingRef = useRef(false);
+  const prefetchBusyRef = useRef(false);
+  const isPausedRef = useRef(false);
+  const resumeWaiterRef = useRef<(() => void) | null>(null);
+  const onQueueDoneRef = useRef<(() => void) | null>(null);
+  const activeOverrideRef = useRef<{
+    characterId: CharacterId;
+    voiceURI: string;
+    voiceTone: string;
+  } | null>(null);
+
+  // Silent MediaRecorder + adaptive VAD mic capture refs
+  const isListeningRef = useRef(false);
+  isListeningRef.current = isListening;
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const micCtxRef = useRef<AudioContext | null>(null);
+  const micLevelRef = useRef(0);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recordedChunksRef = useRef<BlobPart[]>([]);
+  const vadTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const maxCaptureTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const captureCancelledRef = useRef(false);
+  const speechDetectedRef = useRef(false);
+  const speechFramesRef = useRef(0);
+  const lastSpeechAtRef = useRef(0);
+  const captureStartedAtRef = useRef(0);
+  const listenSeqRef = useRef(0);
+  const noiseFloorRef = useRef(0.004);
+
+  const syllablePulseRef = useRef({ ts: 0, open: 0, round: 0, wide: 0 });
+
   useEffect(() => {
     setActiveVoiceName(getVoiceDisplayLabel(options?.characterId, options?.voiceURI));
   }, [options?.characterId, options?.voiceURI]);
 
-  // Audio playback & background keep-alive refs
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const audioCtxRef = useRef<AudioContext | null>(null);
-  const analyserRef = useRef<AnalyserNode | null>(null);
-  const freqBufferRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
-  const wakeLockRef = useRef<any>(null);
-  const playbackStateRef = useRef<PlaybackState>('idle');
-  playbackStateRef.current = playbackState;
+  const releaseBlobUrl = useCallback((url?: string) => {
+    if (!url || !blobUrlsRef.current.has(url)) return;
+    blobUrlsRef.current.delete(url);
+    try {
+      URL.revokeObjectURL(url);
+    } catch {}
+  }, []);
 
-  // Silent MediaRecorder + Web Audio VAD capture refs (zero Android SpeechRecognizer 'tilic' chime!)
-  const isListeningRef = useRef<boolean>(false);
-  isListeningRef.current = isListening;
-  const micStreamRef = useRef<MediaStream | null>(null);
-  const micAudioCtxRef = useRef<AudioContext | null>(null);
-  const micLevelRef = useRef<number>(0);
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const recordedChunksRef = useRef<BlobPart[]>([]);
-  const vadTimerRef = useRef<any>(null);
-  const maxCaptureTimerRef = useRef<any>(null);
-  const captureCancelledRef = useRef<boolean>(false);
-  const speechDetectedRef = useRef<boolean>(false);
-  const speechFramesRef = useRef<number>(0);
-  const lastSpeechAtRef = useRef<number>(0);
-  const captureStartedAtRef = useRef<number>(0);
-  const listenSeqRef = useRef<number>(0);
-  const noiseFloorRef = useRef<number>(0.004);
-  const audioUnlockedRef = useRef<boolean>(false);
+  const releaseAllBlobUrls = useCallback(() => {
+    for (const url of blobUrlsRef.current) {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {}
+    }
+    blobUrlsRef.current.clear();
+  }, []);
 
-  const onCompleteRef = useRef(options?.onTranscriptComplete);
-  onCompleteRef.current = options?.onTranscriptComplete;
-  const onEmptyTranscriptRef = useRef(options?.onEmptyTranscript);
-  onEmptyTranscriptRef.current = options?.onEmptyTranscript;
-  const languageRef = useRef(options?.language);
-  languageRef.current = options?.language;
-  const isOnlineOptionRef = useRef<boolean | undefined>(options?.isOnline);
-  isOnlineOptionRef.current = options?.isOnline;
-  const currentEndCallbackRef = useRef<(() => void) | null>(null);
-
-  // Streaming sentence-by-sentence TTS queue refs (parallel lookahead pre-fetching for near-instant voice replies!)
-  type PreparedAudioResult =
-    | { kind: 'audio'; src: string; isObjectUrl: boolean; voice: string }
-    | { kind: 'browser'; text: string; lang: 'hi' | 'hinglish' | 'en' }
-    | { kind: 'skip' };
-
-  interface SpeechQueueItem {
-    text: string;
-    promise: Promise<PreparedAudioResult> | null;
-  }
-
-  const speechGenRef = useRef<number>(0);
-  const activeTtsControllersRef = useRef<Set<AbortController>>(new Set());
-  const managedBlobUrlsRef = useRef<Set<string>>(new Set());
-  const speechQueueRef = useRef<SpeechQueueItem[]>([]);
-  const streamActiveRef = useRef<boolean>(false);
-  const streamEndedRef = useRef<boolean>(false);
-  const streamPlayingRef = useRef<boolean>(false);
-  const streamOnDoneRef = useRef<(() => void) | null>(null);
-  const streamOverrideRef = useRef<{
-    characterId?: CharacterId;
-    voiceURI?: string;
-    voiceTone?: string;
-  } | null>(null);
-  const ttsInFlightRef = useRef<boolean>(false);
-  const streamBackupOnlyRef = useRef<boolean>(false);
-  const isPausedRef = useRef<boolean>(false);
-  const resumeQueueWaiterRef = useRef<(() => void) | null>(null);
-  const activeUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
-  const nativeTtsSessionRef = useRef<number>(0);
-
-  const rate = options?.rate ?? 1.0;
-  const pitch = options?.pitch ?? 1.0;
-  const volume = options?.volume ?? 1.0;
-  const preferNeural = options?.preferNeuralVoice ?? true;
-  const rateRef = useRef(rate);
-  rateRef.current = rate;
-  const volumeRef = useRef(volume);
-  volumeRef.current = volume;
-  const preferNeuralRef = useRef(preferNeural);
-  preferNeuralRef.current = preferNeural;
-  const autoVoicePrecisionRef = useRef<boolean>(options?.autoVoicePrecision !== false);
-  autoVoicePrecisionRef.current = options?.autoVoicePrecision !== false;
-  const voiceURIRef = useRef(options?.voiceURI);
-  voiceURIRef.current = options?.voiceURI;
-  const voiceToneRef = useRef(options?.voiceTone);
-  voiceToneRef.current = options?.voiceTone;
-  const characterIdRef = useRef<CharacterId>(options?.characterId || 'jarvis-female');
-  characterIdRef.current = options?.characterId || 'jarvis-female';
-  const emotionRef = useRef<string>(options?.emotion || 'calm');
-  emotionRef.current = options?.emotion || 'calm';
-  const getEmotionRef = useRef<(() => string) | undefined>(options?.getEmotion);
-  getEmotionRef.current = options?.getEmotion;
-  const resolveCurrentEmotion = () => getEmotionRef.current?.() || emotionRef.current || 'calm';
-
-  // Browser TTS boundary lip-sync state (tracks live syllable pulse when using native speechSynthesis)
-  const browserBoundaryPulseRef = useRef<{
-    timestamp: number;
-    openness: number;
-    roundness: number;
-    wideness: number;
-  }>({ timestamp: 0, openness: 0, roundness: 0, wideness: 0 });
-
-  const teardownSilentCapture = useCallback(() => {
+  const teardownMic = useCallback(() => {
     if (vadTimerRef.current) {
       clearInterval(vadTimerRef.current);
       vadTimerRef.current = null;
@@ -267,105 +247,76 @@ export function useSpeech(options?: {
       micStreamRef.current.getTracks().forEach((t) => t.stop());
       micStreamRef.current = null;
     }
-    if (micAudioCtxRef.current) {
-      micAudioCtxRef.current.close().catch(() => {});
-      micAudioCtxRef.current = null;
+    if (micCtxRef.current) {
+      micCtxRef.current.close().catch(() => {});
+      micCtxRef.current = null;
     }
     micLevelRef.current = 0;
   }, []);
 
-  // Initialize Voices & Audio Element
+  // Initialize audio element + voice list
   useEffect(() => {
     const hasSTT =
       typeof navigator !== 'undefined' &&
-      !!navigator.mediaDevices?.getUserMedia &&
+      Boolean(navigator.mediaDevices?.getUserMedia) &&
       typeof MediaRecorder !== 'undefined';
     const hasTTS = typeof window !== 'undefined' && 'speechSynthesis' in window;
-
     setSpeechSupported({ stt: hasSTT, tts: hasTTS });
 
-    const updateVerifiedVoices = () => {
-      const voiceList: VerifiedVoice[] = [
+    const refreshVoices = () => {
+      const list: VerifiedVoice[] = [
         ...STUDIO_BOY_VOICES.map((v) => ({
           id: v.uri,
           name: v.settingsListName,
-          lang: 'multilingual',
+          lang: 'hi-IN / en-IN',
           isFemale: false,
           isNeural: true,
-          provider: 'gemini' as const,
+          provider: 'elevenlabs' as const,
           voiceURI: v.uri,
         })),
         ...STUDIO_GIRL_VOICES.map((v) => ({
           id: v.uri,
           name: v.settingsListName,
-          lang: 'multilingual',
+          lang: 'hi-IN / en-IN',
           isFemale: true,
           isNeural: true,
-          provider: 'gemini' as const,
+          provider: 'elevenlabs' as const,
           voiceURI: v.uri,
         })),
       ];
 
       if (hasTTS) {
-        const browserVoices = window.speechSynthesis.getVoices();
-        for (const v of browserVoices) {
-          const lowerName = v.name.toLowerCase();
-          const isExplicitMale =
-            /\b(male|man|ravi|hemant|david|mark|george|daniel|alex|arthur|guy|andrew|ryan|james|matthew|chris|brian)\b/i.test(
-              lowerName
-            );
-          const isFemale =
-            !isExplicitMale &&
-            (lowerName.includes('female') ||
-              lowerName.includes('samantha') ||
-              lowerName.includes('victoria') ||
-              lowerName.includes('zira') ||
-              lowerName.includes('karen') ||
-              lowerName.includes('moira') ||
-              lowerName.includes('tessa') ||
-              lowerName.includes('emma') ||
-              lowerName.includes('jenny') ||
-              lowerName.includes('aria') ||
-              lowerName.includes('ava') ||
-              lowerName.includes('susan') ||
-              lowerName.includes('hazel'));
-
-          const isNeural =
-            lowerName.includes('natural') ||
-            lowerName.includes('neural') ||
-            lowerName.includes('google') ||
-            lowerName.includes('online');
-
-          voiceList.push({
+        for (const v of window.speechSynthesis.getVoices()) {
+          const isFemale = matchesFemaleVoiceName(v.name);
+          list.push({
             id: `browser-${v.voiceURI || v.name}-${v.lang}`,
             name: `${v.name} (${v.lang})`,
             lang: v.lang,
             isFemale,
-            isNeural,
+            isNeural: /natural|neural|google|online/i.test(v.name),
             provider: 'browser',
             voiceURI: v.voiceURI,
           });
         }
       }
-
-      setVerifiedVoices(voiceList);
+      setVerifiedVoices(list);
     };
 
-    updateVerifiedVoices();
+    refreshVoices();
     if (hasTTS) {
-      window.speechSynthesis.onvoiceschanged = updateVerifiedVoices;
+      window.speechSynthesis.onvoiceschanged = refreshVoices;
     }
 
     const audio = new Audio();
-    audio.crossOrigin = 'anonymous';
     audio.preload = 'auto';
     (audio as any).playsInline = true;
     audioRef.current = audio;
 
     audio.onended = () => {
-      if (currentEndCallbackRef.current) {
-        const cb = currentEndCallbackRef.current;
-        currentEndCallbackRef.current = null;
+      const cb = endCallbackRef.current;
+      endCallbackRef.current = null;
+      errorCallbackRef.current = null;
+      if (cb) {
         cb();
         return;
       }
@@ -373,12 +324,18 @@ export function useSpeech(options?: {
       setActiveMessageId(null);
     };
 
-    audio.onerror = (e) => {
-      console.warn('Audio element error:', e);
-      if (currentEndCallbackRef.current) {
-        const cb = currentEndCallbackRef.current;
-        currentEndCallbackRef.current = null;
-        cb();
+    audio.onerror = () => {
+      if (!audio.getAttribute('src')) return;
+      const errCb = errorCallbackRef.current;
+      const endCb = endCallbackRef.current;
+      errorCallbackRef.current = null;
+      endCallbackRef.current = null;
+      if (errCb) {
+        errCb();
+        return;
+      }
+      if (endCb) {
+        endCb();
         return;
       }
       setPlaybackState('idle');
@@ -387,836 +344,538 @@ export function useSpeech(options?: {
 
     return () => {
       speechGenRef.current += 1;
-      for (const ctrl of activeTtsControllersRef.current) {
+      nativeSessionRef.current += 1;
+      for (const c of abortControllersRef.current) {
         try {
-          ctrl.abort();
+          c.abort();
         } catch {}
       }
-      activeTtsControllersRef.current.clear();
+      abortControllersRef.current.clear();
       captureCancelledRef.current = true;
-      teardownSilentCapture();
+      teardownMic();
+      releaseAllBlobUrls();
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current.removeAttribute('src');
+      }
       if (wakeLockRef.current) {
         wakeLockRef.current.release?.().catch(() => {});
         wakeLockRef.current = null;
       }
       try {
         (window as any).NovaAndroidBridge?.setBackgroundSpeakMode?.(false);
+        (window as any).NovaAndroidBridge?.stopOfflineSpeech?.();
       } catch {}
-      if (audioRef.current) {
-        audioRef.current.pause();
-        audioRef.current.src = '';
-      }
-      for (const blobUrl of managedBlobUrlsRef.current) {
+      if (hasTTS) {
         try {
-          URL.revokeObjectURL(blobUrl);
+          window.speechSynthesis.cancel();
         } catch {}
-      }
-      managedBlobUrlsRef.current.clear();
-      if (audioCtxRef.current) {
-        try {
-          audioCtxRef.current.close();
-        } catch {}
-      }
-      if (hasTTS && window.speechSynthesis.speaking) {
-        window.speechSynthesis.cancel();
       }
     };
-  }, [teardownSilentCapture]);
+  }, [releaseAllBlobUrls, teardownMic]);
 
-  // Background Speak Mode: Keep HTMLAudioElement wired directly to the native OS media output
-  // (NEVER route <audio> through AudioContext.createMediaElementSource, which Chrome/Android suspends and mutes when backgrounded or screen-locked!).
-  const ensureAudioAnalyser = useCallback(async () => {
-    const audio = audioRef.current;
-    if (!audio) return;
-    audio.muted = false;
-  }, []);
-
-  // Unlock HTMLAudioElement & Web Audio synchronously during user gesture WITHOUT touching active audioRef.current
   const unlockAudioPlayback = useCallback(() => {
+    if (audioUnlockedRef.current || typeof window === 'undefined') return;
     try {
-      if (typeof window === 'undefined') return;
-      const AudioContextCtor =
-        window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (AudioContextCtor) {
-        if (!audioCtxRef.current) {
-          audioCtxRef.current = new AudioContextCtor();
-        }
-        if (audioCtxRef.current.state === 'suspended') {
-          audioCtxRef.current.resume().catch(() => {});
-        }
-      }
-      if (!audioUnlockedRef.current) {
-        audioUnlockedRef.current = true;
-        // Ephemeral 1-sample silent WAV unlocks mobile Chrome/WebView media autoplay without disturbing audioRef.current
-        const silentWav =
-          'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
-        const probe = new Audio(silentWav);
-        probe.muted = true;
-        const p = probe.play();
-        if (p && typeof p.then === 'function') {
-          p.then(() => {
-            probe.pause();
-            probe.src = '';
-          }).catch(() => {
-            audioUnlockedRef.current = false;
-          });
-        }
+      audioUnlockedRef.current = true;
+      const probe = new Audio(
+        'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA'
+      );
+      probe.muted = true;
+      const p = probe.play();
+      if (p && typeof p.then === 'function') {
+        p.then(() => {
+          probe.pause();
+          probe.removeAttribute('src');
+        }).catch(() => {
+          audioUnlockedRef.current = false;
+        });
       }
     } catch {
-      // Safe no-op
+      audioUnlockedRef.current = false;
     }
   }, []);
 
-  // Automatically unlock audio on the user's very first tap/click/key anywhere in the app
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const handleFirstGesture = () => {
-      unlockAudioPlayback();
-    };
-    window.addEventListener('pointerdown', handleFirstGesture, { passive: true });
-    window.addEventListener('touchstart', handleFirstGesture, { passive: true });
-    window.addEventListener('keydown', handleFirstGesture, { passive: true });
+    const onGesture = () => unlockAudioPlayback();
+    window.addEventListener('pointerdown', onGesture, { passive: true });
+    window.addEventListener('touchstart', onGesture, { passive: true });
+    window.addEventListener('keydown', onGesture, { passive: true });
     return () => {
-      window.removeEventListener('pointerdown', handleFirstGesture);
-      window.removeEventListener('touchstart', handleFirstGesture);
-      window.removeEventListener('keydown', handleFirstGesture);
+      window.removeEventListener('pointerdown', onGesture);
+      window.removeEventListener('touchstart', onGesture);
+      window.removeEventListener('keydown', onGesture);
     };
   }, [unlockAudioPlayback]);
 
-  // Returns normalized 0..1 live voice amplitude (both while AI speaks AND while user speaks into Mic)
   const getAudioLevel = useCallback((): number => {
-    if (isListeningRef.current) {
-      return micLevelRef.current;
-    }
-
-    if (playbackStateRef.current !== 'playing') {
-      return 0;
-    }
-
-    if (analyserRef.current && freqBufferRef.current && audioRef.current && !audioRef.current.paused) {
-      analyserRef.current.getByteFrequencyData(freqBufferRef.current);
-      let sum = 0;
-      const bins = Math.min(24, freqBufferRef.current.length);
-      for (let i = 1; i < bins; i++) {
-        sum += freqBufferRef.current[i];
-      }
-      const avg = sum / Math.max(1, bins - 1);
-      const normalized = Math.min(1, avg / 110);
-      if (normalized > 0.02) {
-        return normalized;
-      }
-    }
-
-    const now = performance.now() / 1000;
-    const cadence =
-      0.42 + 0.3 * Math.sin(now * 11.5) + 0.2 * Math.sin(now * 5.7) + 0.08 * Math.cos(now * 19);
-    return Math.max(0.08, Math.min(0.92, cadence));
+    if (isListeningRef.current) return micLevelRef.current;
+    if (playbackStateRef.current !== 'playing') return 0;
+    const t = performance.now() / 1000;
+    const pulse = 0.44 + 0.28 * Math.sin(t * 11.2) + 0.18 * Math.sin(t * 5.4) + 0.08 * Math.cos(t * 18.5);
+    return Math.max(0.08, Math.min(0.92, pulse));
   }, []);
 
-  /**
-   * Real-time audio-synchronized Lip-Sync viseme extractor:
-   * - Uses Web Audio FFT multi-band formant energy when playing Edge Neural TTS audio.
-   * - Uses SpeechSynthesis onboundary syllable bursts + natural cadence during browser TTS fallback.
-   */
   const getLipSyncFrame = useCallback((): LipSyncFrame => {
-    if (playbackStateRef.current !== 'playing') {
-      return SILENT_LIP_SYNC;
-    }
-
-    // 1. Live Web Audio FFT analysis on active <audio> playback
-    if (analyserRef.current && freqBufferRef.current && audioRef.current && !audioRef.current.paused) {
-      analyserRef.current.getByteFrequencyData(freqBufferRef.current);
-      const buf = freqBufferRef.current;
-      const len = buf.length;
-      if (len >= 16) {
-        // Low vocal fundamental / jaw energy (bins 1..5)
-        let lowSum = 0;
-        for (let i = 1; i <= 5; i++) lowSum += buf[i];
-        // Mid vocal formant / vowel openness (bins 6..15)
-        let midSum = 0;
-        for (let i = 6; i <= 15; i++) midSum += buf[i];
-        // High consonant / sibilant articulation (bins 16..32)
-        const hiEnd = Math.min(len - 1, 32);
-        let highSum = 0;
-        for (let i = 16; i <= hiEnd; i++) highSum += buf[i];
-
-        const low = Math.min(1, lowSum / (5 * 140));
-        const mid = Math.min(1, midSum / (10 * 125));
-        const high = Math.min(1, highSum / (Math.max(1, hiEnd - 15) * 95));
-        const level = Math.min(1, low * 0.45 + mid * 0.42 + high * 0.13);
-
-        if (level > 0.025) {
-          const jawOpen = Math.min(1, Math.pow(low * 0.62 + mid * 0.48, 0.88) * 1.18);
-          const mouthWide = Math.min(1, Math.max(0, mid * 0.65 + high * 0.45 - low * 0.15));
-          const mouthRound = Math.min(1, Math.max(0, low * 0.85 - high * 0.45));
-          return {
-            level,
-            jawOpen,
-            mouthWide,
-            mouthRound,
-            energyHigh: high,
-            active: true,
-          };
-        }
-      }
-    }
-
-    // 2. Browser speechSynthesis fallback: syllable-synchronized boundary decay
+    if (playbackStateRef.current !== 'playing') return SILENT_LIP_SYNC;
     const nowMs = performance.now();
-    const pulse = browserBoundaryPulseRef.current;
-    const elapsedSinceWord = (nowMs - pulse.timestamp) / 1000;
     const nowSec = nowMs / 1000;
+    const pulse = syllablePulseRef.current;
+    const age = (nowMs - pulse.ts) / 1000;
 
-    if (elapsedSinceWord < 0.45 && pulse.openness > 0.05) {
-      const env = Math.max(0, 1 - elapsedSinceWord / 0.45);
-      const syllableWave = 0.65 + 0.35 * Math.sin(nowSec * 16.5);
-      const jawOpen = Math.min(1, pulse.openness * env * syllableWave);
+    if (age < 0.42 && pulse.open > 0.05) {
+      const env = Math.max(0, 1 - age / 0.42);
+      const jawOpen = Math.min(1, pulse.open * env * (0.65 + 0.35 * Math.sin(nowSec * 16)));
       return {
         level: Math.min(1, jawOpen * 0.92),
         jawOpen,
-        mouthWide: pulse.wideness * env,
-        mouthRound: pulse.roundness * env,
-        energyHigh: Math.min(1, Math.abs(Math.cos(nowSec * 21)) * env * 0.7),
+        mouthWide: pulse.wide * env,
+        mouthRound: pulse.round * env,
+        energyHigh: Math.min(1, Math.abs(Math.cos(nowSec * 20)) * env * 0.7),
         active: true,
       };
     }
 
-    // Smooth conversational cadence when audio element hasn't reported FFT bins yet
-    const syllable = Math.max(0, Math.sin(nowSec * 12.2) * 0.55 + Math.sin(nowSec * 6.8) * 0.3 + 0.38);
+    const syl = Math.max(0, Math.sin(nowSec * 12) * 0.52 + Math.sin(nowSec * 6.5) * 0.3 + 0.38);
     return {
-      level: Math.min(0.88, syllable),
-      jawOpen: Math.min(0.85, syllable * 0.92),
-      mouthWide: 0.25 + 0.25 * Math.sin(nowSec * 7.4),
-      mouthRound: Math.max(0, 0.3 * Math.cos(nowSec * 5.2)),
-      energyHigh: 0.3 + 0.25 * Math.abs(Math.sin(nowSec * 15)),
+      level: Math.min(0.88, syl),
+      jawOpen: Math.min(0.85, syl * 0.92),
+      mouthWide: 0.24 + 0.22 * Math.sin(nowSec * 7.2),
+      mouthRound: Math.max(0, 0.28 * Math.cos(nowSec * 5.1)),
+      energyHigh: 0.28 + 0.24 * Math.abs(Math.sin(nowSec * 15)),
       active: true,
     };
   }, []);
 
-  const speakWithBrowserNative = useCallback(
-    (
-      text: string,
-      targetLang: 'hi' | 'hinglish' | 'en',
-      onEnd?: () => void,
-      overrideCharacterId?: CharacterId,
-      overrideVoiceURI?: string
-    ) => {
-      const activeChar = overrideCharacterId || characterIdRef.current;
-      const isMale = activeChar === 'jarvis-male';
-
-      // Priority A (Android APK): Chain safe chunks through native Android offline TextToSpeech
-      // so replies longer than TextToSpeech.getMaxSpeechInputLength() (~4000 chars) never clip.
-      if (typeof window !== 'undefined') {
-        const bridge = (window as any).NovaAndroidBridge;
-        if (bridge && typeof bridge.speakOffline === 'function') {
-          try {
-            const langTag = targetLang === 'en' ? 'en-US' : 'hi-IN';
-            const nativeChunks = splitTextForSpeech(text, {
-              firstChunkMaxChars: 900,
-              maxChunkChars: 1400,
-            });
-            const chunksToSpeak = nativeChunks.length > 0 ? nativeChunks : [text];
-            const nativeSessionId = ++nativeTtsSessionRef.current;
-            const genAtStart = speechGenRef.current;
-            let nativeIdx = 0;
-
-            const finishNative = () => {
-              if (nativeSessionId !== nativeTtsSessionRef.current || genAtStart !== speechGenRef.current) {
-                return;
-              }
-              setPlaybackState('idle');
-              setActiveMessageId(null);
-              if (onEnd) onEnd();
-            };
-
-            const speakNextNativeChunk = (): boolean => {
-              if (nativeSessionId !== nativeTtsSessionRef.current || genAtStart !== speechGenRef.current) {
-                return false;
-              }
-              if (nativeIdx >= chunksToSpeak.length) {
-                finishNative();
-                return true;
-              }
-              const chunk = chunksToSpeak[nativeIdx++];
-              return Boolean(bridge.speakOffline(chunk, langTag, rate, pitch, !isMale));
-            };
-
-            (window as any).__onNovaNativeTtsStart = () => {
-              if (nativeSessionId !== nativeTtsSessionRef.current || genAtStart !== speechGenRef.current) return;
-              setPlaybackState('playing');
-            };
-            (window as any).__onNovaNativeTtsEnd = () => {
-              if (nativeSessionId !== nativeTtsSessionRef.current || genAtStart !== speechGenRef.current) return;
-              if (nativeIdx < chunksToSpeak.length) {
-                const ok = speakNextNativeChunk();
-                if (!ok) finishNative();
-                return;
-              }
-              finishNative();
-            };
-            (window as any).__onNovaNativeTtsError = () => {
-              if (nativeSessionId !== nativeTtsSessionRef.current || genAtStart !== speechGenRef.current) return;
-              if (nativeIdx < chunksToSpeak.length) {
-                const ok = speakNextNativeChunk();
-                if (!ok) finishNative();
-                return;
-              }
-              finishNative();
-            };
-
-            setActiveVoiceName(getVoiceDisplayLabel(activeChar, overrideVoiceURI || voiceURIRef.current));
-            const started = speakNextNativeChunk();
-            if (started) {
-              setPlaybackState('playing');
-              return;
-            }
-          } catch {
-            // Fall through to Web SpeechSynthesis
-          }
-        }
-      }
-
-      if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-        setSpeechError('Text-to-speech is not supported on this browser.');
-        setPlaybackState('idle');
-        if (onEnd) onEnd();
-        return;
-      }
-
-      window.speechSynthesis.cancel();
-      const allVoices = window.speechSynthesis.getVoices();
-      const maleMatcher = (v: SpeechSynthesisVoice) =>
-        /\b(male|man|ravi|hemant|david|mark|george|daniel|alex|guy|andrew|ryan|james|matthew|chris|brian)\b/i.test(
-          v.name
-        );
-      const isHarshIndianIvr = (v: SpeechSynthesisVoice) =>
-        /\b(swara|neerja|heera|kalpana|veena|leena|lekha)\b/i.test(v.name) ||
-        /hi-in|en-in/i.test(v.lang);
-      const femaleMatcher = (v: SpeechSynthesisVoice) =>
-        !maleMatcher(v) &&
-        !isHarshIndianIvr(v) &&
-        /\b(female|woman|ava|emma|jenny|aria|samantha|zira|victoria|karen|moira|tessa|susan|hazel)\b/i.test(
-          v.name
-        );
-
-      let chosenVoice: SpeechSynthesisVoice | undefined;
-      const requestedURI = overrideVoiceURI || options?.voiceURI;
-
-      if (requestedURI) {
-        const candidate = allVoices.find((v) => v.voiceURI === requestedURI);
-        if (candidate) {
-          const wrongGender =
-            (isMale && femaleMatcher(candidate)) || (!isMale && maleMatcher(candidate));
-          if (!wrongGender && !isHarshIndianIvr(candidate)) {
-            chosenVoice = candidate;
-          }
-        }
-      }
-
-      if (!chosenVoice) {
-        chosenVoice =
-          allVoices.find(
-            (v) =>
-              /multilingual|natural/i.test(v.name) &&
-              (isMale ? maleMatcher(v) : femaleMatcher(v))
-          ) ||
-          allVoices.find((v) => v.lang.startsWith('en') && (isMale ? maleMatcher(v) : femaleMatcher(v))) ||
-          allVoices.find((v) => !isHarshIndianIvr(v) && (isMale ? maleMatcher(v) : femaleMatcher(v))) ||
-          allVoices.find((v) => v.lang.startsWith('en') && !isHarshIndianIvr(v)) ||
-          allVoices.find((v) => v.lang.startsWith('en'));
-      }
-
-      const matchedExplicitGender = chosenVoice
-        ? isMale
-          ? maleMatcher(chosenVoice)
-          : femaleMatcher(chosenVoice)
-        : false;
-
-      const resolvedPitch = isMale
-        ? matchedExplicitGender
-          ? Math.max(0.78, pitch * 0.92)
-          : Math.max(0.7, pitch * 0.78)
-        : matchedExplicitGender
-        ? Math.min(1.16, pitch * 1.04)
-        : Math.min(1.24, pitch * 1.12);
-
-      setActiveVoiceName(
-        chosenVoice
-          ? `${chosenVoice.name}`
-          : isMale
-          ? 'Jarvis · Device Voice'
-          : 'Xenosh · Device Voice'
-      );
-
-      // Split long text into strict <= 165-char sentence/clause/word chunks so Chrome's ~15s
-      // speechSynthesis utterance cutoff bug never clips long paragraphs or punctuation-free text.
-      const sentences = splitTextForSpeech(text, {
-        firstChunkMaxChars: 140,
-        maxChunkChars: 165,
-      });
-      const browserChunks = sentences.length > 0 ? sentences : [text.trim()].filter(Boolean);
-
-      let idx = 0;
-      const genAtStart = speechGenRef.current;
-
-      const speakNext = () => {
-        if (genAtStart !== speechGenRef.current) return;
-        if (idx >= browserChunks.length) {
-          activeUtteranceRef.current = null;
-          setPlaybackState('idle');
-          setActiveMessageId(null);
-          if (onEnd) onEnd();
-          return;
-        }
-
-        const chunk = browserChunks[idx++];
-        const utterance = new SpeechSynthesisUtterance(chunk);
-        activeUtteranceRef.current = utterance;
-        utterance.lang = chosenVoice?.lang || (targetLang === 'hi' && /[\u0900-\u097F]/.test(chunk) ? 'hi-IN' : 'en-US');
-        utterance.rate = rate;
-        utterance.volume = volume;
-        utterance.pitch = resolvedPitch;
-        if (chosenVoice) utterance.voice = chosenVoice;
-
-        utterance.onstart = () => {
-          if (genAtStart !== speechGenRef.current) return;
-          setPlaybackState('playing');
-        };
-
-        utterance.onboundary = (event) => {
-          const word = chunk.slice(event.charIndex, event.charIndex + (event.charLength || 5)).toLowerCase();
-          const hasRoundVowel = /[ou]|उ|ऊ|ओ|औ/.test(word);
-          const hasWideVowel = /[ei]|इ|ई|ए|ऐ/.test(word);
-          const hasOpenVowel = /[a]|अ|आ/.test(word);
-          browserBoundaryPulseRef.current = {
-            timestamp: performance.now(),
-            openness: hasOpenVowel ? 0.85 : hasRoundVowel ? 0.68 : hasWideVowel ? 0.52 : 0.42,
-            roundness: hasRoundVowel ? 0.8 : 0.15,
-            wideness: hasWideVowel ? 0.78 : 0.3,
-          };
-        };
-
-        utterance.onend = () => {
-          if (genAtStart !== speechGenRef.current) return;
-          speakNext();
-        };
-
-        utterance.onerror = (e) => {
-          if (genAtStart !== speechGenRef.current) return;
-          console.warn('Browser TTS error:', e);
-          if (e.error === 'interrupted' || e.error === 'canceled') {
-            activeUtteranceRef.current = null;
-            setPlaybackState('idle');
-            setActiveMessageId(null);
-            return;
-          }
-          speakNext();
-        };
-
-        window.speechSynthesis.speak(utterance);
-      };
-
-      speakNext();
-    },
-    [options?.voiceURI, rate, pitch, volume]
-  );
-
-  const revokeBlobUrl = useCallback((url?: string) => {
-    if (!url || !managedBlobUrlsRef.current.has(url)) return;
-    managedBlobUrlsRef.current.delete(url);
-    try {
-      URL.revokeObjectURL(url);
-    } catch {}
-  }, []);
-
-  const revokeAllBlobUrls = useCallback(() => {
-    for (const blobUrl of managedBlobUrlsRef.current) {
-      try {
-        URL.revokeObjectURL(blobUrl);
-      } catch {}
-    }
-    managedBlobUrlsRef.current.clear();
-  }, []);
-
-  const playAudioElementReliably = useCallback(
-    async (audio: HTMLAudioElement, src: string, playbackRate: number, vol: number): Promise<void> => {
-      audio.muted = false;
-      audio.src = src;
-      audio.playbackRate = playbackRate;
-      audio.volume = vol;
-      try {
-        await audio.play();
-      } catch (firstErr: any) {
-        if (firstErr?.name === 'AbortError') throw firstErr;
-        // Brief AudioContext resume + single retry fixes mobile Chrome / Android WebView intermittent play() drops
-        try {
-          if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
-            await audioCtxRef.current.resume().catch(() => {});
-          }
-        } catch {}
-        await new Promise((r) => setTimeout(r, 80));
-        await audio.play();
-      }
-    },
-    []
-  );
-
-  const fetchServerTtsAudioWithRetry = useCallback(
-    async (
-      payload: {
-        text: string;
-        characterId: CharacterId;
-        voiceName: string;
-        voiceTone: string;
-        emotion: string;
-        fast: boolean;
-        preferBackupOnly?: boolean;
-      },
-      gen: number
-    ): Promise<{ src: string; isObjectUrl: boolean; voice: string; provider?: string } | null> => {
-      const maxAttempts = payload.fast ? 1 : 2;
-      for (let attempt = 0; attempt < maxAttempts; attempt++) {
-        if (gen !== speechGenRef.current) return null;
-        const ctrl = new AbortController();
-        activeTtsControllersRef.current.add(ctrl);
-        const timeoutId = setTimeout(() => {
-          try {
-            ctrl.abort();
-          } catch {}
-        }, payload.fast ? 9500 : 18000);
-        try {
-          const res = await fetch(apiUrl('/api/tts'), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            signal: ctrl.signal,
-            body: JSON.stringify(payload),
-          });
-
-          if (gen !== speechGenRef.current) return null;
-
-          if (res.ok) {
-            const data = await res.json();
-            if (gen !== speechGenRef.current) return null;
-            if (data.success && data.audioBase64 && !isServerTtsGenderMismatch(payload.characterId, data)) {
-              const format = data.format || 'audio/wav';
-              const { url, isObjectUrl } = base64ToObjectUrl(data.audioBase64, format);
-              if (isObjectUrl) {
-                managedBlobUrlsRef.current.add(url);
-              }
-              return {
-                src: url,
-                isObjectUrl,
-                voice: data.voice || getVoiceDisplayLabel(payload.characterId, payload.voiceName),
-                provider: data.provider,
-              };
-            }
-            if (data.fallbackToBrowser) {
-              return null;
-            }
-          }
-        } catch (err: any) {
-          if (gen !== speechGenRef.current) {
-            return null;
-          }
-          if (err?.name === 'AbortError' && payload.fast) {
-            return null;
-          }
-        } finally {
-          clearTimeout(timeoutId);
-          activeTtsControllersRef.current.delete(ctrl);
-        }
-
-        if (attempt + 1 < maxAttempts && gen === speechGenRef.current) {
-          await new Promise((r) => setTimeout(r, 180));
-        }
-      }
-      return null;
-    },
-    []
-  );
-
-  const abortAllPendingTts = useCallback(() => {
+  const abortAllTts = useCallback(() => {
     speechGenRef.current += 1;
-    nativeTtsSessionRef.current += 1;
-    activeUtteranceRef.current = null;
+    nativeSessionRef.current += 1;
+    endCallbackRef.current = null;
+    errorCallbackRef.current = null;
     isPausedRef.current = false;
-    if (resumeQueueWaiterRef.current) {
-      const wake = resumeQueueWaiterRef.current;
-      resumeQueueWaiterRef.current = null;
+    if (resumeWaiterRef.current) {
+      const wake = resumeWaiterRef.current;
+      resumeWaiterRef.current = null;
       wake();
     }
-    for (const ctrl of activeTtsControllersRef.current) {
+    for (const ctrl of abortControllersRef.current) {
       try {
         ctrl.abort();
       } catch {}
     }
-    activeTtsControllersRef.current.clear();
-    revokeAllBlobUrls();
-    speechQueueRef.current = [];
-    streamActiveRef.current = false;
+    abortControllersRef.current.clear();
+    releaseAllBlobUrls();
+    queueRef.current = [];
+    streamOpenRef.current = false;
     streamEndedRef.current = false;
-    streamPlayingRef.current = false;
-    streamOnDoneRef.current = null;
-    streamOverrideRef.current = null;
-    ttsInFlightRef.current = false;
-    streamBackupOnlyRef.current = false;
-  }, [revokeAllBlobUrls]);
+    drainingRef.current = false;
+    prefetchBusyRef.current = false;
+    onQueueDoneRef.current = null;
+    activeOverrideRef.current = null;
+  }, [releaseAllBlobUrls]);
 
-  const fetchPreparedChunkAudio = useCallback(
-    async (cleanText: string, gen: number, fast: boolean): Promise<PreparedAudioResult> => {
-      if (!cleanText || gen !== speechGenRef.current) {
-        return { kind: 'skip' };
+  const stopHardwareSpeech = useCallback(() => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.removeAttribute('src');
+    }
+    if (typeof window !== 'undefined') {
+      try {
+        (window as any).NovaAndroidBridge?.stopOfflineSpeech?.();
+      } catch {}
+      if ('speechSynthesis' in window) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {}
       }
+    }
+  }, []);
 
-      const detectedLang = detectLanguage(cleanText);
-      const online =
-        (isOnlineOptionRef.current ?? true) &&
-        (typeof navigator === 'undefined' || navigator.onLine);
-      if (!preferNeuralRef.current || !online) {
-        return { kind: 'browser', text: cleanText, lang: detectedLang };
-      }
-
-      const override = streamOverrideRef.current;
-      const activeChar = override?.characterId || characterIdRef.current;
-      const safeVoiceName = resolveRequestedVoiceURI(
-        activeChar,
-        override?.voiceURI || voiceURIRef.current
-      );
-
-      const audioResult = await fetchServerTtsAudioWithRetry(
-        {
-          text: cleanText,
-          characterId: activeChar,
-          voiceName: safeVoiceName,
-          voiceTone: override?.voiceTone || voiceToneRef.current || 'nova-studio',
-          emotion: resolveCurrentEmotion(),
-          fast,
-          ...(streamBackupOnlyRef.current ? { preferBackupOnly: true } : {}),
-        },
-        gen
-      );
-
+  const speakWithDeviceFallback = useCallback(
+    (
+      text: string,
+      lang: 'hi' | 'hinglish' | 'en',
+      onDone: () => void,
+      charId: CharacterId,
+      voiceURI: string,
+      gen: number
+    ) => {
       if (gen !== speechGenRef.current) {
-        if (audioResult?.isObjectUrl) revokeBlobUrl(audioResult.src);
-        return { kind: 'skip' };
+        onDone();
+        return;
       }
 
-      if (audioResult) {
-        if (audioResult.provider === 'edge-neural') {
-          streamBackupOnlyRef.current = true;
+      const isMale = charId === 'jarvis-male';
+
+      // 1. Native Android TTS bridge (chains chunks cleanly so long replies never cut off)
+      if (typeof window !== 'undefined') {
+        const bridge = (window as any).NovaAndroidBridge;
+        if (bridge && typeof bridge.speakOffline === 'function') {
+          try {
+            const langTag = lang === 'en' ? 'en-IN' : 'hi-IN';
+            const chunks = splitTextForSpeech(text, { firstChunkMaxChars: 800, maxChunkChars: 1200 });
+            const list = chunks.length > 0 ? chunks : [text];
+            const session = ++nativeSessionRef.current;
+            let idx = 0;
+
+            const done = () => {
+              if (session !== nativeSessionRef.current || gen !== speechGenRef.current) return;
+              onDone();
+            };
+
+            const next = (): boolean => {
+              if (session !== nativeSessionRef.current || gen !== speechGenRef.current) return false;
+              if (idx >= list.length) {
+                done();
+                return true;
+              }
+              return Boolean(
+                bridge.speakOffline(list[idx++], langTag, rateRef.current, pitchRef.current, !isMale)
+              );
+            };
+
+            (window as any).__onNovaNativeTtsStart = () => {
+              if (session === nativeSessionRef.current && gen === speechGenRef.current) {
+                setPlaybackState('playing');
+              }
+            };
+            (window as any).__onNovaNativeTtsEnd = () => {
+              if (session !== nativeSessionRef.current || gen !== speechGenRef.current) return;
+              if (idx < list.length) {
+                if (!next()) done();
+              } else {
+                done();
+              }
+            };
+            (window as any).__onNovaNativeTtsError = () => {
+              if (session !== nativeSessionRef.current || gen !== speechGenRef.current) return;
+              if (idx < list.length) {
+                if (!next()) done();
+              } else {
+                done();
+              }
+            };
+
+            setActiveVoiceName(getVoiceDisplayLabel(charId, voiceURI));
+            if (next()) {
+              setPlaybackState('playing');
+              return;
+            }
+          } catch {
+            // Fall through to browser speechSynthesis
+          }
         }
-        return {
-          kind: 'audio',
-          src: audioResult.src,
-          isObjectUrl: audioResult.isObjectUrl,
-          voice: audioResult.voice,
-        };
       }
 
-      return { kind: 'browser', text: cleanText, lang: detectedLang };
+      // 2. Browser speechSynthesis fallback (prefer native hi-IN / en-IN voices!)
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+        onDone();
+        return;
+      }
+
+      try {
+        window.speechSynthesis.cancel();
+      } catch {}
+      const voices = window.speechSynthesis.getVoices();
+      const wantLang = lang === 'hi' ? /^hi/i : /^(hi|en-in)/i;
+      const genderMatch = (v: SpeechSynthesisVoice) =>
+        isMale ? matchesMaleVoiceName(v.name) : matchesFemaleVoiceName(v.name);
+
+      const chosen =
+        voices.find((v) => wantLang.test(v.lang) && genderMatch(v)) ||
+        voices.find((v) => wantLang.test(v.lang)) ||
+        voices.find((v) => v.lang.startsWith('en') && genderMatch(v)) ||
+        voices.find((v) => v.lang.startsWith('en')) ||
+        voices[0];
+
+      setActiveVoiceName(chosen ? chosen.name : isMale ? 'Xenosh · Dev (Boy)' : 'Xenosh · Kavya (Girl)');
+
+      const chunks = splitTextForSpeech(text, { firstChunkMaxChars: 140, maxChunkChars: 165 });
+      const list = chunks.length > 0 ? chunks : [text.trim()].filter(Boolean);
+      let idx = 0;
+
+      const speakNext = () => {
+        if (gen !== speechGenRef.current) return;
+        if (idx >= list.length) {
+          onDone();
+          return;
+        }
+        const chunk = list[idx++];
+        const u = new SpeechSynthesisUtterance(chunk);
+        u.lang = chosen?.lang || (lang === 'hi' ? 'hi-IN' : 'en-IN');
+        u.rate = rateRef.current;
+        u.volume = volumeRef.current;
+        u.pitch = isMale ? Math.max(0.8, pitchRef.current * 0.94) : Math.min(1.12, pitchRef.current * 1.03);
+        if (chosen) u.voice = chosen;
+
+        u.onstart = () => {
+          if (gen === speechGenRef.current) setPlaybackState('playing');
+        };
+        u.onboundary = (ev) => {
+          const word = chunk.slice(ev.charIndex, ev.charIndex + (ev.charLength || 4)).toLowerCase();
+          syllablePulseRef.current = {
+            ts: performance.now(),
+            open: /[a]|अ|आ/.test(word) ? 0.85 : /[ou]|उ|ऊ|ओ/.test(word) ? 0.65 : 0.48,
+            round: /[ou]|उ|ऊ|ओ/.test(word) ? 0.78 : 0.15,
+            wide: /[ei]|इ|ई|ए/.test(word) ? 0.76 : 0.28,
+          };
+        };
+        u.onend = () => {
+          if (gen === speechGenRef.current) speakNext();
+        };
+        u.onerror = (e) => {
+          if (gen !== speechGenRef.current) return;
+          if (e.error === 'interrupted' || e.error === 'canceled') return;
+          speakNext();
+        };
+        window.speechSynthesis.speak(u);
+      };
+
+      speakNext();
     },
-    [fetchServerTtsAudioWithRetry, revokeBlobUrl]
+    []
   );
 
-  const scheduleNextQueuePrefetch = useCallback(
+  const fetchNeuralChunk = useCallback(
+    async (text: string, gen: number): Promise<PreparedChunk> => {
+      const clean = text.trim();
+      if (!clean || gen !== speechGenRef.current) return { kind: 'skip' };
+      const lang = detectLanguage(clean);
+      const online =
+        (isOnlineRef.current ?? true) && (typeof navigator === 'undefined' || navigator.onLine);
+      if (!preferNeuralRef.current || !online) {
+        return { kind: 'device', text: clean, lang };
+      }
+
+      const ov = activeOverrideRef.current;
+      const charId: CharacterId = ov?.characterId || characterIdRef.current;
+      const voiceName = normalizeStudioVoiceURIForCharacter(charId, ov?.voiceURI || voiceURIRef.current);
+      const voiceTone = ov?.voiceTone || voiceToneRef.current || 'nova-studio';
+
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (gen !== speechGenRef.current) return { kind: 'skip' };
+        const ctrl = new AbortController();
+        abortControllersRef.current.add(ctrl);
+        const timer = setTimeout(() => {
+          try {
+            ctrl.abort();
+          } catch {}
+        }, 12000);
+
+        try {
+          const authHeaders = await getAuthHeaders();
+          const res = await fetch(apiUrl('/api/tts'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...authHeaders },
+            signal: ctrl.signal,
+            body: JSON.stringify({
+              text: clean,
+              characterId: charId,
+              voiceName,
+              voiceTone,
+              speed: rateRef.current,
+              fast: true,
+            }),
+          });
+          if (gen !== speechGenRef.current) return { kind: 'skip' };
+          if (res.ok) {
+            const data = await res.json();
+            if (gen !== speechGenRef.current) return { kind: 'skip' };
+            if (data?.success && data.audioBase64) {
+              const { url, isObjectUrl } = base64ToAudioUrl(data.audioBase64, data.format || 'audio/mpeg');
+              if (isObjectUrl) blobUrlsRef.current.add(url);
+              return {
+                kind: 'audio',
+                url,
+                isObjectUrl,
+                label: data.voice || getVoiceDisplayLabel(charId, voiceName),
+                text: clean,
+              };
+            }
+            if (data?.fallbackToBrowser) break;
+          }
+        } catch {
+          if (gen !== speechGenRef.current) return { kind: 'skip' };
+        } finally {
+          clearTimeout(timer);
+          abortControllersRef.current.delete(ctrl);
+        }
+
+        if (attempt === 0 && gen === speechGenRef.current) {
+          await new Promise((r) => setTimeout(r, 140));
+        }
+      }
+
+      return { kind: 'device', text: clean, lang };
+    },
+    []
+  );
+
+  const schedulePrefetch = useCallback(
     (gen: number) => {
-      if (ttsInFlightRef.current || gen !== speechGenRef.current) return;
-      const nextPending = speechQueueRef.current.find((item) => item.promise === null);
-      if (!nextPending) return;
-      ttsInFlightRef.current = true;
-      nextPending.promise = fetchPreparedChunkAudio(nextPending.text, gen, true).finally(() => {
+      if (prefetchBusyRef.current || gen !== speechGenRef.current) return;
+      const next = queueRef.current.find((item) => item.preparedPromise === null);
+      if (!next) return;
+      prefetchBusyRef.current = true;
+      next.preparedPromise = fetchNeuralChunk(next.text, gen).finally(() => {
         if (gen === speechGenRef.current) {
-          ttsInFlightRef.current = false;
-          scheduleNextQueuePrefetch(gen);
+          prefetchBusyRef.current = false;
+          schedulePrefetch(gen);
         }
       });
     },
-    [fetchPreparedChunkAudio]
+    [fetchNeuralChunk]
   );
 
-  const drainSpeechQueue = useCallback(
+  const drainQueue = useCallback(
     async (gen: number) => {
-      if (streamPlayingRef.current || gen !== speechGenRef.current) return;
-      streamPlayingRef.current = true;
+      if (drainingRef.current || gen !== speechGenRef.current) return;
+      drainingRef.current = true;
 
       try {
-        while (gen === speechGenRef.current && speechQueueRef.current.length > 0) {
+        while (gen === speechGenRef.current && queueRef.current.length > 0) {
           if (isPausedRef.current) {
             await new Promise<void>((resolve) => {
-              resumeQueueWaiterRef.current = resolve;
+              resumeWaiterRef.current = resolve;
             });
             if (gen !== speechGenRef.current) return;
           }
-          scheduleNextQueuePrefetch(gen);
-          const nextItem = speechQueueRef.current.shift()!;
-          const chunkPromise =
-            nextItem.promise || fetchPreparedChunkAudio(nextItem.text, gen, true);
-          const prepared = await chunkPromise;
-          // Immediately prefetch chunk N+1 in background while chunk N plays
-          scheduleNextQueuePrefetch(gen);
+
+          schedulePrefetch(gen);
+          const item = queueRef.current.shift()!;
+          const prepared = await (item.preparedPromise || fetchNeuralChunk(item.text, gen));
+          schedulePrefetch(gen);
+
           if (gen !== speechGenRef.current) {
-            if (prepared.kind === 'audio' && prepared.isObjectUrl) {
-              revokeBlobUrl(prepared.src);
-            }
+            if (prepared.kind === 'audio' && prepared.isObjectUrl) releaseBlobUrl(prepared.url);
             return;
           }
           if (isPausedRef.current) {
             await new Promise<void>((resolve) => {
-              resumeQueueWaiterRef.current = resolve;
+              resumeWaiterRef.current = resolve;
             });
             if (gen !== speechGenRef.current) {
-              if (prepared.kind === 'audio' && prepared.isObjectUrl) {
-                revokeBlobUrl(prepared.src);
-              }
+              if (prepared.kind === 'audio' && prepared.isObjectUrl) releaseBlobUrl(prepared.url);
               return;
             }
           }
           if (prepared.kind === 'skip') continue;
 
+          const ov = activeOverrideRef.current;
+          const charId: CharacterId = ov?.characterId || characterIdRef.current;
+          const voiceURI = normalizeStudioVoiceURIForCharacter(charId, ov?.voiceURI || voiceURIRef.current);
+
           if (prepared.kind === 'audio' && audioRef.current) {
-            await ensureAudioAnalyser();
-            if (gen !== speechGenRef.current || !audioRef.current) {
-              if (prepared.isObjectUrl) revokeBlobUrl(prepared.src);
-              return;
-            }
             const audioEl = audioRef.current;
-            const override = streamOverrideRef.current;
             await new Promise<void>((resolve) => {
-              const finishChunk = () => {
-                if (prepared.isObjectUrl) revokeBlobUrl(prepared.src);
+              const finish = () => {
+                if (prepared.isObjectUrl) releaseBlobUrl(prepared.url);
                 resolve();
               };
-              if (gen !== speechGenRef.current) {
-                finishChunk();
-                return;
-              }
-              currentEndCallbackRef.current = finishChunk;
-              setActiveVoiceName(prepared.voice);
-              playAudioElementReliably(audioEl, prepared.src, rateRef.current, volumeRef.current)
+              const fallback = () => {
+                endCallbackRef.current = null;
+                errorCallbackRef.current = null;
+                if (prepared.isObjectUrl) releaseBlobUrl(prepared.url);
+                speakWithDeviceFallback(
+                  prepared.text,
+                  detectLanguage(prepared.text),
+                  resolve,
+                  charId,
+                  voiceURI,
+                  gen
+                );
+              };
+
+              endCallbackRef.current = finish;
+              errorCallbackRef.current = fallback;
+              setActiveVoiceName(prepared.label);
+
+              audioEl.muted = false;
+              audioEl.src = prepared.url;
+              // ElevenLabs applies speed server-side cleanly without pitch distortion
+              audioEl.playbackRate = 1.0;
+              audioEl.volume = volumeRef.current;
+              audioEl
+                .play()
                 .then(() => {
                   if (gen === speechGenRef.current && !isPausedRef.current) {
                     setPlaybackState('playing');
                   }
                 })
-                .catch(() => {
-                  currentEndCallbackRef.current = null;
-                  if (prepared.isObjectUrl) revokeBlobUrl(prepared.src);
-                  if (gen === speechGenRef.current) {
-                    speakWithBrowserNative(
-                      nextItem.text,
-                      detectLanguage(nextItem.text),
-                      () => resolve(),
-                      override?.characterId,
-                      override?.voiceURI
-                    );
-                  } else {
-                    resolve();
-                  }
-                });
+                .catch(fallback);
             });
-          } else if (prepared.kind === 'browser') {
-            const override = streamOverrideRef.current;
+          } else if (prepared.kind === 'device') {
             await new Promise<void>((resolve) => {
-              if (gen !== speechGenRef.current) {
-                resolve();
-                return;
-              }
-              speakWithBrowserNative(
-                prepared.text,
-                prepared.lang,
-                () => resolve(),
-                override?.characterId,
-                override?.voiceURI
-              );
+              speakWithDeviceFallback(prepared.text, prepared.lang, resolve, charId, voiceURI, gen);
             });
           }
         }
       } finally {
         if (gen === speechGenRef.current) {
-          streamPlayingRef.current = false;
-          if (speechQueueRef.current.length > 0) {
-            void drainSpeechQueue(gen);
+          drainingRef.current = false;
+          if (queueRef.current.length > 0) {
+            void drainQueue(gen);
           } else if (streamEndedRef.current) {
-            streamActiveRef.current = false;
+            streamOpenRef.current = false;
             streamEndedRef.current = false;
-            streamBackupOnlyRef.current = false;
             setPlaybackState('idle');
             setActiveMessageId(null);
-            const doneCb = streamOnDoneRef.current;
-            streamOnDoneRef.current = null;
-            if (doneCb) doneCb();
+            const done = onQueueDoneRef.current;
+            onQueueDoneRef.current = null;
+            if (done) done();
           }
         }
       }
     },
-    [ensureAudioAnalyser, fetchPreparedChunkAudio, playAudioElementReliably, revokeBlobUrl, scheduleNextQueuePrefetch, speakWithBrowserNative]
+    [fetchNeuralChunk, releaseBlobUrl, schedulePrefetch, speakWithDeviceFallback]
   );
 
   const beginSpeechStream = useCallback(
     (messageId?: string, onAllDone?: () => void) => {
-      abortAllPendingTts();
-      if (audioRef.current) {
-        audioRef.current.pause();
-      }
-      if (typeof window !== 'undefined' && window.speechSynthesis) {
-        window.speechSynthesis.cancel();
-      }
-      currentEndCallbackRef.current = null;
-
-      streamActiveRef.current = true;
+      abortAllTts();
+      stopHardwareSpeech();
+      streamOpenRef.current = true;
       streamEndedRef.current = false;
-      streamPlayingRef.current = false;
-      streamBackupOnlyRef.current = false;
-      ttsInFlightRef.current = false;
-      streamOnDoneRef.current = onAllDone || null;
-
+      onQueueDoneRef.current = onAllDone || null;
       setPlaybackState('loading');
-      if (messageId) {
-        setActiveMessageId(messageId);
-      }
+      if (messageId) setActiveMessageId(messageId);
     },
-    [abortAllPendingTts]
+    [abortAllTts, stopHardwareSpeech]
   );
 
   const enqueueSpeechChunk = useCallback(
     (rawChunk: string) => {
-      if (!streamActiveRef.current) return;
-      const subChunks = splitTextForSpeech(rawChunk, {
-        firstChunkMaxChars: 340,
-        maxChunkChars: 420,
-      });
-      if (subChunks.length === 0) return;
-
+      if (!streamOpenRef.current) return;
+      const parts = splitTextForSpeech(rawChunk, { firstChunkMaxChars: 240, maxChunkChars: 340 });
+      if (parts.length === 0) return;
       const gen = speechGenRef.current;
-      for (const chunk of subChunks) {
-        speechQueueRef.current.push({ text: chunk, promise: null });
+      for (const p of parts) {
+        queueRef.current.push({ text: p, preparedPromise: null });
       }
-      scheduleNextQueuePrefetch(gen);
-
-      if (!streamPlayingRef.current) {
-        void drainSpeechQueue(gen);
+      schedulePrefetch(gen);
+      if (!drainingRef.current) {
+        void drainQueue(gen);
       }
     },
-    [scheduleNextQueuePrefetch, drainSpeechQueue]
+    [drainQueue, schedulePrefetch]
   );
 
   const endSpeechStream = useCallback(() => {
-    if (!streamActiveRef.current) return;
+    if (!streamOpenRef.current) return;
     streamEndedRef.current = true;
-    const gen = speechGenRef.current;
-
-    if (!streamPlayingRef.current && speechQueueRef.current.length === 0) {
-      streamActiveRef.current = false;
+    if (!drainingRef.current && queueRef.current.length === 0) {
+      streamOpenRef.current = false;
       streamEndedRef.current = false;
       setPlaybackState('idle');
       setActiveMessageId(null);
-      const doneCb = streamOnDoneRef.current;
-      streamOnDoneRef.current = null;
-      if (doneCb) doneCb();
-    } else if (!streamPlayingRef.current && speechQueueRef.current.length > 0) {
-      void drainSpeechQueue(gen);
+      const done = onQueueDoneRef.current;
+      onQueueDoneRef.current = null;
+      if (done) done();
+    } else if (!drainingRef.current && queueRef.current.length > 0) {
+      void drainQueue(speechGenRef.current);
     }
-  }, [drainSpeechQueue]);
+  }, [drainQueue]);
 
   const play = useCallback(
     async (
@@ -1225,165 +884,38 @@ export function useSpeech(options?: {
       onEnd?: () => void,
       customVoiceURI?: string,
       customVoiceTone?: string,
-      fast = false,
+      _fast = false,
       customCharacterId?: CharacterId
     ) => {
-      const chunks = splitTextForSpeech(text, {
-        firstChunkMaxChars: 340,
-        maxChunkChars: 420,
-      });
-      if (chunks.length === 0) {
+      const parts = splitTextForSpeech(text, { firstChunkMaxChars: 260, maxChunkChars: 360 });
+      if (parts.length === 0) {
         if (onEnd) onEnd();
         return;
       }
 
-      const effectiveChar = customCharacterId || characterIdRef.current;
-      const resolvedVoiceURI = resolveRequestedVoiceURI(
-        effectiveChar,
-        customVoiceURI || voiceURIRef.current
-      );
-      const resolvedVoiceTone = customVoiceTone || options?.voiceTone || 'nova-studio';
+      abortAllTts();
+      stopHardwareSpeech();
 
-      // Long reply path: use sentence-by-sentence lookahead-prefetched streaming queue so
-      // chunk 1 starts fast and the ENTIRE reply plays end-to-end with zero truncation or timeouts.
-      if (chunks.length > 1) {
-        abortAllPendingTts();
-        if (audioRef.current) {
-          audioRef.current.pause();
-        }
-        if (typeof window !== 'undefined') {
-          try {
-            (window as any).NovaAndroidBridge?.stopOfflineSpeech?.();
-          } catch {}
-          if (window.speechSynthesis) {
-            window.speechSynthesis.cancel();
-          }
-        }
-        currentEndCallbackRef.current = null;
-        streamOverrideRef.current = {
-          characterId: effectiveChar,
-          voiceURI: resolvedVoiceURI,
-          voiceTone: resolvedVoiceTone,
-        };
-        streamActiveRef.current = true;
-        streamEndedRef.current = true;
-        streamPlayingRef.current = false;
-        streamBackupOnlyRef.current = false;
-        ttsInFlightRef.current = false;
-        streamOnDoneRef.current = onEnd || null;
+      const charId: CharacterId = customCharacterId || characterIdRef.current;
+      const voiceURI = normalizeStudioVoiceURIForCharacter(charId, customVoiceURI || voiceURIRef.current);
+      const voiceTone = customVoiceTone || voiceToneRef.current || 'nova-studio';
 
-        setPlaybackState('loading');
-        if (messageId) {
-          setActiveMessageId(messageId);
-        }
-
-        const gen = speechGenRef.current;
-        for (const chunk of chunks) {
-          speechQueueRef.current.push({ text: chunk, promise: null });
-        }
-        scheduleNextQueuePrefetch(gen);
-        void drainSpeechQueue(gen);
-        return;
-      }
-
-      // Fast single-request path for short replies
-      const cleanText = chunks[0];
-      const detectedLang = detectLanguage(cleanText);
-
-      abortAllPendingTts();
-      const gen = speechGenRef.current;
-
-      if (audioRef.current) {
-        audioRef.current.pause();
-      }
-      if (typeof window !== 'undefined') {
-        try {
-          (window as any).NovaAndroidBridge?.stopOfflineSpeech?.();
-        } catch {}
-        if (window.speechSynthesis) {
-          window.speechSynthesis.cancel();
-        }
-      }
+      activeOverrideRef.current = { characterId: charId, voiceURI, voiceTone };
+      streamOpenRef.current = true;
+      streamEndedRef.current = true;
+      onQueueDoneRef.current = onEnd || null;
 
       setPlaybackState('loading');
-      if (messageId) {
-        setActiveMessageId(messageId);
+      if (messageId) setActiveMessageId(messageId);
+
+      const gen = speechGenRef.current;
+      for (const p of parts) {
+        queueRef.current.push({ text: p, preparedPromise: null });
       }
-      currentEndCallbackRef.current = () => {
-        setPlaybackState('idle');
-        setActiveMessageId(null);
-        if (onEnd) onEnd();
-      };
-
-      const online =
-        (isOnlineOptionRef.current ?? true) &&
-        (typeof navigator === 'undefined' || navigator.onLine);
-
-      if (preferNeural && online) {
-        const audioResult = await fetchServerTtsAudioWithRetry(
-          {
-            text: cleanText,
-            characterId: effectiveChar,
-            voiceName: resolvedVoiceURI,
-            voiceTone: resolvedVoiceTone,
-            emotion: resolveCurrentEmotion(),
-            fast,
-          },
-          gen
-        );
-
-        if (gen !== speechGenRef.current) {
-          if (audioResult?.isObjectUrl) revokeBlobUrl(audioResult.src);
-          return;
-        }
-
-        if (audioResult && audioRef.current) {
-          try {
-            await ensureAudioAnalyser();
-            if (gen !== speechGenRef.current || !audioRef.current) {
-              if (audioResult.isObjectUrl) revokeBlobUrl(audioResult.src);
-              return;
-            }
-            const prevEndCb = currentEndCallbackRef.current;
-            currentEndCallbackRef.current = () => {
-              if (audioResult.isObjectUrl) revokeBlobUrl(audioResult.src);
-              if (prevEndCb) prevEndCb();
-            };
-            setActiveVoiceName(audioResult.voice);
-            await playAudioElementReliably(audioRef.current, audioResult.src, rate, volume);
-            if (gen !== speechGenRef.current) {
-              audioRef.current.pause();
-              if (audioResult.isObjectUrl) revokeBlobUrl(audioResult.src);
-              return;
-            }
-            setPlaybackState('playing');
-            return;
-          } catch (err: any) {
-            if (audioResult.isObjectUrl) revokeBlobUrl(audioResult.src);
-            if (err?.name === 'AbortError' || gen !== speechGenRef.current) return;
-            // Fall back cleanly to device native voice if browser blocked playback
-          }
-        }
-      }
-
-      if (gen !== speechGenRef.current) return;
-      currentEndCallbackRef.current = null;
-      speakWithBrowserNative(cleanText, detectedLang, onEnd, effectiveChar, resolvedVoiceURI);
+      schedulePrefetch(gen);
+      void drainQueue(gen);
     },
-    [
-      abortAllPendingTts,
-      preferNeural,
-      rate,
-      volume,
-      options?.voiceTone,
-      fetchServerTtsAudioWithRetry,
-      ensureAudioAnalyser,
-      playAudioElementReliably,
-      revokeBlobUrl,
-      scheduleNextQueuePrefetch,
-      drainSpeechQueue,
-      speakWithBrowserNative,
-    ]
+    [abortAllTts, drainQueue, schedulePrefetch, stopHardwareSpeech]
   );
 
   const pause = useCallback(() => {
@@ -1401,20 +933,16 @@ export function useSpeech(options?: {
 
   const resume = useCallback(() => {
     isPausedRef.current = false;
-    if (resumeQueueWaiterRef.current) {
-      const wake = resumeQueueWaiterRef.current;
-      resumeQueueWaiterRef.current = null;
+    if (resumeWaiterRef.current) {
+      const wake = resumeWaiterRef.current;
+      resumeWaiterRef.current = null;
       wake();
     }
-    if (audioRef.current && audioRef.current.paused && audioRef.current.src) {
+    if (audioRef.current && audioRef.current.paused && audioRef.current.getAttribute('src')) {
       audioRef.current
         .play()
-        .then(() => {
-          setPlaybackState('playing');
-        })
-        .catch((err) => {
-          console.warn('Resume audio error:', err);
-        });
+        .then(() => setPlaybackState('playing'))
+        .catch(() => {});
       return;
     }
     if (typeof window !== 'undefined' && window.speechSynthesis?.paused) {
@@ -1424,25 +952,13 @@ export function useSpeech(options?: {
   }, []);
 
   const stop = useCallback(() => {
-    abortAllPendingTts();
-    if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current.currentTime = 0;
-    }
-    if (typeof window !== 'undefined') {
-      try {
-        (window as any).NovaAndroidBridge?.stopOfflineSpeech?.();
-      } catch {}
-      if (window.speechSynthesis) {
-        window.speechSynthesis.cancel();
-      }
-    }
+    abortAllTts();
+    stopHardwareSpeech();
     setPlaybackState('idle');
     setActiveMessageId(null);
-    currentEndCallbackRef.current = null;
-  }, [abortAllPendingTts]);
+  }, [abortAllTts, stopHardwareSpeech]);
 
-  // Background Speak Mode: MediaSession metadata + OS media controls + WakeLock + visibilitychange recovery + Android AudioFocus bridge
+  // Background Speak Mode: MediaSession + WakeLock + Android AudioFocus
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const isActive = playbackState === 'playing' || playbackState === 'loading' || playbackState === 'paused';
@@ -1458,9 +974,9 @@ export function useSpeech(options?: {
         const ms = navigator.mediaSession;
         if (isActive && typeof MediaMetadata !== 'undefined') {
           ms.metadata = new MediaMetadata({
-            title: activeVoiceName || 'Xenosh Live Voice',
-            artist: 'Xenosh 2.1 Pro',
-            album: 'Speak Mode',
+            title: activeVoiceName || 'Xenosh Voice',
+            artist: 'Xenosh',
+            album: 'Voice Mode',
           });
         }
         ms.playbackState =
@@ -1472,12 +988,9 @@ export function useSpeech(options?: {
         ms.setActionHandler('play', () => resume());
         ms.setActionHandler('pause', () => pause());
         ms.setActionHandler('stop', () => stop());
-      } catch {
-        // Non-fatal on older WebViews
-      }
+      } catch {}
     }
 
-    // Acquire Screen WakeLock while actively speaking so mobile sleep doesn't kill audio streams
     const navAny = typeof navigator !== 'undefined' ? (navigator as any) : null;
     if (playbackState === 'playing' || playbackState === 'loading') {
       if (navAny?.wakeLock?.request && !wakeLockRef.current) {
@@ -1499,77 +1012,73 @@ export function useSpeech(options?: {
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
-    const handleVisibilityChange = () => {
-      // Keep active HTMLAudio playback alive across background/foreground transitions
-      if (playbackStateRef.current === 'playing' && audioRef.current) {
-        if (audioRef.current.paused && audioRef.current.src && !audioRef.current.ended) {
-          audioRef.current.play().catch(() => {});
-        }
+    const onVis = () => {
+      if (
+        playbackStateRef.current === 'playing' &&
+        audioRef.current &&
+        audioRef.current.paused &&
+        audioRef.current.getAttribute('src') &&
+        !audioRef.current.ended
+      ) {
+        audioRef.current.play().catch(() => {});
       }
     };
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
   }, []);
 
-  const finalizeAndTranscribe = useCallback(
-    async (chunks: BlobPart[], mimeType: string) => {
-      if (captureCancelledRef.current) return;
-      const blob = new Blob(chunks, { type: mimeType || 'audio/webm' });
-      if (blob.size < 900 || (!speechDetectedRef.current && blob.size < 4500)) {
-        setTranscript('');
+  // --- Silent MediaRecorder + Adaptive VAD Speech-to-Text ---
+  const finalizeAndTranscribe = useCallback(async (chunks: BlobPart[], mimeType: string) => {
+    if (captureCancelledRef.current) return;
+    const blob = new Blob(chunks, { type: mimeType || 'audio/webm' });
+    if (blob.size < 900 || (!speechDetectedRef.current && blob.size < 4500)) {
+      setTranscript('');
+      setInterimTranscript('');
+      onEmptyRef.current?.();
+      return;
+    }
+
+    try {
+      setInterimTranscript('Samajh raha hoon...');
+      const base64 = await blobToBase64(blob);
+      if (captureCancelledRef.current) {
         setInterimTranscript('');
-        onEmptyTranscriptRef.current?.();
+        return;
+      }
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setInterimTranscript('');
+        setSpeechError('Voice transcription requires an internet connection.');
         return;
       }
 
-      try {
-        setInterimTranscript('Samajh raha hoon...');
-        const base64 = await blobToBase64(blob);
-        if (captureCancelledRef.current) {
-          setInterimTranscript('');
-          return;
-        }
+      const authHeaders = await getAuthHeaders();
+      const res = await fetch(apiUrl('/api/transcribe'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
+        body: JSON.stringify({
+          audioBase64: base64,
+          mimeType: mimeType || 'audio/webm',
+          language: languageRef.current,
+          autoPrecision: autoVoicePrecisionRef.current,
+        }),
+      });
+      setInterimTranscript('');
+      if (!res.ok) throw new Error('Transcription failed');
 
-        if (typeof navigator !== 'undefined' && !navigator.onLine) {
-          setInterimTranscript('');
-          setSpeechError('Voice transcription requires an internet connection. Connect to continue.');
-          return;
-        }
-
-        const authHeaders = await getAuthHeaders();
-        const res = await fetch(apiUrl('/api/transcribe'), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...authHeaders },
-          body: JSON.stringify({
-            audioBase64: base64,
-            mimeType: mimeType || 'audio/webm',
-            language: languageRef.current,
-            autoPrecision: autoVoicePrecisionRef.current,
-          }),
-        });
-
-        setInterimTranscript('');
-        if (!res.ok) {
-          throw new Error('Could not transcribe voice audio.');
-        }
-
-        const data = await res.json();
-        const spoken = combineSpeechTranscript('', data?.text || '');
-        if (spoken && onCompleteRef.current && !captureCancelledRef.current) {
-          setTranscript('');
-          onCompleteRef.current(spoken);
-        } else if (!captureCancelledRef.current) {
-          setTranscript('');
-          onEmptyTranscriptRef.current?.();
-        }
-      } catch (err: any) {
-        console.warn('Silent STT error:', err);
-        setInterimTranscript('');
-        setSpeechError('Could not process voice. Please speak clearly or tap mic again.');
+      const data = await res.json();
+      const spoken = combineSpeechTranscript('', data?.text || '');
+      if (spoken && onCompleteRef.current && !captureCancelledRef.current) {
+        setTranscript('');
+        onCompleteRef.current(spoken);
+      } else if (!captureCancelledRef.current) {
+        setTranscript('');
+        onEmptyRef.current?.();
       }
-    },
-    []
-  );
+    } catch {
+      setInterimTranscript('');
+      setSpeechError('Could not process voice. Please speak clearly or tap mic again.');
+    }
+  }, []);
 
   const stopListening = useCallback(() => {
     if (vadTimerRef.current) {
@@ -1580,24 +1089,22 @@ export function useSpeech(options?: {
       clearTimeout(maxCaptureTimerRef.current);
       maxCaptureTimerRef.current = null;
     }
-
     setIsListening(false);
     isListeningRef.current = false;
     micLevelRef.current = 0;
 
     const rec = recorderRef.current;
     recorderRef.current = null;
-
     if (rec && rec.state !== 'inactive') {
       try {
         rec.stop();
       } catch {
-        teardownSilentCapture();
+        teardownMic();
       }
     } else {
-      teardownSilentCapture();
+      teardownMic();
     }
-  }, [teardownSilentCapture]);
+  }, [teardownMic]);
 
   const cancelListening = useCallback(() => {
     listenSeqRef.current += 1;
@@ -1607,8 +1114,8 @@ export function useSpeech(options?: {
     isListeningRef.current = false;
     setTranscript('');
     setInterimTranscript('');
-    teardownSilentCapture();
-  }, [teardownSilentCapture]);
+    teardownMic();
+  }, [teardownMic]);
 
   const startListening = useCallback(async () => {
     const seq = ++listenSeqRef.current;
@@ -1616,16 +1123,13 @@ export function useSpeech(options?: {
     setTranscript('');
     setInterimTranscript('');
 
-    const currentlyOnline =
-      (isOnlineOptionRef.current ?? true) &&
-      (typeof navigator === 'undefined' || navigator.onLine);
-    if (!currentlyOnline) {
+    const online = (isOnlineRef.current ?? true) && (typeof navigator === 'undefined' || navigator.onLine);
+    if (!online) {
       setIsListening(false);
       isListeningRef.current = false;
-      setSpeechError('Voice input requires an internet connection. Connect to continue.');
+      setSpeechError('Voice input requires an internet connection.');
       return;
     }
-
     if (
       typeof navigator === 'undefined' ||
       !navigator.mediaDevices?.getUserMedia ||
@@ -1633,17 +1137,14 @@ export function useSpeech(options?: {
     ) {
       setIsListening(false);
       isListeningRef.current = false;
-      setSpeechError('Microphone recording is not supported in this browser. Please type your message below.');
+      setSpeechError('Microphone recording is not supported in this browser.');
       return;
     }
 
-    // Unlock mobile HTMLAudio playback synchronously inside user gesture so TTS plays instantly
     unlockAudioPlayback();
-
-    // Stop any playing TTS and previous capture cleanly without clobbering our new seq
     stop();
     captureCancelledRef.current = true;
-    teardownSilentCapture();
+    teardownMic();
     captureCancelledRef.current = false;
     speechDetectedRef.current = false;
     speechFramesRef.current = 0;
@@ -1653,7 +1154,6 @@ export function useSpeech(options?: {
     lastSpeechAtRef.current = Date.now();
 
     try {
-      // Crystal-clear mobile voice capture (16kHz speech-optimized mono + echo/noise cancellation + AGC)
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
           channelCount: 1,
@@ -1663,18 +1163,15 @@ export function useSpeech(options?: {
           autoGainControl: true,
         },
       });
-
       if (captureCancelledRef.current || seq !== listenSeqRef.current) {
         stream.getTracks().forEach((t) => t.stop());
         return;
       }
 
       micStreamRef.current = stream;
-
-      const mimeType = selectSupportedRecorderMime();
+      const mimeType = selectRecorderMime();
       let recorder: MediaRecorder;
       try {
-        // Crisp 64kbps Opus voice capture: 33% smaller upload for faster STT with full Hindi/Hinglish clarity
         recorder = mimeType
           ? new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 64000 })
           : new MediaRecorder(stream, { audioBitsPerSecond: 64000 });
@@ -1684,18 +1181,14 @@ export function useSpeech(options?: {
 
       const activeMime = recorder.mimeType || mimeType || 'audio/webm';
       recorder.ondataavailable = (ev: BlobEvent) => {
-        if (ev.data && ev.data.size > 0) {
-          recordedChunksRef.current.push(ev.data);
-        }
+        if (ev.data && ev.data.size > 0) recordedChunksRef.current.push(ev.data);
       };
-
       recorder.onerror = () => {
         setIsListening(false);
         isListeningRef.current = false;
-        teardownSilentCapture();
-        setSpeechError('Microphone recording interrupted. Tap Mic again or type below.');
+        teardownMic();
+        setSpeechError('Microphone recording interrupted. Tap Mic again.');
       };
-
       recorder.onstop = () => {
         const chunks = [...recordedChunksRef.current];
         recordedChunksRef.current = [];
@@ -1703,12 +1196,11 @@ export function useSpeech(options?: {
           micStreamRef.current.getTracks().forEach((t) => t.stop());
           micStreamRef.current = null;
         }
-        if (micAudioCtxRef.current) {
-          micAudioCtxRef.current.close().catch(() => {});
-          micAudioCtxRef.current = null;
+        if (micCtxRef.current) {
+          micCtxRef.current.close().catch(() => {});
+          micCtxRef.current = null;
         }
         micLevelRef.current = 0;
-
         if (!captureCancelledRef.current && chunks.length > 0) {
           void finalizeAndTranscribe(chunks, activeMime);
         }
@@ -1719,99 +1211,70 @@ export function useSpeech(options?: {
       setIsListening(true);
       isListeningRef.current = true;
 
-      // Full-sentence adaptive mobile VAD: listens cleanly until user finishes speaking completely (~1.05s silence), then fires instantly!
       try {
         const AudioCtx =
           window.AudioContext ||
           (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
         if (AudioCtx) {
           const ctx = new AudioCtx();
-          if (ctx.state === 'suspended') {
-            await ctx.resume().catch(() => {});
-          }
+          if (ctx.state === 'suspended') await ctx.resume().catch(() => {});
           if (captureCancelledRef.current || seq !== listenSeqRef.current) {
             ctx.close().catch(() => {});
             return;
           }
-          micAudioCtxRef.current = ctx;
+          micCtxRef.current = ctx;
           const src = ctx.createMediaStreamSource(stream);
           const analyser = ctx.createAnalyser();
           analyser.fftSize = 512;
           analyser.smoothingTimeConstant = 0.45;
           src.connect(analyser);
 
-          const timeData = new Float32Array(analyser.fftSize);
+          const data = new Float32Array(analyser.fftSize);
           vadTimerRef.current = setInterval(() => {
             if (!isListeningRef.current || captureCancelledRef.current) return;
-            analyser.getFloatTimeDomainData(timeData);
-            let sumSq = 0;
-            for (let i = 0; i < timeData.length; i++) {
-              sumSq += timeData[i] * timeData[i];
-            }
-            const rms = Math.sqrt(sumSq / timeData.length);
-            const normalizedLevel = Math.min(1, rms * 6.8);
-            micLevelRef.current = normalizedLevel;
+            analyser.getFloatTimeDomainData(data);
+            let sum = 0;
+            for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
+            const rms = Math.sqrt(sum / data.length);
+            micLevelRef.current = Math.min(1, rms * 6.8);
 
             const now = Date.now();
-            const elapsedMs = now - captureStartedAtRef.current;
-
-            // Fast 200ms room noise calibration so both noisy and quiet environments trigger quickly
-            if (elapsedMs < 200) {
-              noiseFloorRef.current = Math.min(
-                0.022,
-                noiseFloorRef.current * 0.72 + rms * 0.28
-              );
+            const elapsed = now - captureStartedAtRef.current;
+            if (elapsed < 200) {
+              noiseFloorRef.current = Math.min(0.022, noiseFloorRef.current * 0.72 + rms * 0.28);
               return;
             }
-
-            const speechThreshold = Math.max(0.0065, Math.min(0.026, noiseFloorRef.current * 2.2));
-            if (rms > speechThreshold) {
+            const threshold = Math.max(0.0065, Math.min(0.026, noiseFloorRef.current * 2.2));
+            if (rms > threshold) {
               speechFramesRef.current += 1;
-              if (speechFramesRef.current >= 3) {
-                speechDetectedRef.current = true;
-              }
+              if (speechFramesRef.current >= 3) speechDetectedRef.current = true;
               lastSpeechAtRef.current = now;
             } else if (!speechDetectedRef.current) {
               speechFramesRef.current = Math.max(0, speechFramesRef.current - 1);
               noiseFloorRef.current = noiseFloorRef.current * 0.94 + rms * 0.06;
-              if (elapsedMs >= 20000) {
-                // Keep listening cleanly without dropping hands-free conversation
-                captureStartedAtRef.current = now;
-              }
-            } else if (now - lastSpeechAtRef.current >= 780) {
-              // Fast 780ms silence endpointing for snappy ChatGPT-like Voice Mode turnaround!
+              if (elapsed >= 20000) captureStartedAtRef.current = now;
+            } else if (now - lastSpeechAtRef.current >= 1300) {
               stopListening();
             }
           }, 40);
         }
-      } catch {
-        // Still works seamlessly if AudioContext is restricted — user taps Mic again to send
-      }
+      } catch {}
 
-      // Hard safety ceiling (60s long command limit)
       maxCaptureTimerRef.current = setTimeout(() => {
-        if (isListeningRef.current) {
-          stopListening();
-        }
+        if (isListeningRef.current) stopListening();
       }, 60000);
     } catch (err: any) {
-      console.warn('Silent mic start error:', err);
-      teardownSilentCapture();
+      teardownMic();
       setIsListening(false);
       isListeningRef.current = false;
-
       const errCode =
         err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError'
           ? 'not-allowed'
-          : err?.name === 'NotFoundError' || err?.name === 'DevicesNotFoundError'
-          ? 'audio-capture'
           : 'audio-capture';
       const resolved = classifySpeechError(errCode);
-      setSpeechError(
-        resolved.userMessage || 'Could not access microphone. Allow mic permission or type below.'
-      );
+      setSpeechError(resolved.userMessage || 'Could not access microphone. Allow mic permission.');
     }
-  }, [unlockAudioPlayback, stop, teardownSilentCapture, finalizeAndTranscribe, stopListening, cancelListening]);
+  }, [finalizeAndTranscribe, stop, stopListening, teardownMic, unlockAudioPlayback]);
 
   return {
     isListening,

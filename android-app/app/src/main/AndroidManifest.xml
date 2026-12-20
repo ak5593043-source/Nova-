@@ -36,6 +36,14 @@
         <package android:name="com.google.android.calculator" />
         <package android:name="com.android.vending" />
         <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="instagram" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="spotify" />
+        </intent>
+        <intent>
             <action android:name="android.intent.action.DIAL" />
         </intent>
         <intent>
@@ -72,7 +80,19 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Enables Power-button long-press / system assist gesture to wake Xenosh directly into Voice Mode -->
+        </activity>
+
+        <!-- Translucent floating Google-AI-Assistant-style bottom overlay for Power-button long-press -->
+        <activity
+            android:name=".AssistOverlayActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:launchMode="singleInstance"
+            android:noHistory="true"
+            android:showWhenLocked="true"
+            android:theme="@style/Theme.XenoshAssistOverlay"
+            android:turnScreenOn="true">
             <intent-filter>
                 <action android:name="android.intent.action.ASSIST" />
                 <category android:name="android.intent.category.DEFAULT" />

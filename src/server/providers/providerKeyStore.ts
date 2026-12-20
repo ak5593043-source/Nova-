@@ -1,13 +1,16 @@
 import crypto from 'crypto';
 import type { ProviderId } from './types.ts';
 
-export type ConfigurableProviderId = 'groq' | 'gemini' | 'mistral';
+export type ConfigurableProviderId = 'groq' | 'gemini' | 'mistral' | 'elevenlabs';
 
 export const CONFIGURABLE_PROVIDER_IDS: readonly ConfigurableProviderId[] = [
   'groq',
   'gemini',
   'mistral',
+  'elevenlabs',
 ] as const;
+
+export const ELEVENLABS_DOCS_URL = 'https://elevenlabs.io/app/settings/api-keys';
 
 export const PROVIDER_DOCS_URLS: Record<ProviderId, string> = {
   groq: 'https://console.groq.com/keys',
@@ -134,7 +137,7 @@ export function setUserProviderKey(
 }
 
 export function getUserProviderKey(
-  providerId: ProviderId,
+  providerId: ProviderId | ConfigurableProviderId,
   accountId?: string | null
 ): string | null {
   if (!isConfigurableProviderId(providerId)) return null;
@@ -159,7 +162,7 @@ export function removeUserProviderKey(
 }
 
 export function getUserProviderKeyMeta(
-  providerId: ProviderId,
+  providerId: ProviderId | ConfigurableProviderId,
   accountId?: string | null
 ): StoredKeyMeta {
   if (!isConfigurableProviderId(providerId)) {
@@ -184,9 +187,9 @@ export function scrubSecretsFromText(text: string, accountId?: string | null): s
   let clean = String(text || '');
   if (!clean) return clean;
 
-  // Scrub common provider token shapes
+  // Scrub common provider token shapes (including ElevenLabs sk_ / xi_ keys)
   clean = clean.replace(
-    /\b(gsk_[A-Za-z0-9_-]{12,}|sk-or-v1-[A-Za-z0-9_-]{12,}|sk-[A-Za-z0-9_-]{16,}|AIza[A-Za-z0-9_-]{20,}|nvapi-[A-Za-z0-9_-]{12,})\b/g,
+    /\b(gsk_[A-Za-z0-9_-]{12,}|sk-or-v1-[A-Za-z0-9_-]{12,}|sk[-_][A-Za-z0-9_-]{16,}|xi[-_][A-Za-z0-9_-]{16,}|AIza[A-Za-z0-9_-]{20,}|nvapi-[A-Za-z0-9_-]{12,})\b/g,
     '[REDACTED_KEY]'
   );
 

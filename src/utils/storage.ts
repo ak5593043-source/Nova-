@@ -149,30 +149,42 @@ export function loadSettings(accountId?: string | null): UserSettings {
     );
     merged.memories = merged.smartMemories.map((m) => m.content).slice(0, 200);
 
-    // Normalize active living character and separate Boy (Arjun) / Girl (Meera) Studio voices
+    // Normalize active living character and purge all old voice data cleanly for ElevenLabs
     if (merged.activeCharacter !== 'jarvis-male' && merged.activeCharacter !== 'jarvis-female') {
       merged.activeCharacter = DEFAULT_SETTINGS.activeCharacter;
     }
-    const voiceMigKey = scopedKey('xenosh_studio_meera_v6', accountId);
+    const voiceMigKey = scopedKey('xenosh_elevenlabs_v8', accountId);
     if (!localStorage.getItem(voiceMigKey)) {
-      if (!isValidMaleStudioVoiceURI(merged.maleVoiceURI)) {
-        merged.maleVoiceURI = DEFAULT_BOY_VOICE_URI;
-      }
+      try {
+        const keysToRemove: string[] = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (
+            k &&
+            /xenosh_studio_|xenosh_neural_|nova_voice_|jarvis_voice_/i.test(k)
+          ) {
+            keysToRemove.push(k);
+          }
+        }
+        keysToRemove.forEach((k) => localStorage.removeItem(k));
+      } catch {}
+      merged.activeCharacter = 'jarvis-female';
+      merged.maleVoiceURI = DEFAULT_BOY_VOICE_URI;
       merged.femaleVoiceURI = DEFAULT_GIRL_VOICE_URI;
-      merged.voiceURI =
-        merged.activeCharacter === 'jarvis-male'
-          ? merged.maleVoiceURI
-          : merged.femaleVoiceURI;
-      merged.selectedVoiceId = merged.voiceURI;
+      merged.voiceURI = DEFAULT_GIRL_VOICE_URI;
+      merged.selectedVoiceId = DEFAULT_GIRL_VOICE_URI;
+      merged.voiceTone = 'nova-studio';
+      merged.voiceRate = 1.0;
+      merged.voicePitch = 1.0;
       try {
         localStorage.setItem(voiceMigKey, '1');
       } catch {}
     }
     if (!isValidMaleStudioVoiceURI(merged.maleVoiceURI)) {
-      merged.maleVoiceURI = DEFAULT_SETTINGS.maleVoiceURI;
+      merged.maleVoiceURI = DEFAULT_BOY_VOICE_URI;
     }
     if (!isValidFemaleStudioVoiceURI(merged.femaleVoiceURI)) {
-      merged.femaleVoiceURI = DEFAULT_SETTINGS.femaleVoiceURI;
+      merged.femaleVoiceURI = DEFAULT_GIRL_VOICE_URI;
     }
     if (merged.addressUserAs !== 'sir' && merged.addressUserAs !== 'name') {
       merged.addressUserAs = 'name';

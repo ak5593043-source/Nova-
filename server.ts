@@ -8,7 +8,6 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { toFile } from 'groq-sdk';
 import { GoogleGenAI } from '@google/genai';
-import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 import {
   getGroqClient,
   getGeminiClient,
@@ -70,18 +69,15 @@ import {
   cleanTextForSpeech,
   splitSpeechIntoChunks,
   detectSpeechLanguage,
-  selectEdgeVoiceForLanguage,
-  resolveCharacterVoicePreset,
-  resolveEmotionalEdgeProsody,
-  resolveGeminiStudioVoice,
-  applyStudioVocalWarmth,
-  classifyGeminiTtsError,
-  ensureWavBuffer,
-  concatWavBuffers,
-  GEMINI_STUDIO_TTS_MODELS,
-  NOVA_VOICE_PRESET,
-  type GeminiPrebuiltVoiceName,
 } from './src/server/ttsHelper.ts';
+import {
+  resolveElevenLabsApiKey,
+  fetchElevenLabsVoices,
+  clearElevenLabsVoiceCache,
+  synthesizeElevenLabsSpeech,
+  extractElevenLabsVoiceId,
+  type ElevenLabsModelId,
+} from './src/server/elevenLabsService.ts';
 import { runDailyToolsForQuery } from './src/server/dailyTools.ts';
 import {
   generatePdfBuffer,
@@ -288,10 +284,10 @@ app.post('/api/providers/config', async (req: Request, res: Response) => {
     accountId = requestAccount.accountId;
 
     const rawId = String(req.body?.providerId || '').trim().toLowerCase();
-    if (!isConfigurableProviderId(rawId)) {
+    if (!isConfigurableProviderId(rawId) || rawId === 'elevenlabs') {
       return res.status(400).json({
         success: false,
-        error: 'Invalid providerId. Supported providers: groq, gemini, mistral.',
+        error: 'Invalid providerId. Supported chat providers: groq, gemini, mistral. Use /api/tts/config for ElevenLabs.',
       });
     }
 
@@ -349,7 +345,7 @@ app.delete('/api/providers/config/:providerId', async (req: Request, res: Respon
     accountId = requestAccount.accountId;
 
     const rawId = String(req.params?.providerId || '').trim().toLowerCase();
-    if (!isConfigurableProviderId(rawId)) {
+    if (!isConfigurableProviderId(rawId) || rawId === 'elevenlabs') {
       return res.status(400).json({
         success: false,
         error: 'Invalid providerId.',
@@ -952,194 +948,16 @@ interface CachedTtsEntry {
   format: string;
   voice: string;
   gender: 'male' | 'female';
-  provider: 'gemini-tts' | 'edge-neural';
-  modelUsed?: string;
+  provider: 'elevenlabs';
+  engineVoice: string;
+  modelId: ElevenLabsModelId;
   detectedLanguage: string;
   cachedAt: number;
 }
 
-// Dedicated module-scope Gemini 3.8 TTS client (requires v1beta for speechMetadata / speechConfig)
-const ttsAi = process.env.GEMINI_API_KEY?.trim()
-  ? new GoogleGenAI({
-      apiKey: process.env.GEMINI_API_KEY.trim(),
-      apiVersion: 'v1beta',
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    })
-  : null;
-
-const geminiModelCooldowns = new Map<string, number>();
-let lastWorkingGeminiModel: string | null = null;
-
-function hasAvailableGeminiTtsModel(now = Date.now()): boolean {
-  return GEMINI_STUDIO_TTS_MODELS.some(
-    (cfg) => now >= (geminiModelCooldowns.get(cfg.model) || 0)
-  );
-}
-
-function getNextGeminiRecoveryMs(now = Date.now()): number {
-  if (hasAvailableGeminiTtsModel(now)) return 0;
-  let minRemaining = Infinity;
-  for (const cfg of GEMINI_STUDIO_TTS_MODELS) {
-    const rem = Math.max(0, (geminiModelCooldowns.get(cfg.model) || 0) - now);
-    if (rem < minRemaining) minRemaining = rem;
-  }
-  return Number.isFinite(minRemaining) ? minRemaining : 0;
-}
-
-async function synthesizeSingleGeminiChunk(
-  chunkText: string,
-  voiceName: GeminiPrebuiltVoiceName,
-  style: string,
-  attemptTimeoutMs: number,
-  preferredModel?: string,
-  fastMode = false
-): Promise<{ audio: Buffer; modelUsed: string } | null> {
-  if (!ttsAi) return null;
-  const trimmed = chunkText.trim();
-  if (!trimmed) return null;
-
-  const firstChoice = preferredModel || lastWorkingGeminiModel;
-  const modelOrder = firstChoice
-    ? [
-        ...GEMINI_STUDIO_TTS_MODELS.filter((m) => m.model === firstChoice),
-        ...GEMINI_STUDIO_TTS_MODELS.filter((m) => m.model !== firstChoice),
-      ]
-    : GEMINI_STUDIO_TTS_MODELS;
-  const maxAttempts = fastMode ? 1 : 2;
-
-  for (const cfg of modelOrder) {
-    if (Date.now() < (geminiModelCooldowns.get(cfg.model) || 0)) {
-      continue;
-    }
-
-    for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      try {
-        const partPayload = cfg.supportsSpeechMetadata
-          ? ({ text: trimmed, speechMetadata: { style } } as any)
-          : { text: trimmed };
-
-        const response = await Promise.race([
-          ttsAi.models.generateContent({
-            model: cfg.model,
-            contents: [
-              {
-                role: 'user',
-                parts: [partPayload],
-              },
-            ],
-            config: {
-              responseModalities: ['AUDIO'],
-              speechConfig: {
-                voiceConfig: {
-                  prebuiltVoiceConfig: { voiceName },
-                },
-              },
-            },
-          }),
-          new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error('Gemini TTS timeout')), attemptTimeoutMs)
-          ),
-        ]);
-        const inlineData = response.candidates?.[0]?.content?.parts?.[0]?.inlineData;
-        if (inlineData?.data) {
-          const rawBuf = Buffer.from(inlineData.data, 'base64');
-          if (rawBuf.length > 500) {
-            lastWorkingGeminiModel = cfg.model;
-            return {
-              audio: ensureWavBuffer(rawBuf, inlineData.mimeType),
-              modelUsed: cfg.model,
-            };
-          }
-        }
-      } catch (err: any) {
-        const classified = classifyGeminiTtsError(err);
-        if (classified.isRateLimit) {
-          if (attempt + 1 < maxAttempts && classified.parsedRetryMs > 0 && classified.parsedRetryMs <= 3000) {
-            await new Promise((r) => setTimeout(r, classified.parsedRetryMs));
-            continue;
-          }
-          geminiModelCooldowns.set(
-            cfg.model,
-            Math.max(geminiModelCooldowns.get(cfg.model) || 0, Date.now() + classified.cooldownMs)
-          );
-          if (lastWorkingGeminiModel === cfg.model) lastWorkingGeminiModel = null;
-          break; // Jump immediately to next Studio TTS model in pool
-        }
-        if (/timeout/i.test(String(err?.message || ''))) {
-          geminiModelCooldowns.set(
-            cfg.model,
-            Math.max(geminiModelCooldowns.get(cfg.model) || 0, Date.now() + (fastMode ? 25_000 : 12_000))
-          );
-          if (lastWorkingGeminiModel === cfg.model) lastWorkingGeminiModel = null;
-          break;
-        }
-        if (!classified.retryable) {
-          break; // Try next model in pool
-        }
-        if (attempt + 1 < maxAttempts) {
-          await new Promise((r) => setTimeout(r, 200));
-          continue;
-        }
-      }
-    }
-  }
-  return null;
-}
-
-async function generateGeminiTtsAudio(
-  text: string,
-  voiceName: GeminiPrebuiltVoiceName,
-  style: string,
-  fastMode = false
-): Promise<{ audio: Buffer; modelUsed: string } | null> {
-  if (!ttsAi) return null;
-  const trimmed = text.trim();
-  if (!trimmed) return null;
-
-  const chunkLimit = fastMode ? 520 : 880;
-  const attemptTimeoutMs = fastMode ? 5500 : 14000;
-
-  // Normal single-chunk path (covers all short replies and pre-chunked client requests)
-  if (trimmed.length <= chunkLimit) {
-    return synthesizeSingleGeminiChunk(trimmed, voiceName, style, attemptTimeoutMs, undefined, fastMode);
-  }
-
-  // Long direct-request path: split into cohesive chunks and merge into one valid WAV buffer
-  // so no part of a long reply is EVER silently truncated.
-  const chunks = splitSpeechIntoChunks(trimmed, chunkLimit, 24000);
-  if (chunks.length === 0) return null;
-
-  const wavParts: Buffer[] = [];
-  let modelUsed = '';
-  for (const chunk of chunks) {
-    const part = await synthesizeSingleGeminiChunk(
-      chunk,
-      voiceName,
-      style,
-      attemptTimeoutMs,
-      modelUsed || undefined,
-      fastMode
-    );
-    if (!part) {
-      // Fall back to backup neural voice for the COMPLETE reply rather than returning a partial clip
-      return null;
-    }
-    if (!modelUsed) modelUsed = part.modelUsed;
-    wavParts.push(part.audio);
-  }
-
-  const merged = concatWavBuffers(wavParts);
-  if (merged.length <= 500) return null;
-  return { audio: merged, modelUsed };
-}
-
 const TTS_AUDIO_CACHE = new Map<string, CachedTtsEntry>();
-const TTS_CACHE_MAX_ENTRIES = 48;
-const TTS_CACHE_TTL_MS = 15 * 60 * 1000;
+const TTS_CACHE_MAX_ENTRIES = 64;
+const TTS_CACHE_TTL_MS = 20 * 60 * 1000;
 
 function getCachedTtsEntry(key: string): CachedTtsEntry | null {
   const entry = TTS_AUDIO_CACHE.get(key);
@@ -1148,7 +966,6 @@ function getCachedTtsEntry(key: string): CachedTtsEntry | null {
     TTS_AUDIO_CACHE.delete(key);
     return null;
   }
-  // Refresh LRU recency
   TTS_AUDIO_CACHE.delete(key);
   TTS_AUDIO_CACHE.set(key, entry);
   return entry;
@@ -1162,167 +979,228 @@ function setCachedTtsEntry(key: string, entry: CachedTtsEntry): void {
   TTS_AUDIO_CACHE.set(key, entry);
 }
 
-async function synthesizeSingleEdgeChunk(
-  chunkText: string,
-  voiceName: string,
-  pitch: string,
-  rate: string,
-  volume: string,
-  timeoutMs = 15000,
-  fastMode = false
-): Promise<Buffer> {
-  const tts = new MsEdgeTTS();
-  try {
-    const outputFormat = OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3;
-    await tts.setMetadata(voiceName, outputFormat);
-    const { audioStream } = tts.toStream(chunkText, {
-      pitch: pitch || NOVA_VOICE_PRESET.pitch,
-      rate: rate || NOVA_VOICE_PRESET.rate,
-      volume: volume || NOVA_VOICE_PRESET.volume,
-    });
-
-    return await new Promise<Buffer>((resolve, reject) => {
-      const chunks: Buffer[] = [];
-      const timeout = setTimeout(() => {
-        try {
-          tts.close();
-        } catch {}
-        // If substantial valid MP3 frames were already received before stall, return them cleanly
-        const partial = Buffer.concat(chunks);
-        if (partial.length > 2048) {
-          resolve(partial);
-          return;
-        }
-        reject(new Error('Neural TTS timed out'));
-      }, timeoutMs);
-
-      audioStream.on('data', (chunk: Buffer) => chunks.push(chunk));
-      audioStream.on('end', () => {
-        clearTimeout(timeout);
-        try {
-          tts.close();
-        } catch {}
-        resolve(Buffer.concat(chunks));
-      });
-      audioStream.on('error', (err: any) => {
-        clearTimeout(timeout);
-        try {
-          tts.close();
-        } catch {}
-        // Edge TTS occasionally drops the socket right after sending audio frames without a turn.end event.
-        // If we already captured valid MP3 audio (> 1.5 KB), return it cleanly instead of failing!
-        const partial = Buffer.concat(chunks);
-        const msg = String(err?.message || '');
-        if (partial.length > 1500 && /turn\.end|stream closed/i.test(msg)) {
-          resolve(partial);
-          return;
-        }
-        reject(err);
-      });
-    });
-  } catch (err) {
-    try {
-      tts.close();
-    } catch {}
-    throw err;
+function clearAccountTtsAudioCache(accountId?: string): number {
+  if (!accountId) {
+    const count = TTS_AUDIO_CACHE.size;
+    TTS_AUDIO_CACHE.clear();
+    return count;
   }
-}
-
-// Clear, Natural NOVA Neural Voice Generator (Chunked for speed & zero timeouts on long replies)
-async function generateNovaNeuralAudio(
-  text: string,
-  voiceName = NOVA_VOICE_PRESET.voiceName,
-  pitch = NOVA_VOICE_PRESET.pitch,
-  rate = NOVA_VOICE_PRESET.rate,
-  volume = NOVA_VOICE_PRESET.volume,
-  fastMode = false
-): Promise<Buffer | null> {
-  const speechChunks = splitSpeechIntoChunks(text, fastMode ? 240 : 300, 24000);
-  if (speechChunks.length === 0) return null;
-
-  const results: Array<Buffer | null> = new Array(speechChunks.length).fill(null);
-  const CONCURRENCY = 4;
-  const chunkTimeoutMs = fastMode ? 5500 : 15000;
-  const retryDelayMs = fastMode ? 120 : 250;
-
-  try {
-    for (let start = 0; start < speechChunks.length; start += CONCURRENCY) {
-      const batchIndices = speechChunks
-        .slice(start, start + CONCURRENCY)
-        .map((_, offset) => start + offset);
-
-      await Promise.all(
-        batchIndices.map(async (idx) => {
-          const chunk = speechChunks[idx];
-          for (let attempt = 0; attempt < 2; attempt++) {
-            try {
-              const buf = await synthesizeSingleEdgeChunk(
-                chunk,
-                voiceName,
-                pitch,
-                rate,
-                volume,
-                chunkTimeoutMs,
-                fastMode
-              );
-              if (buf && buf.length > 0) {
-                results[idx] = buf;
-                return;
-              }
-            } catch {
-              if (attempt === 0) {
-                await new Promise((r) => setTimeout(r, retryDelayMs));
-              }
-            }
-          }
-        })
-      );
+  let removed = 0;
+  const prefix = `${accountId}|`;
+  for (const key of TTS_AUDIO_CACHE.keys()) {
+    if (key.startsWith(prefix)) {
+      TTS_AUDIO_CACHE.delete(key);
+      removed += 1;
     }
-
-    const validBuffers = results.filter((b): b is Buffer => !!b && b.length > 0);
-    if (validBuffers.length === 0) return null;
-    return Buffer.concat(validBuffers);
-  } catch {
-    return null;
   }
+  return removed;
 }
 
-// Non-secret TTS engine configuration status endpoint
-app.get('/api/tts/status', (_req: Request, res: Response) => {
-  const now = Date.now();
-  const cooldownRemainingMs = getNextGeminiRecoveryMs(now);
-  res.json({
-    primaryProvider: ttsAi && cooldownRemainingMs === 0 ? 'gemini-tts' : 'edge-neural',
-    studioConfigured: Boolean(ttsAi),
-    studioModels: GEMINI_STUDIO_TTS_MODELS.map((m) => ({
-      model: m.model,
-      available: now >= (geminiModelCooldowns.get(m.model) || 0),
-    })),
-    cooldownActive: cooldownRemainingMs > 0,
-    cooldownRemainingMs,
-    backupProvider: 'edge-neural',
-    boyVoices: ['gemini:Charon', 'gemini:Orus', 'gemini:Alnilam', 'gemini:Puck', 'gemini:Fenrir'],
-    girlVoices: ['gemini:Aoede', 'gemini:Sulafat', 'gemini:Leda', 'gemini:Zephyr', 'gemini:Kore'],
+// ElevenLabs Voice Status & Discovered Girl/Boy Voices (never exposes raw API key)
+app.get('/api/tts/status', async (req: Request, res: Response) => {
+  const requestAccount = await resolveRequestAccountVerified(req);
+  const keyInfo = resolveElevenLabsApiKey(requestAccount.accountId);
+  if (!keyInfo) {
+    return res.json({
+      success: true,
+      configured: false,
+      provider: 'elevenlabs',
+      source: null,
+      maskedKey: null,
+      updatedAt: null,
+      voices: { girl: [], boy: [] },
+      recommendedGirlVoiceId: null,
+      recommendedBoyVoiceId: null,
+      cachedEntries: TTS_AUDIO_CACHE.size,
+    });
+  }
+
+  const refresh = req.query.refresh === '1';
+  const catalogResult = await fetchElevenLabsVoices(
+    keyInfo.apiKey,
+    requestAccount.accountId,
+    refresh
+  );
+
+  if (!catalogResult.ok) {
+    return res.json({
+      success: true,
+      configured: true,
+      verified: false,
+      provider: 'elevenlabs',
+      source: keyInfo.source,
+      maskedKey: keyInfo.maskedKey,
+      updatedAt: keyInfo.updatedAt,
+      error: catalogResult.message,
+      errorCode: catalogResult.code,
+      voices: { girl: [], boy: [] },
+      recommendedGirlVoiceId: null,
+      recommendedBoyVoiceId: null,
+      cachedEntries: TTS_AUDIO_CACHE.size,
+    });
+  }
+
+  return res.json({
+    success: true,
+    configured: true,
+    verified: true,
+    provider: 'elevenlabs',
+    source: keyInfo.source,
+    maskedKey: keyInfo.maskedKey,
+    updatedAt: keyInfo.updatedAt,
+    voices: {
+      girl: catalogResult.catalog.girl,
+      boy: catalogResult.catalog.boy,
+    },
+    recommendedGirlVoiceId: catalogResult.catalog.recommendedGirlVoiceId,
+    recommendedBoyVoiceId: catalogResult.catalog.recommendedBoyVoiceId,
     cachedEntries: TTS_AUDIO_CACHE.size,
   });
 });
 
-// Clear in-memory TTS audio cache cleanly
-app.post('/api/tts/clear-cache', (_req: Request, res: Response) => {
-  const clearedEntries = TTS_AUDIO_CACHE.size;
-  TTS_AUDIO_CACHE.clear();
-  geminiModelCooldowns.clear();
-  res.json({
+// Fetch live ElevenLabs voices for the current account
+app.get('/api/tts/voices', async (req: Request, res: Response) => {
+  const requestAccount = await resolveRequestAccountVerified(req);
+  const keyInfo = resolveElevenLabsApiKey(requestAccount.accountId);
+  if (!keyInfo) {
+    return res.status(400).json({
+      success: false,
+      error: 'ElevenLabs API key is not configured yet.',
+    });
+  }
+
+  const refresh = req.query.refresh === '1';
+  const catalogResult = await fetchElevenLabsVoices(
+    keyInfo.apiKey,
+    requestAccount.accountId,
+    refresh
+  );
+  if (!catalogResult.ok) {
+    return res.status(502).json({
+      success: false,
+      error: catalogResult.message,
+      errorCode: catalogResult.code,
+    });
+  }
+
+  return res.json({
     success: true,
-    clearedEntries,
+    voices: {
+      girl: catalogResult.catalog.girl,
+      boy: catalogResult.catalog.boy,
+    },
+    recommendedGirlVoiceId: catalogResult.catalog.recommendedGirlVoiceId,
+    recommendedBoyVoiceId: catalogResult.catalog.recommendedBoyVoiceId,
   });
 });
 
-// Clear all transient server caches (TTS audio, model cooldowns, web search, visual image cache)
+// Save & verify ElevenLabs API Key (encrypted AES-256-GCM in server memory, never logged or returned)
+app.post('/api/tts/config', async (req: Request, res: Response) => {
+  let accountId = 'guest:local';
+  try {
+    const authz = await authorizeProviderConfigRequest(req);
+    if (!authz.allowed) {
+      return res.status(authz.status).json({ success: false, error: authz.error });
+    }
+    const requestAccount = authz.identity
+      ? {
+          accountId: `user:${authz.identity.uid}`,
+          uid: authz.identity.uid,
+          email: authz.identity.email,
+          isAuthenticated: true,
+        }
+      : await resolveRequestAccountVerified(req);
+    accountId = requestAccount.accountId;
+
+    const keyCheck = validateApiKeyInput(req.body?.apiKey);
+    if (!keyCheck.ok) {
+      return res.status(400).json({ success: false, error: keyCheck.error });
+    }
+
+    // Verify key directly with ElevenLabs BEFORE committing it to the encrypted vault
+    clearElevenLabsVoiceCache(accountId);
+    const catalogResult = await fetchElevenLabsVoices(keyCheck.key, accountId, true);
+    if (!catalogResult.ok) {
+      return res.status(catalogResult.code === 'invalid_key' ? 401 : 502).json({
+        success: false,
+        error: catalogResult.message,
+        errorCode: catalogResult.code,
+      });
+    }
+
+    const saved = setUserProviderKey('elevenlabs', keyCheck.key, accountId);
+    clearAccountTtsAudioCache(accountId);
+
+    return res.json({
+      success: true,
+      configured: true,
+      verified: true,
+      provider: 'elevenlabs',
+      source: 'vault',
+      maskedKey: saved.maskedKey,
+      updatedAt: saved.updatedAt,
+      voices: {
+        girl: catalogResult.catalog.girl,
+        boy: catalogResult.catalog.boy,
+      },
+      recommendedGirlVoiceId: catalogResult.catalog.recommendedGirlVoiceId,
+      recommendedBoyVoiceId: catalogResult.catalog.recommendedBoyVoiceId,
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      error: scrubSecretsFromText(
+        extractCleanErrorMessage(err?.message || 'Failed to save ElevenLabs API key.'),
+        accountId
+      ),
+    });
+  }
+});
+
+// Remove ElevenLabs API Key and wipe cached audio/voices
+app.delete('/api/tts/config', async (req: Request, res: Response) => {
+  try {
+    const authz = await authorizeProviderConfigRequest(req);
+    if (!authz.allowed) {
+      return res.status(authz.status).json({ success: false, error: authz.error });
+    }
+    const requestAccount = authz.identity
+      ? {
+          accountId: `user:${authz.identity.uid}`,
+          uid: authz.identity.uid,
+          email: authz.identity.email,
+          isAuthenticated: true,
+        }
+      : await resolveRequestAccountVerified(req);
+
+    const removed = removeUserProviderKey('elevenlabs', requestAccount.accountId);
+    clearElevenLabsVoiceCache(requestAccount.accountId);
+    clearAccountTtsAudioCache(requestAccount.accountId);
+
+    return res.json({
+      success: true,
+      removed,
+      configured: Boolean(process.env.ELEVENLABS_API_KEY?.trim()),
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      error: extractCleanErrorMessage(err?.message || 'Failed to remove ElevenLabs API key.'),
+    });
+  }
+});
+
+app.post('/api/tts/clear-cache', (_req: Request, res: Response) => {
+  const clearedEntries = TTS_AUDIO_CACHE.size;
+  TTS_AUDIO_CACHE.clear();
+  clearElevenLabsVoiceCache();
+  res.json({ success: true, clearedEntries });
+});
+
 app.post('/api/cache/clear', (_req: Request, res: Response) => {
   const ttsEntries = TTS_AUDIO_CACHE.size;
   TTS_AUDIO_CACHE.clear();
-  geminiModelCooldowns.clear();
+  clearElevenLabsVoiceCache();
   const searchEntries = clearSearchCache();
   const visualEntries = clearVisualCache();
   res.json({
@@ -1336,25 +1214,18 @@ app.post('/api/cache/clear', (_req: Request, res: Response) => {
   });
 });
 
-// Clean 2-Stage Xenosh Studio TTS Endpoint:
-// Stage 1 (Primary): Gemini 3-Model Studio Voice Failover (Boy: Arjun/Rohan/Vikram/Aarav/Kabir, Girl: Meera/Tara/Diya/Zoya/Ananya)
-// Stage 2 (Backup):  Edge Multilingual Neural Voices (Boy: BrianMultilingual, Girl: AvaMultilingual/EmmaMultilingual) only when all 3 Gemini models cool down
+// Dedicated ElevenLabs TTS Proxy (Flash v2.5 default for fast Hindi/Hinglish/English, Multilingual v2 optional)
 app.post('/api/tts', async (req: Request, res: Response) => {
   try {
+    const requestAccount = await resolveRequestAccountVerified(req);
     const {
       text,
-      pitch,
-      rate,
-      volume,
       voiceTone,
       voiceName,
       characterId,
-      fast,
-      emotion,
-      preferBackupOnly,
-    } = req.body;
-    const isFastMode = Boolean(fast);
-    const skipGeminiForTurn = Boolean(preferBackupOnly);
+      speed,
+    } = req.body || {};
+
     if (!text || typeof text !== 'string' || !text.trim()) {
       return res.status(400).json({ error: 'Text parameter is required for TTS synthesis.' });
     }
@@ -1364,18 +1235,61 @@ app.post('/api/tts', async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'Text contains no vocalizable content.' });
     }
 
-    const isMaleVoice = characterId === 'jarvis-male';
-    const studioVoice = resolveGeminiStudioVoice(characterId, voiceName, voiceTone);
-    const preset = resolveCharacterVoicePreset(characterId, voiceTone, voiceName);
-    const emotionalProsody = resolveEmotionalEdgeProsody(preset, emotion, characterId);
-    const detectedLang = detectSpeechLanguage(cleanedText);
+    const keyInfo = resolveElevenLabsApiKey(requestAccount.accountId);
+    if (!keyInfo) {
+      return res.json({
+        fallbackToBrowser: true,
+        reason: 'missing_key',
+        message: 'ElevenLabs API key not connected. Add it in Settings → Voice.',
+      });
+    }
 
-    const primaryVoice = selectEdgeVoiceForLanguage(detectedLang, preset);
-    const studioAvailableNow = Boolean(ttsAi) && !skipGeminiForTurn && hasAvailableGeminiTtsModel();
-    const engineTag = studioAvailableNow ? `gem:${studioVoice.voiceName}` : `edge:${primaryVoice}`;
+    const isMale = characterId === 'jarvis-male';
+    const gender: 'male' | 'female' = isMale ? 'male' : 'female';
+    const detectedLanguage = detectSpeechLanguage(cleanedText);
+    const modelId: ElevenLabsModelId =
+      voiceTone === 'nova-expressive' || voiceTone === 'nova-calm'
+        ? 'eleven_multilingual_v2'
+        : 'eleven_flash_v2_5';
+
+    // Resolve voice ID from the user's real ElevenLabs account catalog
+    const catalogResult = await fetchElevenLabsVoices(keyInfo.apiKey, requestAccount.accountId);
+    if (!catalogResult.ok) {
+      return res.json({
+        fallbackToBrowser: true,
+        reason: catalogResult.code,
+        message: catalogResult.message,
+      });
+    }
+
+    const requestedVoiceId = extractElevenLabsVoiceId(
+      typeof voiceName === 'string' ? voiceName : undefined
+    );
+    const pool = isMale ? catalogResult.catalog.boy : catalogResult.catalog.girl;
+    const allVoices = [...catalogResult.catalog.girl, ...catalogResult.catalog.boy];
+    const matchedRequested =
+      requestedVoiceId && !requestedVoiceId.toLowerCase().startsWith('auto-')
+        ? allVoices.find((v) => v.voiceId === requestedVoiceId)
+        : undefined;
+
+    const chosenVoice =
+      (matchedRequested && matchedRequested.gender === gender ? matchedRequested : undefined) ||
+      pool[0] ||
+      allVoices[0];
+
+    if (!chosenVoice) {
+      return res.json({
+        fallbackToBrowser: true,
+        reason: 'no_voices',
+        message: 'No voices found on this ElevenLabs account.',
+      });
+    }
+
+    const numericSpeed = Math.max(0.75, Math.min(1.2, Number(speed || 1.0) || 1.0));
+    const displayLabel = `ElevenLabs · ${chosenVoice.name}`;
     const cacheKey =
-      cleanedText.length <= 320
-        ? `${characterId || 'jarvis-female'}|${engineTag}|${voiceTone || 'nova-studio'}|${isFastMode ? 'f' : 's'}|${cleanedText}`
+      cleanedText.length <= 420
+        ? `${requestAccount.accountId}|${chosenVoice.voiceId}|${modelId}|${numericSpeed.toFixed(2)}|${voiceTone || 'nova-studio'}|${cleanedText}`
         : null;
 
     if (cacheKey) {
@@ -1384,130 +1298,99 @@ app.post('/api/tts', async (req: Request, res: Response) => {
         return res.json({
           success: true,
           audioBase64: cached.audioBase64,
-          format: cached.format || 'audio/wav',
+          format: cached.format,
           voice: cached.voice,
-          gender: cached.gender || studioVoice.gender,
+          gender: cached.gender,
           provider: cached.provider,
-          ...(cached.modelUsed ? { modelUsed: cached.modelUsed } : {}),
+          engineVoice: cached.engineVoice,
+          modelId: cached.modelId,
           detectedLanguage: cached.detectedLanguage,
           cached: true,
         });
       }
     }
 
-    // STAGE 1 (PRIMARY): Gemini Studio Voice 3-Model Pool (consistent Boy & Girl studio voices)
-    if (studioAvailableNow) {
-      const gemResult = await generateGeminiTtsAudio(
-        cleanedText,
-        studioVoice.voiceName,
-        studioVoice.style,
-        isFastMode
-      );
-      if (gemResult && gemResult.audio.length > 500) {
-        const audioBase64 = gemResult.audio.toString('base64');
-        if (cacheKey) {
-          setCachedTtsEntry(cacheKey, {
-            audioBase64,
-            format: 'audio/wav',
-            voice: studioVoice.displayLabel,
-            gender: studioVoice.gender,
-            provider: 'gemini-tts',
-            modelUsed: gemResult.modelUsed,
-            detectedLanguage: detectedLang,
-            cachedAt: Date.now(),
+    const chunks = splitSpeechIntoChunks(cleanedText, 480, 12000);
+    if (chunks.length === 0) {
+      return res.status(400).json({ error: 'Text contains no vocalizable content.' });
+    }
+
+    let activeVoice = chosenVoice;
+    let activeDisplayLabel = displayLabel;
+    const buffers: Buffer[] = [];
+    for (const chunk of chunks) {
+      let synth = await synthesizeElevenLabsSpeech({
+        apiKey: keyInfo.apiKey,
+        accountId: requestAccount.accountId,
+        text: chunk,
+        voiceId: activeVoice.voiceId,
+        modelId,
+        speed: numericSpeed,
+        voiceTone: typeof voiceTone === 'string' ? voiceTone : undefined,
+      });
+      if (!synth.ok && synth.code === 'paid_plan_required') {
+        const premadeFallback = pool.find(
+          (v) => v.category === 'premade' && v.voiceId !== activeVoice.voiceId
+        );
+        if (premadeFallback) {
+          activeVoice = premadeFallback;
+          activeDisplayLabel = `ElevenLabs · ${activeVoice.name}`;
+          synth = await synthesizeElevenLabsSpeech({
+            apiKey: keyInfo.apiKey,
+            accountId: requestAccount.accountId,
+            text: chunk,
+            voiceId: activeVoice.voiceId,
+            modelId,
+            speed: numericSpeed,
+            voiceTone: typeof voiceTone === 'string' ? voiceTone : undefined,
           });
         }
+      }
+      if (!synth.ok) {
         return res.json({
-          success: true,
-          audioBase64,
-          format: 'audio/wav',
-          voice: studioVoice.displayLabel,
-          gender: studioVoice.gender,
-          provider: 'gemini-tts',
-          modelUsed: gemResult.modelUsed,
-          detectedLanguage: detectedLang,
+          fallbackToBrowser: true,
+          reason: synth.code,
+          message: synth.message,
         });
       }
+      buffers.push(synth.audio);
     }
 
-    // STAGE 2 (BACKUP): Smooth Multilingual Neural Voices (Ava/Emma for Girl, Brian/Andrew for Boy — zero robotic Indian IVR voices)
-    const effectiveBackupVoice = isMaleVoice
-      ? 'en-US-BrianMultilingualNeural'
-      : studioVoice.voiceName === 'Kore'
-      ? 'en-US-EmmaMultilingualNeural'
-      : 'en-US-AvaMultilingualNeural';
-
-    const secondaryBackupVoice = isMaleVoice
-      ? 'en-US-AndrewMultilingualNeural'
-      : effectiveBackupVoice === 'en-US-AvaMultilingualNeural'
-      ? 'en-US-EmmaMultilingualNeural'
-      : 'en-US-AvaMultilingualNeural';
-
-    const effectivePitch =
-      pitch || (isMaleVoice ? '+0Hz' : emotionalProsody.pitch);
-
-    const effectiveRate =
-      rate || (isMaleVoice ? '+2%' : emotionalProsody.rate);
-
-    let neuralAudioBuf = await generateNovaNeuralAudio(
-      cleanedText,
-      effectiveBackupVoice,
-      effectivePitch,
-      effectiveRate,
-      volume || preset.volume,
-      isFastMode
-    );
-
-    if (!neuralAudioBuf || neuralAudioBuf.length === 0) {
-      neuralAudioBuf = await generateNovaNeuralAudio(
-        cleanedText,
-        secondaryBackupVoice,
-        effectivePitch,
-        effectiveRate,
-        preset.volume,
-        isFastMode
-      );
-    }
-
-    if (neuralAudioBuf && neuralAudioBuf.length > 0) {
-      const finalAudio =
-        !isFastMode && preset.warmEq
-          ? await applyStudioVocalWarmth(neuralAudioBuf, isMaleVoice)
-          : neuralAudioBuf;
-      const audioBase64 = finalAudio.toString('base64');
-
-      if (cacheKey) {
-        setCachedTtsEntry(cacheKey, {
-          audioBase64,
-          format: 'audio/mpeg',
-          voice: studioVoice.displayLabel,
-          gender: studioVoice.gender,
-          provider: 'edge-neural',
-          detectedLanguage: detectedLang,
-          cachedAt: Date.now(),
-        });
-      }
-
-      return res.json({
-        success: true,
+    const merged = Buffer.concat(buffers);
+    const audioBase64 = merged.toString('base64');
+    if (cacheKey) {
+      setCachedTtsEntry(cacheKey, {
         audioBase64,
         format: 'audio/mpeg',
-        voice: studioVoice.displayLabel,
-        gender: studioVoice.gender,
-        provider: 'edge-neural',
-        detectedLanguage: detectedLang,
+        voice: activeDisplayLabel,
+        gender: activeVoice.gender,
+        provider: 'elevenlabs',
+        engineVoice: activeVoice.voiceId,
+        modelId,
+        detectedLanguage,
+        cachedAt: Date.now(),
       });
     }
 
-    // Last-resort device voice fallback
     return res.json({
-      fallbackToBrowser: true,
-      message: 'No server audio available; falling back to device voice.',
+      success: true,
+      audioBase64,
+      format: 'audio/mpeg',
+      voice: activeDisplayLabel,
+      gender: activeVoice.gender,
+      provider: 'elevenlabs',
+      engineVoice: activeVoice.voiceId,
+      modelId,
+      detectedLanguage,
+      ...(activeVoice.voiceId !== chosenVoice.voiceId
+        ? { note: `Using free-tier voice ${activeVoice.name}` }
+        : {}),
     });
-  } catch (err: any) {
+  } catch {
     return res.json({
       fallbackToBrowser: true,
-      message: 'Falling back to browser native voice.',
+      reason: 'upstream_error',
+      message: 'ElevenLabs temporarily unavailable; falling back to device voice.',
     });
   }
 });
