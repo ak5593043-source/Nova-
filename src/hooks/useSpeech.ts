@@ -210,9 +210,14 @@ export function useSpeech(options?: {
     try {
       const charId: CharacterId = options?.characterId || 'jarvis-female';
       const normalized = normalizeStudioVoiceURIForCharacter(charId, options?.voiceURI);
-      (window as any).NovaAndroidBridge?.setPreferredVoice?.(normalized, charId);
+      const tone = options?.voiceTone || 'nova-studio';
+      const modelId = options?.modelId || 'eleven_multilingual_v2';
+      const label = options?.voiceLabel || '';
+      const bridge = (window as any).NovaAndroidBridge;
+      bridge?.setPreferredVoice?.(normalized, charId);
+      bridge?.setPreferredVoiceConfig?.(normalized, charId, tone, modelId, label);
     } catch {}
-  }, [options?.characterId, options?.voiceURI, options?.voiceLabel]);
+  }, [options?.characterId, options?.voiceURI, options?.voiceLabel, options?.voiceTone, options?.modelId]);
 
   const releaseBlobUrl = useCallback((url?: string) => {
     if (!url || !blobUrlsRef.current.has(url)) return;

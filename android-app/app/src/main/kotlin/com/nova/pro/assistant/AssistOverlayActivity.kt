@@ -17,6 +17,8 @@ import android.graphics.drawable.GradientDrawable
 import android.hardware.camera2.CameraManager
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.ImageReader
 import android.media.MediaPlayer
@@ -40,6 +42,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -89,6 +92,7 @@ class AssistOverlayActivity : AppCompatActivity() {
     private var ttsPlayer: MediaPlayer? = null
     private var ttsTempFile: File? = null
     private var ttsPlaybackSeq = 0
+    private var audioFocusRequest: AudioFocusRequest? = null
     private var isTtsReady = true
     private var isListening = false
     private var isSpeaking = false
@@ -107,10 +111,11 @@ class AssistOverlayActivity : AppCompatActivity() {
     private var imageReader: ImageReader? = null
 
     private lateinit var auroraView: AssistAuroraView
+    private lateinit var pillRimView: GeminiPillRimView
+    private lateinit var sparkleOrb: GeminiSparkleView
     private lateinit var dockStack: LinearLayout
     private lateinit var stepTray: LinearLayout
     private lateinit var capsuleCard: LinearLayout
-    private lateinit var rainbowRimBg: GradientDrawable
     private lateinit var miniOrbWrap: FrameLayout
     private lateinit var miniOrbRimBg: GradientDrawable
     private var isMiniOrbMode = false
@@ -127,7 +132,6 @@ class AssistOverlayActivity : AppCompatActivity() {
     private var isTrackerExpanded = true
     private var isTrackerMinimized = false
     private var trackerStatusTopPx = 0
-    private lateinit var statusDot: View
     private lateinit var statusText: TextView
     private lateinit var captionText: TextView
     private lateinit var micBtn: TextView
@@ -172,14 +176,24 @@ class AssistOverlayActivity : AppCompatActivity() {
         buildCapsuleUi()
         initQuickTts()
 
-        // Smooth bottom slide-up entrance distinct from the full Voice Mode sphere
-        dockStack.translationY = dp(90).toFloat()
+        // Smooth Gemini-style bottom spring entrance (aurora haze blooms in smoothly behind pill)
+        auroraView.alpha = 0f
+        auroraView.animate()
+            .alpha(1f)
+            .setDuration(380L)
+            .setInterpolator(DecelerateInterpolator(2.0f))
+            .start()
+        dockStack.translationY = dp(82).toFloat()
+        dockStack.scaleX = 0.94f
+        dockStack.scaleY = 0.94f
         dockStack.alpha = 0f
         dockStack.animate()
             .translationY(0f)
+            .scaleX(1f)
+            .scaleY(1f)
             .alpha(1f)
-            .setDuration(240L)
-            .setInterpolator(DecelerateInterpolator(2.2f))
+            .setDuration(320L)
+            .setInterpolator(OvershootInterpolator(0.75f))
             .start()
 
         val initialGreeting = buildPersonalizedGreeting()
@@ -270,14 +284,28 @@ class AssistOverlayActivity : AppCompatActivity() {
     }
 
     private fun buildCapsuleUi() {
+        // Subtle bottom-screen dim so the underlying app stays crisp and readable
         val root = FrameLayout(this).apply {
-            // Very light dim so the underlying app/screen stays clearly visible
-            setBackgroundColor(Color.parseColor("#24000000"))
+            setBackgroundColor(Color.parseColor("#32020612"))
             setOnClickListener { dismissSmoothly() }
         }
 
+        // Full-width Gemini-style bottom edge ambient aurora haze blooming up behind the pill
+        auroraView = AssistAuroraView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(250),
+                Gravity.BOTTOM
+            )
+            isClickable = false
+            isFocusable = false
+        }
+        root.addView(auroraView)
+
         // Bottom dock wrapper
         val bottomDock = FrameLayout(this).apply {
+            clipChildren = false
+            clipToPadding = false
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -289,23 +317,25 @@ class AssistOverlayActivity : AppCompatActivity() {
         dockStack = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
+            clipChildren = false
+            clipToPadding = false
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM
             ).apply {
-                leftMargin = dp(8)
-                rightMargin = dp(8)
-                bottomMargin = dp(12)
+                leftMargin = dp(12)
+                rightMargin = dp(12)
+                bottomMargin = dp(14)
             }
         }
 
-        // Slim live step-by-step execution tray (Liquid Glass style, hidden when idle)
+        // Slim live step-by-step execution tray (hidden when idle)
         val trayBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(20).toFloat()
-            setColor(Color.parseColor("#D410131A"))
-            setStroke(dp(1), Color.parseColor("#44FFFFFF"))
+            setColor(Color.parseColor("#DC0E1422"))
+            setStroke(dp(1), Color.parseColor("#38FFFFFF"))
         }
         stepTray = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -316,38 +346,41 @@ class AssistOverlayActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply {
-                bottomMargin = dp(8)
-                leftMargin = dp(6)
-                rightMargin = dp(6)
-            }
-        }
-        dockStack.addView(stepTray)
-
-        // Subtle frosted quick-action bar matching Screenshot 1 (Ask about screen)
-        val quickRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.START or Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = dp(8)
+                bottomMargin = dp(10)
                 leftMargin = dp(4)
                 rightMargin = dp(4)
             }
         }
-        quickRow.addView(makeTrayPill("↳ Ask about screen", "#C814161D", "#F1F5F9") {
+        dockStack.addView(stepTray)
+
+        // Minimal Gemini floating chip above the left edge (+ discreet Orb & Full app triggers)
+        val quickRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(10)
+                leftMargin = dp(2)
+                rightMargin = dp(2)
+            }
+        }
+        quickRow.addView(makeTrayPill("↳ Ask about screen", "#B812192A", "#F1F5F9") {
             requestScreenCaptureAndAnalyze("Mere display par abhi jo dikh raha hai use simple Hinglish mein batao.")
         })
-        quickRow.addView(makeTrayPill("● Orb", "#C814161D", "#BAE6FD") {
+        quickRow.addView(View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+        })
+        quickRow.addView(makeTrayPill("● Orb", "#9E12192A", "#BAE6FD") {
             toggleMiniOrbMode(true)
         })
-        quickRow.addView(makeTrayPill("↗ Full app", "#B814161D", "#CBD5E1") {
+        quickRow.addView(makeTrayPill("↗ App", "#9E12192A", "#CBD5E1") {
             openMainAppWithPrompt("")
         })
         dockStack.addView(quickRow)
 
-        // Unified translucent frosted glass pill WITH integrated perimeter edge-glow (no detached bottom bar!)
+        // Single sleek frosted obsidian pill wrapped in ONE silky iridescent rim (no double borders!)
         val pillAuraWrap = FrameLayout(this).apply {
             clipChildren = false
             clipToPadding = false
@@ -357,59 +390,32 @@ class AssistOverlayActivity : AppCompatActivity() {
             )
         }
 
-        // Perimeter glowing edge halo hugging the exact pill contour
-        auroraView = AssistAuroraView(this).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        }
-        pillAuraWrap.addView(auroraView)
-
-        rainbowRimBg = GradientDrawable(
-            GradientDrawable.Orientation.LEFT_RIGHT,
-            computeDynamicPalette()
-        ).apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(999).toFloat()
-        }
-        val rainbowRim = FrameLayout(this).apply {
-            background = rainbowRimBg
-            alpha = 0.96f
-            setPadding(dp(1), dp(1), dp(1), dp(1))
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                setMargins(dp(7), dp(7), dp(7), dp(7))
-            }
-        }
-
-        // Translucent frosted glass capsule interior matching app's .nova-composer-glass-bg
         val capsuleBg = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(
-                Color.parseColor("#94161D2C"),
-                Color.parseColor("#860D121E")
+                Color.parseColor("#E6101829"),
+                Color.parseColor("#EB0A0F1A")
             )
         ).apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(999).toFloat()
-            setStroke(dp(1), Color.parseColor("#42FFFFFF"))
         }
 
         capsuleCard = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = capsuleBg
-            setPadding(dp(14), dp(10), dp(10), dp(10))
+            elevation = dp(16).toFloat()
+            setPadding(dp(14), dp(12), dp(10), dp(12))
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            )
+            ).apply {
+                setMargins(dp(3), dp(3), dp(3), dp(3))
+            }
         }
 
-        // Swipe L/R on bar -> shrink into floating Dynamic Orb ("chota gola"), Swipe UP -> open full app
+        // Swipe L/R on pill -> shrink to corner Dynamic Orb, Swipe UP -> open full app
         var swipeDownX = 0f
         var swipeDownY = 0f
         var isSwiping = false
@@ -436,7 +442,7 @@ class AssistOverlayActivity : AppCompatActivity() {
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     val dx = event.rawX - swipeDownX
                     val dy = event.rawY - swipeDownY
-                    pillAuraWrap.animate().translationX(0f).translationY(0f).setDuration(180L).start()
+                    pillAuraWrap.animate().translationX(0f).translationY(0f).setDuration(200L).start()
                     if (isSwiping) {
                         isSwiping = false
                         if (kotlin.math.abs(dx) >= dp(54) && kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
@@ -452,23 +458,15 @@ class AssistOverlayActivity : AppCompatActivity() {
             }
         }
 
-        // Glowing gradient orb indicator
-        statusDot = View(this).apply {
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(
-                    Color.parseColor("#38BDF8"),
-                    Color.parseColor("#8B5CF6"),
-                    Color.parseColor("#EC4899")
-                )
-            ).apply { shape = GradientDrawable.OVAL }
-            layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply {
+        // Iconic 4-point Gemini sparkle gradient orb
+        sparkleOrb = GeminiSparkleView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply {
                 rightMargin = dp(10)
             }
         }
-        capsuleCard.addView(statusDot)
+        capsuleCard.addView(sparkleOrb)
 
-        // Compact 2-line status + live caption column
+        // Compact 2-line status eyebrow badge + crisp live caption
         val textCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -476,67 +474,105 @@ class AssistOverlayActivity : AppCompatActivity() {
             }
         }
 
+        val statusBadgeBg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(999).toFloat()
+            setColor(Color.parseColor("#2A7DD3FC"))
+        }
         statusText = TextView(this).apply {
             text = "Xenosh Live"
-            setTextColor(Color.parseColor("#93C5FD"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            setTextColor(Color.parseColor("#BAE6FD"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.8f)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            background = statusBadgeBg
+            setPadding(dp(7), dp(1), dp(7), dp(1))
             maxLines = 1
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(2)
+            }
         }
         textCol.addView(statusText)
 
         captionText = TextView(this).apply {
             text = "Boliye..."
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
             maxLines = 2
-            setLineSpacing(dp(1).toFloat(), 1.08f)
+            setLineSpacing(dp(1).toFloat(), 1.06f)
         }
         textCol.addView(captionText)
         capsuleCard.addView(textCol)
 
-        // Compact Eye button (user-approved single-frame Screen View)
-        screenBtn = makeCapsuleIconButton("👁", "#1F38BDF8", "#E0F2FE") {
+        // Screen-view Eye button
+        screenBtn = makeCapsuleIconButton("👁", "#1FFFFFFF", "#E0F2FE") {
             requestScreenCaptureAndAnalyze("")
         }
         capsuleCard.addView(screenBtn)
 
-        // Compact Live Mic button (tap only if user wants to manually interrupt/re-listen)
-        micBtn = makeCapsuleIconButton("🎤", "#6366F1", "#FFFFFF") {
-            if (isListening) {
-                if (speechEnergyFrames >= 2) {
-                    finishRecordingAndTranscribe(captureSessionSeq)
+        // Glowing gradient Live Mic orb button
+        val micGrad = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(
+                Color.parseColor("#38BDF8"),
+                Color.parseColor("#6366F1"),
+                Color.parseColor("#A855F7")
+            )
+        ).apply { shape = GradientDrawable.OVAL }
+        micBtn = TextView(this).apply {
+            text = "🎤"
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            background = micGrad
+            elevation = dp(4).toFloat()
+            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply {
+                leftMargin = dp(6)
+            }
+            setOnClickListener {
+                if (isListening) {
+                    if (speechEnergyFrames >= 2) {
+                        finishRecordingAndTranscribe(captureSessionSeq)
+                    } else {
+                        isManuallyPaused = true
+                        clearPendingAutoListen()
+                        cancelListening()
+                        setCapsuleStatus("Paused · Tap mic", false)
+                    }
                 } else {
-                    isManuallyPaused = true
+                    isManuallyPaused = false
+                    silentRetryCount = 0
+                    isBusy = false
                     clearPendingAutoListen()
-                    cancelListening()
-                    setCapsuleStatus("Paused · Tap mic", false)
+                    stopSpeaking()
+                    ensureMicAndStartListening()
                 }
-            } else {
-                isManuallyPaused = false
-                silentRetryCount = 0
-                isBusy = false
-                clearPendingAutoListen()
-                stopSpeaking()
-                ensureMicAndStartListening()
             }
         }
         capsuleCard.addView(micBtn)
 
-        // Expand full app icon
-        val expandBtn = makeCapsuleIconButton("↗", "#1FFFFFFF", "#CBD5E1") {
-            openMainAppWithPrompt("")
-        }
-        capsuleCard.addView(expandBtn)
-
-        // Close button
-        val closeBtn = makeCapsuleIconButton("✕", "#1FFFFFFF", "#CBD5E1") {
+        // Minimal Close button
+        val closeBtn = makeCapsuleIconButton("✕", "#1AFFFFFF", "#CBD5E1") {
             dismissSmoothly()
         }
         capsuleCard.addView(closeBtn)
 
-        rainbowRim.addView(capsuleCard)
-        pillAuraWrap.addView(rainbowRim)
+        pillAuraWrap.addView(capsuleCard)
+
+        // Single rotating iridescent glass edge rim drawn cleanly over the exact pill contour
+        pillRimView = GeminiPillRimView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            isClickable = false
+            isFocusable = false
+        }
+        pillAuraWrap.addView(pillRimView)
+
         dockStack.addView(pillAuraWrap)
         bottomDock.addView(dockStack)
         root.addView(bottomDock)
@@ -557,7 +593,7 @@ class AssistOverlayActivity : AppCompatActivity() {
             ).top
             trackerStatusTopPx = statusTop
             val lp = dockStack.layoutParams as FrameLayout.LayoutParams
-            lp.bottomMargin = dp(16) + navBottom
+            lp.bottomMargin = dp(18) + navBottom
             dockStack.layoutParams = lp
             val tlp = taskTrackerCard.layoutParams as FrameLayout.LayoutParams
             if (taskTrackerCard.translationY == 0f) {
@@ -783,9 +819,9 @@ class AssistOverlayActivity : AppCompatActivity() {
     private fun setCapsuleStatus(label: String, processing: Boolean) {
         statusText.text = label
         auroraView.setProcessingMode(processing)
+        if (::pillRimView.isInitialized) pillRimView.setProcessingMode(processing)
+        if (::sparkleOrb.isInitialized) sparkleOrb.setActive(isListening || isSpeaking || processing)
         applyDynamicAuraTheme()
-        val scale = if (isListening || isSpeaking || processing) 1.12f else 0.94f
-        statusDot.animate().scaleX(scale).scaleY(scale).setDuration(200L).start()
     }
 
     private fun safeParseColor(hex: String?, fallback: String): Int {
@@ -836,8 +872,11 @@ class AssistOverlayActivity : AppCompatActivity() {
         if (::auroraView.isInitialized) {
             auroraView.setDynamicPalette(palette)
         }
-        if (::rainbowRimBg.isInitialized) {
-            rainbowRimBg.colors = palette
+        if (::pillRimView.isInitialized) {
+            pillRimView.setDynamicPalette(palette)
+        }
+        if (::sparkleOrb.isInitialized) {
+            sparkleOrb.setPalette(palette)
         }
         if (::miniOrbRimBg.isInitialized) {
             miniOrbRimBg.colors = palette
@@ -1012,33 +1051,41 @@ class AssistOverlayActivity : AppCompatActivity() {
                 val url = URL("${BuildConfig.NOVA_API_BASE_URL}/api/tts")
                 conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
-                    connectTimeout = 8000
-                    readTimeout = 14000
+                    connectTimeout = 9000
+                    readTimeout = 16000
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json")
+                    SecureKeyStore.getSecret(applicationContext, "auth_bearer")?.let { token ->
+                        setRequestProperty("Authorization", "Bearer $token")
+                    }
                 }
                 val prefs = getSharedPreferences("xenosh_voice_prefs", Context.MODE_PRIVATE)
                 val voiceUri = prefs.getString("voice_uri", "el:cgSgspJ2msm6clMCkdW9") ?: "el:cgSgspJ2msm6clMCkdW9"
                 val charId = prefs.getString("character_id", "jarvis-female") ?: "jarvis-female"
+                val voiceTone = prefs.getString("voice_tone", "nova-studio") ?: "nova-studio"
+                val modelId = prefs.getString("model_id", "eleven_multilingual_v2") ?: "eleven_multilingual_v2"
+                val voiceLabel = prefs.getString("voice_label", "") ?: ""
                 val payload = JSONObject().apply {
                     put("text", clean.take(400))
                     put("voiceName", voiceUri)
                     put("characterId", charId)
-                    put("voiceTone", "nova-studio")
+                    put("voiceTone", voiceTone)
+                    put("modelId", modelId)
+                    if (voiceLabel.isNotBlank()) put("voiceLabel", voiceLabel)
                 }
                 conn.outputStream.use { os ->
                     os.write(payload.toString().toByteArray(Charsets.UTF_8))
                 }
                 val code = conn.responseCode
                 if (code != 200) throw IllegalStateException("TTS HTTP $code")
-                val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+                val body = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
                 val json = JSONObject(body)
                 if (!json.optBoolean("success", false)) {
                     throw IllegalStateException(json.optString("message", "ElevenLabs voice unavailable"))
                 }
                 val b64 = json.optString("audioBase64", "")
                 if (b64.isBlank()) throw IllegalStateException("Empty ElevenLabs audio")
-                val mime = json.optString("format", "audio/mpeg").lowercase()
+                val mime = json.optString("format", "audio/mpeg").lowercase(Locale.ROOT)
                 val ext = if (mime.contains("wav")) "wav" else "mp3"
                 val audioBytes = Base64.decode(b64, Base64.DEFAULT)
                 val outFile = File(cacheDir, "xenosh_el_tts_$seq.$ext")
@@ -1051,13 +1098,17 @@ class AssistOverlayActivity : AppCompatActivity() {
                     }
                     playStudioAudioFile(outFile, seq)
                 }
-            } catch (_: Exception) {
+            } catch (err: Exception) {
+                val msg = err.message?.take(64).orEmpty()
                 handler.post {
                     if (seq != ttsPlaybackSeq) return@post
                     isSpeaking = false
                     if (!isClosing && !hasLaunchedExternalApp) {
-                        setCapsuleStatus("Ready · Listening", true)
-                        scheduleAutoListen(260L)
+                        setCapsuleStatus(
+                            if (msg.contains("HTTP") || msg.contains("ElevenLabs")) "Voice unavailable" else "Ready · Listening",
+                            false
+                        )
+                        scheduleAutoListen(340L)
                     }
                 }
             } finally {
@@ -1068,16 +1119,52 @@ class AssistOverlayActivity : AppCompatActivity() {
         }
     }
 
+    private fun requestSpeechAudioFocus() {
+        try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            val attrs = AudioAttributes.Builder()
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .build()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(attrs)
+                    .setWillPauseWhenDucked(false)
+                    .build()
+                audioFocusRequest = req
+                am.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun abandonSpeechAudioFocus() {
+        try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+                audioFocusRequest = null
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(null)
+            }
+        } catch (_: Exception) {}
+    }
+
     private fun playStudioAudioFile(file: File, seq: Int) {
         try {
             releaseTtsPlayer()
             ttsTempFile = file
             val player = MediaPlayer()
             ttsPlayer = player
+            // Use USAGE_MEDIA (identical to the Web App HTMLAudioElement) so HiOS/Android 16 plays
+            // full 44.1kHz ElevenLabs studio quality instead of thin mono accessibility audio.
             player.setAudioAttributes(
-                android.media.AudioAttributes.Builder()
-                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+                AudioAttributes.Builder()
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
                     .build()
             )
             player.setDataSource(file.absolutePath)
@@ -1086,6 +1173,7 @@ class AssistOverlayActivity : AppCompatActivity() {
                     releaseTtsPlayer()
                     return@setOnPreparedListener
                 }
+                requestSpeechAudioFocus()
                 isSpeaking = true
                 setCapsuleStatus("Live · Speaking", true)
                 mp.start()
@@ -1126,6 +1214,7 @@ class AssistOverlayActivity : AppCompatActivity() {
             ttsPlayer?.release()
         } catch (_: Exception) {}
         ttsPlayer = null
+        abandonSpeechAudioFocus()
         try {
             ttsTempFile?.delete()
         } catch (_: Exception) {}
@@ -1263,6 +1352,7 @@ class AssistOverlayActivity : AppCompatActivity() {
                 val amp = try { rec.maxAmplitude.toDouble() } catch (_: Exception) { 0.0 }
                 val norm = (amp / 14000.0).coerceIn(0.08, 1.0).toFloat()
                 auroraView.setVoiceLevel(norm)
+                if (::pillRimView.isInitialized) pillRimView.setVoiceLevel(norm)
 
                 val now = System.currentTimeMillis()
                 val elapsed = now - recordStartedAtMs
@@ -1441,20 +1531,29 @@ class AssistOverlayActivity : AppCompatActivity() {
             RegexOption.IGNORE_CASE
         ).containsMatchIn(lower)
         val hasFollowUpTask = Regex(
-            "\\b(search|find|dhundho|dhoondho|dekho|nikalo|message|massage|msg|dm|chat|text|bhejo|bhej|send|likho|play|bajao|chalao|comment|post|share|reply|profile|follow|like|tap|click|scroll|swipe|type|aur|phir|then|and|karke|kar\\s*ke|usko|usse|usme|isme)\\b|सर्च|ढूंढो|मैसेज|भेज|चलाओ|बजाओ|कमेंट|पोस्ट|शेयर|प्रोफाइल|करके|फिर|और",
+            "\\b(search|find|dhundho|dhoondho|dekho|nikalo|message|massage|msg|dm|chat|text|bhejo|bhej|send|likho|likh|play|bajao|chalao|comment|post|share|reply|profile|follow|like|tap|click|scroll|swipe|type|aur|phir|then|and|karke|kar\\s*ke|jao|jaake|jake|jakar|contact|naam|number|call|video|status|group|baat|padho|batao|mil|usko|usse|usme|isme)\\b|सर्च|ढूंढो|मैसेज|भेज|चलाओ|बजाओ|कमेंट|पोस्ट|शेयर|प्रोफाइल|करके|फिर|और|जाकर|चैट|कॉल|बात|मिल",
             RegexOption.IGNORE_CASE
         ).containsMatchIn(lower)
         val wantsDirectControl = Regex(
             "\\b(tap|click|scroll|swipe|type|likho|comment|post|share|reply|back\\s*jao|go\\s*back|go\\s*home|recents|notifications|accessibility)\\b|क्लिक|स्क्रॉल|टाइप|वापस|कमेंट|पोस्ट|शेयर",
             RegexOption.IGNORE_CASE
         ).containsMatchIn(lower)
-        if ((wantsDirectControl || (mentionsApp && hasFollowUpTask)) && XenoshAccessibilityService.isServiceEnabled()) {
-            isBusy = true
-            clearPendingAutoListen()
-            cancelListening()
-            stopSpeaking()
-            DeviceAgentController.startTask(this, trimmed)
-            return
+        if (wantsDirectControl || (mentionsApp && hasFollowUpTask)) {
+            if (XenoshAccessibilityService.isServiceEnabled()) {
+                isBusy = true
+                clearPendingAutoListen()
+                cancelListening()
+                stopSpeaking()
+                // Minimize overlay into the corner orb so the target app (WhatsApp/Instagram/etc.)
+                // owns full foreground window focus while the top-left tracker shows live progress.
+                toggleMiniOrbMode(true)
+                DeviceAgentController.startTask(this, trimmed)
+                return
+            } else {
+                showAccessibilityDisclosureCard(trimmed)
+                speakAndAutoListen("Accessibility service abhi band hai. App open karne se pehle Accessibility on karein, tabhi Xenosh andar ka kaam kar payega.")
+                return
+            }
         }
         if (lower.contains("accessibility") && !XenoshAccessibilityService.isServiceEnabled()) {
             showAccessibilityDisclosureCard(trimmed)

@@ -1,4 +1,5 @@
 import { scrubSecretsFromText } from './providers/providerKeyStore.ts';
+import type { SpeechEmotion } from './ttsHelper.ts';
 
 export type ElevenLabsModelId =
   | 'eleven_multilingual_v2'
@@ -15,8 +16,9 @@ export interface ElevenLabsModelMeta {
 export interface ElevenLabsVoiceSettings {
   stability: number;
   similarity_boost: number;
-  style: number;
-  use_speaker_boost: boolean;
+  style?: number;
+  use_speaker_boost?: boolean;
+  speed?: number;
 }
 
 export interface NovaVoicePreset {
@@ -279,33 +281,69 @@ export function getElevenLabsVoiceModels(): ReadonlyArray<ElevenLabsModelMeta> {
   return ELEVENLABS_VOICE_MODELS;
 }
 
+function clampUnit(n: number, min = 0, max = 1): number {
+  return Math.round(Math.max(min, Math.min(max, n)) * 100) / 100;
+}
+
 /**
- * Exact ElevenLabs Studio-parity voice_settings so playback matches the ElevenLabs web player.
- * Keeping style = 0.0 on Natural mode prevents exaggerated or warped pitch artifacts.
+ * Dynamic emotion-adaptive ElevenLabs voice_settings so every message speaks with authentic
+ * human feeling, pitch inflection, warmth, and pacing matching its mood/context.
  */
-export function buildElevenLabsVoiceSettings(voiceTone?: string): ElevenLabsVoiceSettings {
+export function buildElevenLabsVoiceSettings(
+  voiceTone?: string,
+  emotion: SpeechEmotion = 'neutral',
+  modelId?: string
+): ElevenLabsVoiceSettings {
+  const presets: Record<SpeechEmotion, { stability: number; similarity: number; style: number; speed: number }> = {
+    excited: { stability: 0.28, similarity: 0.78, style: 0.56, speed: 1.04 },
+    playful: { stability: 0.26, similarity: 0.76, style: 0.52, speed: 1.03 },
+    warm: { stability: 0.34, similarity: 0.79, style: 0.42, speed: 0.99 },
+    curious: { stability: 0.32, similarity: 0.78, style: 0.38, speed: 1.01 },
+    empathetic: { stability: 0.52, similarity: 0.80, style: 0.34, speed: 0.93 },
+    calm: { stability: 0.54, similarity: 0.79, style: 0.32, speed: 0.94 },
+    urgent: { stability: 0.60, similarity: 0.82, style: 0.24, speed: 1.02 },
+    neutral: { stability: 0.38, similarity: 0.79, style: 0.28, speed: 1.0 },
+  };
+  const base = presets[emotion] || presets.neutral;
+
+  let stability = base.stability;
+  let style = base.style;
+  let speed = base.speed;
+
   if (voiceTone === 'nova-expressive') {
+    stability = clampUnit(stability - 0.10, 0.18, 0.75);
+    style = clampUnit(style + 0.20, 0.15, 0.85);
+  } else if (voiceTone === 'nova-calm') {
+    stability = clampUnit(stability + 0.14, 0.32, 0.85);
+    style = clampUnit(style - 0.14, 0.08, 0.55);
+    speed = clampUnit(speed - 0.03, 0.88, 1.06);
+  }
+
+  // eleven_v3 only accepts discrete stability buckets (0.0 Creative / 0.5 Natural / 1.0 Robust)
+  // and does not take arbitrary style exaggeration values.
+  if (modelId === 'eleven_v3') {
+    const v3Stability =
+      emotion === 'urgent'
+        ? 1.0
+        : voiceTone === 'nova-expressive' ||
+            emotion === 'excited' ||
+            emotion === 'playful' ||
+            emotion === 'warm'
+          ? 0.0
+          : 0.5;
     return {
-      stability: 0.38,
-      similarity_boost: 0.75,
-      style: 0.25,
+      stability: v3Stability,
+      similarity_boost: base.similarity,
       use_speaker_boost: true,
     };
   }
-  if (voiceTone === 'nova-calm') {
-    return {
-      stability: 0.68,
-      similarity_boost: 0.75,
-      style: 0.05,
-      use_speaker_boost: true,
-    };
-  }
-  // Natural default — matches ElevenLabs web player studio output
+
   return {
-    stability: 0.5,
-    similarity_boost: 0.78,
-    style: 0.0,
+    stability,
+    similarity_boost: base.similarity,
+    style,
     use_speaker_boost: true,
+    speed: clampUnit(speed, 0.88, 1.12),
   };
 }
 
@@ -568,6 +606,7 @@ export async function synthesizeElevenLabsSpeech(params: {
   preset: NovaVoicePreset;
   voiceTone?: string;
   modelId?: string;
+  emotion?: SpeechEmotion;
 }): Promise<
   | {
       ok: true;
@@ -611,13 +650,13 @@ export async function synthesizeElevenLabsSpeech(params: {
   }
 
   const primaryModel = resolveElevenLabsModel(params.modelId);
-  const voiceSettings = buildElevenLabsVoiceSettings(params.voiceTone);
   const chain = getModelFallbackChain(primaryModel);
 
   let lastMessage = 'ElevenLabs voice temporarily unavailable.';
 
   for (let i = 0; i < chain.length; i++) {
     const model = chain[i];
+    const voiceSettings = buildElevenLabsVoiceSettings(params.voiceTone, params.emotion, model);
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 12000);
     try {

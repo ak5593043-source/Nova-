@@ -216,11 +216,15 @@ object DeviceAgentController {
                         "Observing screen for: $cleanGoal"
                     )
                     var beforeState = observeSvc.captureCompactScreenState()
-                    // Cold-start guard: if an app just launched and only 0-1 nodes rendered yet, wait & re-observe once
-                    if (beforeState.optJSONArray("nodes")?.length() ?: 0 <= 1 &&
-                        beforeState.optString("blockedReason", "").isBlank()
+                    // Cold-start guard: wait until target app actually replaces Xenosh/splash and renders nodes
+                    var observeTries = 0
+                    while (observeTries < 3 &&
+                        beforeState.optString("blockedReason", "").isBlank() &&
+                        (beforeState.optString("packageName", "unknown").let { it == "unknown" || it == appCtx.packageName } ||
+                            (beforeState.optJSONArray("nodes")?.length() ?: 0) <= 1)
                     ) {
-                        delay(850L)
+                        observeTries++
+                        delay(750L)
                         if (stoppedFlag.get() || !isActive) break
                         beforeState = observeSvc.captureCompactScreenState()
                     }

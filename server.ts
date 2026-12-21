@@ -74,6 +74,7 @@ import {
   cleanTextForSpeech,
   splitSpeechIntoChunks,
   detectSpeechLanguage,
+  inferSpeechEmotion,
 } from './src/server/ttsHelper.ts';
 import {
   clearTtsModelCooldowns,
@@ -1079,6 +1080,7 @@ app.post('/api/tts', async (req: Request, res: Response) => {
     const isMale = characterId === 'jarvis-male';
     const gender: 'male' | 'female' = isMale ? 'male' : 'female';
     const detectedLanguage = detectSpeechLanguage(cleanedText);
+    const detectedEmotion = inferSpeechEmotion(text);
     const preset = resolveNovaVoicePreset(
       typeof voiceName === 'string' ? voiceName : undefined,
       gender,
@@ -1088,7 +1090,7 @@ app.post('/api/tts', async (req: Request, res: Response) => {
     const toneStr = typeof voiceTone === 'string' ? voiceTone : 'nova-studio';
     const cacheKey =
       cleanedText.length <= 1200
-        ? `v13_el|${preset.voiceId}|${resolvedModelReq}|${toneStr}|${cleanedText}`
+        ? `v14_el_emo|${preset.voiceId}|${resolvedModelReq}|${toneStr}|${detectedEmotion}|${cleanedText}`
         : null;
 
     if (cacheKey) {
@@ -1104,6 +1106,7 @@ app.post('/api/tts', async (req: Request, res: Response) => {
           model: cached.model,
           engineVoice: cached.engineVoice,
           detectedLanguage: cached.detectedLanguage,
+          emotion: detectedEmotion,
           cached: true,
         });
       }
@@ -1127,6 +1130,7 @@ app.post('/api/tts', async (req: Request, res: Response) => {
         preset,
         voiceTone: toneStr,
         modelId: resolvedModelReq,
+        emotion: detectedEmotion,
       });
       if (!synth.ok) {
         return res.json({
@@ -1169,6 +1173,7 @@ app.post('/api/tts', async (req: Request, res: Response) => {
       model: resolvedModel,
       engineVoice: resolvedEngineVoice,
       detectedLanguage,
+      emotion: detectedEmotion,
     });
   } catch {
     return res.json({

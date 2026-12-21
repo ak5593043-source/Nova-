@@ -146,3 +146,96 @@ export function detectSpeechLanguage(text: string): SpeechLanguageCode {
     );
   return hasHinglishTokens ? 'hinglish' : 'en';
 }
+
+export type SpeechEmotion =
+  | 'excited'
+  | 'warm'
+  | 'empathetic'
+  | 'curious'
+  | 'playful'
+  | 'urgent'
+  | 'calm'
+  | 'neutral';
+
+/**
+ * Infers the emotional delivery tone of a reply (Hindi, Hinglish, English, emojis, punctuation)
+ * so ElevenLabs adjusts stability, style exaggeration, and pacing dynamically instead of speaking flatly.
+ */
+export function inferSpeechEmotion(rawText: string): SpeechEmotion {
+  if (!rawText || typeof rawText !== 'string') return 'neutral';
+  const t = rawText.trim();
+  const lower = t.toLowerCase();
+
+  // 1. Urgent / alert / warning tone (clear, firm, crisp)
+  if (
+    /⚠️|🚨|⛔|❗/.test(t) ||
+    /\b(warning|alert|urgent|danger|error|failed|blocked|stop|ruk\s*jao|dhyan\s*rakho|dhyan\s*se|otp|password|pin|bank|upi|security)\b|चेतावनी|सावधान|खतरा|रुक|गलती|ज़रूरी|जरूरी/i.test(
+      lower
+    )
+  ) {
+    return 'urgent';
+  }
+
+  // 2. Empathetic / gentle / sad / comforting / bedtime tone (soft, slower, caring)
+  if (
+    /😔|😢|😭|💔|🫂|🌙|😴|🙏/.test(t) ||
+    /\b(sorry|maaf|apolog|sad|bura\s*laga|chinta\s*mat|tension\s*mat|pareshan|dukh|thak|good\s*night|sweet\s*dreams|neend|aaram|so\s*jao|rest\s*well|take\s*care|khayal\s*rakhna)\b|माफ़|माफ|दुख|चिंता\s*मत|अच्छी\s*नींद|रात्रि|आराम|ख्याल\s*रखना|सॉरी/i.test(
+      lower
+    )
+  ) {
+    return 'empathetic';
+  }
+
+  // 3. Playful / humorous / teasing tone (bouncy, expressive)
+  if (
+    /😂|🤣|😄|😜|😉|😎|🙃/.test(t) ||
+    /\b(haha|hehe|lol|lmao|joke|mazak|funny|arre\s*yaar|oye|pagal|mast\s*hai|kamaal|chutkula)\b|मज़ाक|मजाक|हंसी|हाहा|अरे\s*यार|कमाल/i.test(
+      lower
+    )
+  ) {
+    return 'playful';
+  }
+
+  // 4. Excited / celebratory / high-energy tone (lively pitch variation)
+  if (
+    /🎉|🥳|🔥|🚀|✨|💯|🤩|👏/.test(t) ||
+    /\b(congrats|congratulations|awesome|amazing|brilliant|fantastic|boom|yay|woohoo|shabaash|shabash|wah|waah|maza\s*aa\s*gaya|badhai|jeete|victory|success|completed|ban\s*gaya|ho\s*gaya!)\b|बधाई|शाबाश|वाह|मज़ा\s*आ\s*गया|जबरदस्त|शानदार|कमाल\s*कर\s*दिया/i.test(
+      lower
+    ) ||
+    (t.match(/!/g)?.length || 0) >= 2
+  ) {
+    return 'excited';
+  }
+
+  // 5. Warm / affectionate / greeting / gratitude tone (smiling, soft warmth)
+  if (
+    /😊|🥰|❤️|💛|💖|🌸|☀️|🤗/.test(t) ||
+    /\b(namaste|namaskar|hello|hey|hi\b|good\s*morning|good\s*evening|good\s*afternoon|kaise\s*ho|kaisi\s*ho|shukriya|dhanyavaad|thank\s*you|thanks|welcome|pyar|pyara|pyari|accha\s*laga|achha\s*laga|khush|dost|meri\s*jaan|sweet)\b|नमस्ते|नमस्कार|कैसे\s*हो|कैसी\s*हो|शुक्रिया|धन्यवाद|प्यार|अच्छा\s*लगा|सुप्रभात|स्वागत/i.test(
+      lower
+    )
+  ) {
+    return 'warm';
+  }
+
+  // 6. Calm / reflective / poetic / storytelling tone (smooth, soothing cadence)
+  if (
+    /🍃|🌊|🌌|🕯️|🧘|☕/.test(t) ||
+    /\b(calm|peace|relax|breathe|shayari|kavita|poetry|poem|story|kahani|zindagi|mehsoos|khamoshi|sukoon|shaanti|shanti|dheere|socho|deep)\b|शांति|सुकून|ज़िंदगी|जिंदगी|कहानी|कविता|शायरी|खामोशी|महसूस|आराम\s*से/i.test(
+      lower
+    )
+  ) {
+    return 'calm';
+  }
+
+  // 7. Curious / conversational question tone (rising natural intonation)
+  if (/\?/.test(t) || /\b(kya\s*lagta|batao|bataiye|kais[ea]|kyun|kyu|kab|kahan|what\s+do\s+you\s+think)\b|बताओ|बताइए|क्या\s*लगता|क्यों|कब|कहाँ/i.test(lower)) {
+    return 'curious';
+  }
+
+  // Single exclamation mark gives a gentle expressive lift
+  if (/!/.test(t)) {
+    return 'warm';
+  }
+
+  return 'neutral';
+}

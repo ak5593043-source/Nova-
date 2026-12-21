@@ -5,6 +5,7 @@ import {
   sanitizeSpeechInput,
   detectSpeechLanguage,
   splitSpeechIntoChunks,
+  inferSpeechEmotion,
 } from './ttsHelper.ts';
 import {
   resolveNovaVoicePreset,
@@ -95,15 +96,25 @@ test('ElevenLabs voice preset resolution, validation, and studio voice_settings 
   assert.equal(resolveNovaVoicePreset('nova:gemini-kore', 'female').voiceId, DEFAULT_GIRL_ELEVENLABS_ID);
   assert.equal(resolveNovaVoicePreset('nova:gemini-puck', 'male').voiceId, DEFAULT_BOY_ELEVENLABS_ID);
 
-  // Exact studio-parity voice_settings
-  assert.deepEqual(buildElevenLabsVoiceSettings('nova-studio'), {
-    stability: 0.5,
-    similarity_boost: 0.78,
-    style: 0.0,
-    use_speaker_boost: true,
-  });
-  assert.equal(buildElevenLabsVoiceSettings('nova-expressive').style, 0.25);
-  assert.equal(buildElevenLabsVoiceSettings('nova-calm').stability, 0.68);
+  // Dynamic emotion-adaptive voice_settings (never flat monotone style=0.0)
+  assert.equal(inferSpeechEmotion('Wah! Kya shaandaar kaam kiya 🎉'), 'excited');
+  assert.equal(inferSpeechEmotion('Namaste Jagjit, kaise ho? 😊'), 'warm');
+  assert.equal(inferSpeechEmotion('Sorry, bura laga, chinta mat karo 🌙'), 'empathetic');
+  assert.equal(inferSpeechEmotion('Warning! OTP ya password mat share karna'), 'urgent');
+  assert.equal(inferSpeechEmotion('Haha arre yaar mast mazak tha 😂'), 'playful');
+  assert.equal(inferSpeechEmotion('Kya lagta hai iske baare mein?'), 'curious');
+
+  const neutralStudio = buildElevenLabsVoiceSettings('nova-studio', 'neutral');
+  assert.equal(neutralStudio.stability, 0.38);
+  assert.equal(neutralStudio.style, 0.28);
+  assert.equal(neutralStudio.use_speaker_boost, true);
+  assert.ok((buildElevenLabsVoiceSettings('nova-studio', 'excited').style ?? 0) > 0.5);
+  assert.ok((buildElevenLabsVoiceSettings('nova-expressive', 'excited').style ?? 0) > 0.65);
+  assert.ok(buildElevenLabsVoiceSettings('nova-calm', 'empathetic').stability > 0.6);
+  // eleven_v3 snaps stability to discrete buckets and omits unsupported style
+  const v3Excited = buildElevenLabsVoiceSettings('nova-studio', 'excited', 'eleven_v3');
+  assert.equal(v3Excited.stability, 0.0);
+  assert.equal(v3Excited.style, undefined);
 });
 
 test('Encrypted key vault stores, masks, scrubs, and removes provider keys per account', () => {

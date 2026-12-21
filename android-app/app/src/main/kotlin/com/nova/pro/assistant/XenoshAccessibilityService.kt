@@ -173,7 +173,7 @@ class XenoshAccessibilityService : AccessibilityService() {
         }
         return try {
             val active = rootInActiveWindow
-            if (active != null && active.packageName?.toString() != packageName) active else active
+            if (active != null && active.packageName?.toString() != packageName) active else null
         } catch (_: Exception) {
             null
         }

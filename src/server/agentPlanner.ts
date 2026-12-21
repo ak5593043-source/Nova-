@@ -593,19 +593,39 @@ export async function planAgentStepStream(params: {
     let currentCallName = '';
     let currentCallArgsJson = '';
     let insideFunctionCall = false;
+    let streamError = '';
+
+    const pushParsedCall = (name: string, rawArgs: any) => {
+      if (!name) return;
+      let parsed: Record<string, any> = {};
+      if (rawArgs && typeof rawArgs === 'object') {
+        parsed = rawArgs;
+      } else if (typeof rawArgs === 'string' && rawArgs.trim()) {
+        try {
+          parsed = JSON.parse(rawArgs);
+        } catch {
+          parsed = {};
+        }
+      }
+      calls.push({ name: String(name), args: parsed });
+    };
 
     for await (const event of stream as AsyncIterable<any>) {
+      if (event.event_type === 'error') {
+        streamError = String(event.error?.message || event.message || 'Planner stream error');
+        break;
+      }
       if (event.event_type === 'step.start') {
         if (event.step?.type === 'function_call') {
           insideFunctionCall = true;
           currentCallName = String(event.step?.name || '');
           currentCallArgsJson = '';
+          const stepArgs = event.step?.arguments;
           if (
-            event.step?.arguments &&
-            typeof event.step.arguments === 'object' &&
-            Object.keys(event.step.arguments).length > 0
+            (stepArgs && typeof stepArgs === 'object' && Object.keys(stepArgs).length > 0) ||
+            (typeof stepArgs === 'string' && stepArgs.trim().startsWith('{') && stepArgs.trim().endsWith('}'))
           ) {
-            calls.push({ name: currentCallName, args: event.step.arguments });
+            pushParsedCall(currentCallName, stepArgs);
             insideFunctionCall = false;
             currentCallName = '';
           }
@@ -617,40 +637,67 @@ export async function planAgentStepStream(params: {
           callbacks.onToken(delta.text);
         } else if (insideFunctionCall && (delta?.type === 'arguments_delta' || typeof delta?.arguments === 'string')) {
           currentCallArgsJson += String(delta.arguments_delta ?? delta.arguments ?? '');
+        } else if (insideFunctionCall && delta?.arguments && typeof delta.arguments === 'object') {
+          pushParsedCall(currentCallName || delta.name, delta.arguments);
+          insideFunctionCall = false;
+          currentCallName = '';
+          currentCallArgsJson = '';
         } else if (delta?.type === 'function_call' && delta?.name) {
-          const parsedArgs =
-            typeof delta.arguments === 'object' && delta.arguments
-              ? delta.arguments
-              : {};
-          calls.push({ name: String(delta.name), args: parsedArgs });
+          pushParsedCall(String(delta.name), delta.arguments);
         }
       } else if (event.event_type === 'step.stop') {
         if (insideFunctionCall && currentCallName) {
-          let parsed: Record<string, any> = {};
-          if (currentCallArgsJson.trim()) {
-            try {
-              parsed = JSON.parse(currentCallArgsJson);
-            } catch {
-              parsed = {};
-            }
-          }
-          calls.push({ name: currentCallName, args: parsed });
+          pushParsedCall(currentCallName, currentCallArgsJson);
           insideFunctionCall = false;
           currentCallName = '';
           currentCallArgsJson = '';
         }
       } else if (event.event_type === 'interaction.completed') {
-        // Fallback: inspect final steps if tool calls weren't emitted incrementally
         if (calls.length === 0 && Array.isArray(event.interaction?.steps)) {
           for (const st of event.interaction.steps) {
             if (st?.type === 'function_call' && st?.name) {
-              calls.push({
-                name: String(st.name),
-                args: typeof st.arguments === 'object' && st.arguments ? st.arguments : {},
-              });
+              pushParsedCall(String(st.name), st.arguments);
             }
           }
         }
+      }
+    }
+
+    // Flush any unterminated function_call at end of stream
+    if (calls.length === 0 && insideFunctionCall && currentCallName) {
+      pushParsedCall(currentCallName, currentCallArgsJson);
+    }
+
+    if (streamError && calls.length === 0) {
+      callbacks.onError(streamError.slice(0, 200));
+      return;
+    }
+
+    // Safety fallback: if stream returned zero tool calls (some models buffer tool_calls),
+    // run one fast non-streaming request so multi-step app tasks don't prematurely stop!
+    if (calls.length === 0) {
+      try {
+        const retry = await ai.interactions.create({
+          model: 'gemini-helium',
+          input: prompt,
+          system_instruction: AGENT_SYSTEM_INSTRUCTION,
+          tools: AGENT_TOOLS,
+          generation_config: {
+            thinking_level: 'low',
+          },
+          stream: false,
+          store: false,
+        });
+        for (const st of (retry as any)?.steps ?? []) {
+          if (st?.type === 'function_call' && st?.name) {
+            pushParsedCall(String(st.name), st.arguments);
+          }
+        }
+        if (!streamedText.trim() && (retry as any)?.output_text) {
+          streamedText = String((retry as any).output_text);
+        }
+      } catch {
+        // Keep existing streamedText handling below
       }
     }
 

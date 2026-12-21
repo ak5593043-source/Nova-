@@ -12,6 +12,8 @@
 -keep class com.nova.pro.assistant.AgentNotificationHelper { *; }
 -keep class com.nova.pro.assistant.AssistOverlayActivity { *; }
 -keep class com.nova.pro.assistant.AssistAuroraView { *; }
+-keep class com.nova.pro.assistant.GeminiPillRimView { *; }
+-keep class com.nova.pro.assistant.GeminiSparkleView { *; }
 -keep class com.nova.pro.assistant.DeviceAgentController { *; }
 -keep class com.nova.pro.assistant.SecureKeyStore { *; }
 

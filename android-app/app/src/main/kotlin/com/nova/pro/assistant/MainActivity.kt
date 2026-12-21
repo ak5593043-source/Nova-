@@ -675,6 +675,18 @@ class MainActivity : AppCompatActivity() {
                         .apply()
                 } catch (_: Exception) {}
             },
+            onSetPreferredVoiceConfig = { voiceUri, characterId, voiceTone, modelId, voiceLabel ->
+                try {
+                    getSharedPreferences("xenosh_voice_prefs", Context.MODE_PRIVATE)
+                        .edit()
+                        .putString("voice_uri", voiceUri.trim().ifBlank { "el:cgSgspJ2msm6clMCkdW9" })
+                        .putString("character_id", if (characterId == "jarvis-male") "jarvis-male" else "jarvis-female")
+                        .putString("voice_tone", voiceTone.trim().ifBlank { "nova-studio" })
+                        .putString("model_id", modelId.trim().ifBlank { "eleven_multilingual_v2" })
+                        .putString("voice_label", voiceLabel.trim())
+                        .apply()
+                } catch (_: Exception) {}
+            },
         )
         wv.addJavascriptInterface(bridge, "NovaAndroidBridge")
 
