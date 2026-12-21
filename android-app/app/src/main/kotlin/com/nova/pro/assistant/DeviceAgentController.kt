@@ -451,8 +451,14 @@ object DeviceAgentController {
                     }
                     if (resolvedPkg.isBlank()) return false to "Unknown app: $appName"
                     val launch = context.packageManager.getLaunchIntentForPackage(resolvedPkg)
-                        ?: if (resolvedPkg == "com.whatsapp") context.packageManager.getLaunchIntentForPackage("com.whatsapp.w4b") else null
-                        ?: return false to "$appName is not installed."
+                        ?: if (resolvedPkg == "com.whatsapp") {
+                            context.packageManager.getLaunchIntentForPackage("com.whatsapp.w4b")
+                        } else {
+                            null
+                        }
+                    if (launch == null) {
+                        return false to "$appName is not installed."
+                    }
                     launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     context.startActivity(launch)
                     true to "Opened ${appName.ifBlank { resolvedPkg }}"

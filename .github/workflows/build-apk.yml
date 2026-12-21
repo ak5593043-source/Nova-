@@ -215,14 +215,28 @@ jobs:
             exit 1
           fi
           chmod +x gradlew
+          GRADLE_TASK="assembleRelease"
           if [ "$BUILD_TYPE" = "debug" ]; then
             echo "Building DEBUG APK versionName=$NOVA_VERSION_NAME (versionCode=$NOVA_VERSION_CODE)"
-            ./gradlew assembleDebug --no-daemon --stacktrace
+            GRADLE_TASK="assembleDebug"
             OUT_DIR="app/build/outputs/apk/debug"
           else
             echo "Building SIGNED RELEASE APK (R8 minified) versionName=$NOVA_VERSION_NAME (versionCode=$NOVA_VERSION_CODE)"
-            ./gradlew assembleRelease --no-daemon --stacktrace
             OUT_DIR="app/build/outputs/apk/release"
+          fi
+
+          if ! ./gradlew "$GRADLE_TASK" --no-daemon --stacktrace 2>&1 | tee /tmp/gradle-build.log; then
+            echo "::group::Gradle failure summary"
+            grep -E '^(e: |FAILURE:|Caused by:|\* What went wrong:)' /tmp/gradle-build.log | head -n 40 || true
+            tail -n 60 /tmp/gradle-build.log || true
+            echo "::endgroup::"
+            FIRST_ERR=$(grep -m 1 -E '^(e: |FAILURE:|Caused by:)' /tmp/gradle-build.log | tr '\r\n' ' ' | cut -c1-240 || true)
+            if [ -n "$FIRST_ERR" ]; then
+              echo "::error::Gradle $GRADLE_TASK failed: $FIRST_ERR"
+            else
+              echo "::error::Gradle $GRADLE_TASK failed. Expand the Build Signed APK log above for details."
+            fi
+            exit 1
           fi
 
           BUILT_APK=$(find "$OUT_DIR" -maxdepth 2 -name '*.apk' 2>/dev/null | head -n 1 || true)
