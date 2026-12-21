@@ -348,6 +348,73 @@ export function tryDeterministicStep(
     }
   }
 
+  // Multi-step follow-up fast path for search inside WhatsApp / Instagram / YouTube / Telegram / Spotify
+  const appMatch = /\b(whatsapp|watsep|instagram|insta|youtube|telegram|spotify)\b|व्हाट्सएप|इंस्टाग्राम|यूट्यूब|टेलीग्राम|स्पॉटिफाई/i.exec(
+    lower
+  );
+  const hasSearch = /\b(search|find|dhundho|dhoondho|dhundh|nikalo|khojo)\b|सर्च|ढूंढो|खोजो/i.test(lower);
+  if (appMatch && hasSearch && history.length >= 1) {
+    const rawKey = appMatch[1]?.toLowerCase() || '';
+    const appPkgMap: Record<string, string> = {
+      whatsapp: 'com.whatsapp',
+      watsep: 'com.whatsapp',
+      instagram: 'com.instagram.android',
+      insta: 'com.instagram.android',
+      youtube: 'com.google.android.youtube',
+      telegram: 'org.telegram.messenger',
+      spotify: 'com.spotify.music',
+    };
+    const expectedPkg = appPkgMap[rawKey] || '';
+    const inTargetApp =
+      !expectedPkg ||
+      screen.packageName === expectedPkg ||
+      (expectedPkg === 'com.whatsapp' && screen.packageName === 'com.whatsapp.w4b');
+    const query = clean
+      .replace(/^(?:open|launch|kholo|khol\s*kar|kholke|khol)?\s*(?:whatsapp|watsep|instagram|insta|youtube|telegram|spotify|व्हाट्सएप|इंस्टाग्राम|यूट्यूब|टेलीग्राम|स्पॉटिफाई)\s*(?:open|kholo|khol\s*kar|kholke|khol|pe|par|me|mein|पर|में)?\s*(?:aur|phir|then|and|,|और|फिर)?\s*/i, ' ')
+      .replace(/\s*(?:aur|phir|then|and|,|और|फिर)\s+(?:usse|usko|use|message|massage|msg|dm|chat|text|call|video|bhejo|bhej|send|likho|play|bajao|chalao|open).*$/i, ' ')
+      .replace(/\b(?:search|find|dhundho|dhoondho|dhundh|nikalo|khojo|karo|karna|kar|ko|ka|for|naam|contact|chat|please|plz|in|on|par|pe|me|mein)\b|सर्च|ढूंढो|खोजो|करो|को|का/gi, ' ')
+      .replace(/[.,!?]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 60);
+
+    const alreadyTyped = history.some(
+      (h) => h.tool === 'type_text' && query && String(h.args?.text || '').toLowerCase().includes(query.toLowerCase())
+    );
+    if (inTargetApp && query.length >= 2 && !alreadyTyped) {
+      const editSearch = screen.nodes.find((n) => {
+        if (!n.edit || n.pw) return false;
+        const c = `${n.text || ''} ${n.desc || ''} ${n.resId || ''}`.toLowerCase();
+        return !c.includes('message') && !c.includes('entry') && (c.includes('search') || c.includes('find') || c.includes('query') || c.includes('ask meta ai'));
+      });
+      if (editSearch) {
+        return {
+          source: 'deterministic',
+          tool: 'type_text',
+          args: { node_id: editSearch.id, text: query, clear_first: true, press_enter: true },
+          reasoning: `Typing "${query}" into Search`,
+          requiresConfirmation: false,
+          riskLevel: 'safe',
+        };
+      }
+      const searchBtn = screen.nodes.find((n) => {
+        if (n.pw) return false;
+        const c = `${n.text || ''} ${n.desc || ''} ${n.resId || ''}`.toLowerCase();
+        return !c.includes('message') && !c.includes('clear') && !c.includes('back') && (c.includes('menuitem_search') || c.includes('search_bar') || c.includes('ask meta ai') || (n.click && c.includes('search')));
+      });
+      if (searchBtn) {
+        return {
+          source: 'deterministic',
+          tool: 'tap_node',
+          args: { node_id: searchBtn.id, text: searchBtn.text || searchBtn.desc || 'Search' },
+          reasoning: `Opening Search bar to find "${query}"`,
+          requiresConfirmation: false,
+          riskLevel: 'safe',
+        };
+      }
+    }
+  }
+
   return null;
 }
 
@@ -702,14 +769,30 @@ export async function planAgentStepStream(params: {
     }
 
     if (calls.length === 0) {
+      const priorReReads = history.filter((h) => h.tool === 'read_screen' || h.tool === 'wait').length;
+      if (priorReReads < 2 || screen.nodes.length <= 3) {
+        callbacks.onAction({
+          source: 'gemini',
+          tool: 'wait',
+          args: {
+            ms: 850,
+            reason: 'Waiting for UI to settle before selecting the next step.',
+          },
+          reasoning: streamedText.trim().slice(0, 140) || 'Waiting for screen elements to load.',
+          requiresConfirmation: false,
+          riskLevel: 'safe',
+        });
+        return;
+      }
       callbacks.onAction({
         source: 'gemini',
-        tool: 'finish_task',
+        tool: 'cannot_complete',
         args: {
-          summary: streamedText.trim().slice(0, 220) || 'No further screen action needed.',
-          verified: false,
+          reason:
+            streamedText.trim().slice(0, 200) ||
+            'Could not determine a verified next screen action for this step.',
         },
-        reasoning: streamedText.trim().slice(0, 160),
+        reasoning: 'Stopped safely instead of falsely marking incomplete task as done.',
         requiresConfirmation: false,
         riskLevel: 'safe',
       });

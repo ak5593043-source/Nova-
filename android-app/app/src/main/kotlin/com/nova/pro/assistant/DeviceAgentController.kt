@@ -173,20 +173,30 @@ object DeviceAgentController {
         val appCtx = context.applicationContext
         val stepsArray = JSONArray()
         val historyArray = JSONArray()
+        val searchSpec = parseSearchGoal(cleanGoal)
+        val plannedSteps = buildNamedTaskPlan(cleanGoal, searchSpec)
+        val failedActionCounts = mutableMapOf<String, Int>()
+        var consecutiveFailures = 0
+        var lastObservedScreen = JSONObject().put("packageName", "unknown").put("nodeCount", 0)
+        var failureReason = ""
 
         // Explicitly activate the Accessibility task gate & display transparent live notification with Stop button
         XenoshAccessibilityService.instance?.setTaskActive(true)
         AgentNotificationHelper.showActiveTask(
             appCtx,
             "Xenosh Phone Agent Active",
-            "Task: $cleanGoal"
+            formatNotificationSteps(plannedSteps, "Starting: $cleanGoal")
         )
 
         activeJob = scope.launch {
             try {
-                emitState("running", "observe", cleanGoal, "Starting task: $cleanGoal", stepsArray)
-
                 var completed = false
+                val targetPkg = searchSpec?.packageName.orEmpty()
+                markPlannedStep(plannedSteps, 0, "running")
+                emitState(
+                    "running", "observe", cleanGoal, "Starting task: $cleanGoal",
+                    stepsArray, plannedSteps, lastObservedScreen, failureReason
+                )
 
                 for (stepNum in 1..MAX_STEPS) {
                     if (stoppedFlag.get() || !isActive) break
@@ -201,27 +211,36 @@ object DeviceAgentController {
                             "error",
                             cleanGoal,
                             "Accessibility Service disconnected. Re-enable Xenosh in Settings to continue.",
-                            stepsArray
+                            stepsArray,
+                            plannedSteps
                         )
                         completed = true
                         break
                     }
                     observeSvc.setTaskActive(true)
 
-                    // 1. OBSERVE
-                    emitState("running", "observe", cleanGoal, "Step $stepNum: Observing screen...", stepsArray)
-                    AgentNotificationHelper.showActiveTask(
-                        appCtx,
-                        "Xenosh Agent · Step $stepNum",
-                        "Observing screen for: $cleanGoal"
+                    // 1. OBSERVE (with extended cold-start wait when switching into a target app like WhatsApp)
+                    val waitingForTarget = targetPkg.isNotBlank() && historyArray.length() >= 1
+                    emitState(
+                        "running",
+                        "observe",
+                        cleanGoal,
+                        "Step $stepNum: Reading screen...",
+                        stepsArray,
+                        plannedSteps
                     )
                     var beforeState = observeSvc.captureCompactScreenState()
-                    // Cold-start guard: wait until target app actually replaces Xenosh/splash and renders nodes
+                    val maxTries = if (waitingForTarget) 6 else 4
                     var observeTries = 0
-                    while (observeTries < 3 &&
+                    while (observeTries < maxTries &&
                         beforeState.optString("blockedReason", "").isBlank() &&
-                        (beforeState.optString("packageName", "unknown").let { it == "unknown" || it == appCtx.packageName } ||
-                            (beforeState.optJSONArray("nodes")?.length() ?: 0) <= 1)
+                        (
+                            beforeState.optString("packageName", "unknown").let {
+                                it == "unknown" || it == appCtx.packageName
+                            } ||
+                            (beforeState.optJSONArray("nodes")?.length() ?: 0) <= (if (waitingForTarget) 3 else 1) ||
+                            (waitingForTarget && !packagesMatch(beforeState.optString("packageName", ""), targetPkg) && observeTries < 3)
+                        )
                     ) {
                         observeTries++
                         delay(750L)
@@ -229,26 +248,55 @@ object DeviceAgentController {
                         beforeState = observeSvc.captureCompactScreenState()
                     }
                     val blockedReason = beforeState.optString("blockedReason", "")
+                    lastObservedScreen = summarizeObservedScreen(beforeState)
                     if (blockedReason.isNotBlank()) {
+                        failureReason = blockedReason
                         stepsArray.put(makeStepObj(stepNum, "observe", "security_gate", blockedReason, "error"))
-                        emitState("stopped", "blocked", cleanGoal, blockedReason, stepsArray)
+                        emitState("stopped", "blocked", cleanGoal, blockedReason, stepsArray, plannedSteps, lastObservedScreen, failureReason)
                         completed = true
                         break
                     }
                     val beforeFp = observeSvc.computeScreenFingerprint(beforeState)
 
-                    // 2. PLAN (server /api/agent/step SSE with retries & deterministic fast-path)
-                    emitState("running", "plan", cleanGoal, "Step $stepNum: Planning next action...", stepsArray)
-                    val plan = requestNextActionWithRetry(appCtx, cleanGoal, beforeState, historyArray, stepNum)
+                    // 2. PLAN — check built-in reliable multi-step search fast-path FIRST,
+                    // then fall back seamlessly to Gemini /api/agent/step planner
+                    val localPlan = tryLocalMultiStepAction(searchSpec, beforeState, historyArray)
+                    val plan = if (localPlan != null) {
+                        localPlan
+                    } else {
+                        emitState(
+                            "running",
+                            "plan",
+                            cleanGoal,
+                            "Step $stepNum: Planning next action...",
+                            stepsArray,
+                            plannedSteps
+                        )
+                        requestNextActionWithRetry(appCtx, cleanGoal, beforeState, historyArray, stepNum)
+                    }
                     if (stoppedFlag.get() || !isActive) break
 
                     if (plan == null) {
-                        emitState("error", "error", cleanGoal, "Could not reach Gemini agent planner after retries.", stepsArray)
+                        emitState(
+                            "error",
+                            "error",
+                            cleanGoal,
+                            "Could not reach agent planner after retries.",
+                            stepsArray,
+                            plannedSteps
+                        )
                         completed = true
                         break
                     }
                     if (plan.has("error")) {
-                        emitState("error", "error", cleanGoal, plan.optString("error", "Planner error"), stepsArray)
+                        emitState(
+                            "error",
+                            "error",
+                            cleanGoal,
+                            plan.optString("error", "Planner error"),
+                            stepsArray,
+                            plannedSteps
+                        )
                         completed = true
                         break
                     }
@@ -256,24 +304,70 @@ object DeviceAgentController {
                     val tool = plan.optString("tool", "")
                     val args = plan.optJSONObject("args") ?: JSONObject()
                     val reasoning = plan.optString("reasoning", tool)
+                    val plannedIdx = plan.optInt("plannedStepIdx", -1)
                     var riskLevel = plan.optString("riskLevel", "safe")
                     var needsConfirm = plan.optBoolean("requiresConfirmation", false)
                     var confirmReason = plan.optString("confirmationReason", "")
 
-                    // Terminal planning tools
+                    // Terminal planning tools — NEVER accept premature finish_task before verifying objective!
                     if (tool == "finish_task") {
+                        val prematureReason = verifyObjectiveIncompleteReason(searchSpec, beforeState, historyArray)
+                        if (prematureReason != null && stepNum < MAX_STEPS) {
+                            historyArray.put(JSONObject().apply {
+                                put("step", stepNum)
+                                put("tool", "finish_task_rejected")
+                                put("args", args)
+                                put("result", "Rejected premature completion: $prematureReason")
+                                put("verified", false)
+                            })
+                            stepsArray.put(makeStepObj(stepNum, "verify", "verify_objective", "Continuing: $prematureReason", "running"))
+                            emitState(
+                                "running",
+                                "verify",
+                                cleanGoal,
+                                "Continuing task: $prematureReason",
+                                stepsArray,
+                                plannedSteps,
+                                lastObservedScreen,
+                                ""
+                            )
+                            delay(500L)
+                            continue
+                        }
                         val summary = args.optString("summary", "Task completed.")
+                        markAllPlannedStepsDone(plannedSteps)
                         stepsArray.put(makeStepObj(stepNum, "verify", tool, summary, "done"))
-                        emitState("done", "verify", cleanGoal, summary, stepsArray)
+                        emitState("done", "verify", cleanGoal, summary, stepsArray, plannedSteps, lastObservedScreen, "")
+                        AgentNotificationHelper.showActiveTask(
+                            appCtx,
+                            "Xenosh Task Complete ✓",
+                            summary
+                        )
                         completed = true
                         break
                     }
                     if (tool == "cannot_complete") {
                         val reason = args.optString("reason", "Stopped safely due to a screen restriction.")
+                        failureReason = reason
                         stepsArray.put(makeStepObj(stepNum, "verify", tool, reason, "error"))
-                        emitState("stopped", "error", cleanGoal, reason, stepsArray)
+                        emitState("stopped", "error", cleanGoal, reason, stepsArray, plannedSteps, lastObservedScreen, failureReason)
                         completed = true
                         break
+                    }
+
+                    // Loop-breaker: never repeatedly execute the exact same failed action
+                    val actionSignature = "$tool|${args.optString("node_id", "")}|${args.optString("text", "").take(32)}|${args.optString("package_name", "")}"
+                    if ((failedActionCounts[actionSignature] ?: 0) >= 2) {
+                        val msg = "Action \"$reasoning\" failed repeatedly. Stopped safely to avoid looping."
+                        failureReason = msg
+                        stepsArray.put(makeStepObj(stepNum, "verify", "loop_guard", msg, "error"))
+                        emitState("error", "error", cleanGoal, msg, stepsArray, plannedSteps, lastObservedScreen, failureReason)
+                        completed = true
+                        break
+                    }
+
+                    if (plannedIdx >= 0) {
+                        markPlannedStep(plannedSteps, plannedIdx, "running")
                     }
 
                     // Client-side defense-in-depth risk check before ANY UI interaction
@@ -366,13 +460,35 @@ object DeviceAgentController {
                     }
 
                     // 3. ACT
-                    emitState("running", "act", cleanGoal, "Step $stepNum: $reasoning", stepsArray)
-                    val (ok, detail) = executeTool(appCtx, actSvc, tool, args)
+                    emitState("running", "act", cleanGoal, "Step $stepNum: $reasoning", stepsArray, plannedSteps)
+                    AgentNotificationHelper.showActiveTask(
+                        appCtx,
+                        "Xenosh Agent · Step $stepNum",
+                        formatNotificationSteps(plannedSteps, reasoning)
+                    )
+                    var (ok, detail) = executeTool(appCtx, actSvc, tool, args)
+
+                    // WhatsApp/Compose search bar focus retry: if typing into newly focused field fails once,
+                    // wait briefly for the real EditText to appear and retry with fresh node tree!
+                    if (!ok && tool == "type_text") {
+                        delay(550L)
+                        val freshSvc = XenoshAccessibilityService.instance
+                        if (freshSvc != null && !stoppedFlag.get()) {
+                            freshSvc.captureCompactScreenState()
+                            val retryArgs = JSONObject(args.toString()).apply { remove("node_id") }
+                            val retryRes = executeTool(appCtx, freshSvc, tool, retryArgs)
+                            ok = retryRes.first
+                            detail = retryRes.second
+                        }
+                    }
 
                     // Brief settle delay for animations/transitions (longer for cold-start app launches like WhatsApp)
-                    val waitMs = if (tool == "launch_app") 1850L else if (tool == "wait") {
-                        args.optLong("ms", 750L).coerceIn(250L, 2500L)
-                    } else 680L
+                    val waitMs = when (tool) {
+                        "launch_app" -> 2100L
+                        "wait" -> args.optLong("ms", 750L).coerceIn(250L, 2500L)
+                        "type_text" -> 900L
+                        else -> 800L
+                    }
                     delay(waitMs)
 
                     awaitIfPaused()
@@ -380,12 +496,28 @@ object DeviceAgentController {
 
                     // 4. VERIFY
                     val verifySvc = XenoshAccessibilityService.instance
-                    emitState("running", "verify", cleanGoal, "Step $stepNum: Verifying screen...", stepsArray)
-                    val afterFp = if (verifySvc != null) {
-                        verifySvc.computeScreenFingerprint(verifySvc.captureCompactScreenState())
+                    emitState("running", "verify", cleanGoal, "Step $stepNum: Verifying screen...", stepsArray, plannedSteps)
+                    val afterState = verifySvc?.captureCompactScreenState()
+                    if (afterState != null) {
+                        lastObservedScreen = summarizeObservedScreen(afterState)
+                    }
+                    val afterFp = if (verifySvc != null && afterState != null) {
+                        verifySvc.computeScreenFingerprint(afterState)
                     } else beforeFp
                     val changed = beforeFp != afterFp
-                    val verified = ok && (changed || tool == "wait" || tool == "read_screen")
+                    val verified = ok && (changed || tool == "wait" || tool == "read_screen" || tool == "type_text")
+
+                    if (ok) {
+                        consecutiveFailures = 0
+                        failedActionCounts.remove(actionSignature)
+                        if (plannedIdx >= 0) {
+                            markPlannedStep(plannedSteps, plannedIdx, "done")
+                        }
+                    } else {
+                        consecutiveFailures++
+                        failedActionCounts[actionSignature] = (failedActionCounts[actionSignature] ?: 0) + 1
+                        failureReason = detail
+                    }
 
                     stepsArray.put(
                         makeStepObj(
@@ -405,7 +537,20 @@ object DeviceAgentController {
                         put("verified", verified)
                     })
 
-                    emitState("running", "verify", cleanGoal, detail, stepsArray)
+                    emitState("running", "verify", cleanGoal, detail, stepsArray, plannedSteps, lastObservedScreen, if (ok) "" else failureReason)
+                    AgentNotificationHelper.showActiveTask(
+                        appCtx,
+                        "Xenosh Agent · Step $stepNum",
+                        formatNotificationSteps(plannedSteps, detail)
+                    )
+
+                    if (consecutiveFailures >= 3) {
+                        val msg = "Stopped after 3 consecutive failures: $detail"
+                        failureReason = msg
+                        emitState("error", "error", cleanGoal, msg, stepsArray, plannedSteps, lastObservedScreen, failureReason)
+                        completed = true
+                        break
+                    }
                 }
 
                 if (!completed && !stoppedFlag.get()) {
@@ -414,16 +559,21 @@ object DeviceAgentController {
                         "done",
                         cleanGoal,
                         "Stopped after reaching $MAX_STEPS steps safely.",
-                        stepsArray
+                        stepsArray,
+                        plannedSteps,
+                        lastObservedScreen,
+                        failureReason
                     )
                 }
             } catch (_: CancellationException) {
                 // Clean emergency stop exit
             } catch (e: Exception) {
-                emitState("error", "error", cleanGoal, e.message ?: "Agent loop error.", stepsArray)
+                emitState("error", "error", cleanGoal, e.message ?: "Agent loop error.", stepsArray, plannedSteps)
             } finally {
                 XenoshAccessibilityService.instance?.setTaskActive(false)
-                AgentNotificationHelper.cancel(appCtx)
+                if (JSONObject(lastSnapshotJson).optString("status") != "done") {
+                    AgentNotificationHelper.cancel(appCtx)
+                }
                 confirmSignal = null
                 activeJob = null
             }
@@ -638,25 +788,415 @@ object DeviceAgentController {
         }
     }
 
+    private data class SearchGoalSpec(
+        val appDisplayName: String,
+        val appKey: String,
+        val packageName: String,
+        val query: String,
+        val openFirstMatch: Boolean,
+        val hasFollowUpAfterSearch: Boolean
+    )
+
+    private fun packagesMatch(actual: String, target: String): Boolean {
+        if (actual.equals(target, ignoreCase = true)) return true
+        if (target == "com.whatsapp" && actual == "com.whatsapp.w4b") return true
+        return false
+    }
+
+    private fun parseSearchGoal(goal: String): SearchGoalSpec? {
+        val lower = goal.lowercase().trim()
+        val appMap = listOf(
+            "whatsapp" to ("WhatsApp" to "com.whatsapp"),
+            "watsep" to ("WhatsApp" to "com.whatsapp"),
+            "watsapp" to ("WhatsApp" to "com.whatsapp"),
+            "whatsap" to ("WhatsApp" to "com.whatsapp"),
+            "व्हाट्सएप" to ("WhatsApp" to "com.whatsapp"),
+            "instagram" to ("Instagram" to "com.instagram.android"),
+            "insta" to ("Instagram" to "com.instagram.android"),
+            "इंस्टाग्राम" to ("Instagram" to "com.instagram.android"),
+            "youtube" to ("YouTube" to "com.google.android.youtube"),
+            "यूट्यूब" to ("YouTube" to "com.google.android.youtube"),
+            "telegram" to ("Telegram" to "org.telegram.messenger"),
+            "टेलीग्राम" to ("Telegram" to "org.telegram.messenger"),
+            "spotify" to ("Spotify" to "com.spotify.music"),
+            "स्पॉटिफाई" to ("Spotify" to "com.spotify.music")
+        )
+        val matchedApp = appMap.firstOrNull { lower.contains(it.first) } ?: return null
+        val hasSearchIntent = Regex(
+            "\\b(search|find|dhundho|dhoondho|dhundh|nikalo|khojo)\\b|सर्च|ढूंढो|खोजो",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(lower)
+        if (!hasSearchIntent) return null
+
+        // Extract clean person/search query from Hinglish/Hindi/English phrasing
+        var q = goal
+            // Strip leading "whatsapp kholo aur / open whatsapp and"
+            .replace(Regex("^(?:open|launch|kholo|khol\\s*kar|kholke|khol)?\\s*(?:whatsapp|watsep|watsapp|whatsap|instagram|insta|youtube|telegram|spotify|व्हाट्सएप|इंस्टाग्राम|यूट्यूब|टेलीग्राम|स्पॉटिफाई)\\s*(?:open|kholo|khol\\s*kar|kholke|khol|pe|par|me|mein|पर|में)?\\s*(?:aur|phir|then|and|,|और|फिर)?\\s*", RegexOption.IGNORE_CASE), " ")
+            // Strip trailing "ko search karo / search karke message bhejo..."
+            .replace(Regex("\\s*(?:aur|phir|then|and|,|और|फिर)\\s+(?:usse|usko|use|message|massage|msg|dm|chat|text|call|video|bhejo|bhej|send|likho|play|bajao|chalao|open).*$", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("\\s*(?:karke|kar\\s*ke|करके)\\s+(?:message|massage|msg|dm|chat|text|call|video|bhejo|bhej|send|likho|play|bajao|chalao|open).*$", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("\\b(?:search|find|dhundho|dhoondho|dhundh|nikalo|khojo|karo|karna|kar|ko|ka|for|naam|contact|chat|please|plz|bhai|yaar|in|on|par|pe|me|mein)\\b|सर्च|ढूंढो|खोजो|करो|को|का", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("[.,!?]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+        if (q.length < 2) return null
+
+        val hasFollowUp = Regex(
+            "\\b(message|massage|msg|dm|text|bhejo|bhej|send|likho|call|video|play|bajao|chalao|comment|post|share|reply)\\b|मैसेज|भेज|कॉल|बजाओ|चलाओ",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(lower)
+        val wantsOpen = hasFollowUp || Regex(
+            "\\b(open\\s*chat|chat\\s*kholo|profile\\s*kholo|open\\s*profile|kholo)\\b",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(goal.substringAfter("search", "").ifBlank { "" })
+
+        return SearchGoalSpec(
+            appDisplayName = matchedApp.second.first,
+            appKey = matchedApp.first,
+            packageName = matchedApp.second.second,
+            query = q.take(60),
+            openFirstMatch = wantsOpen,
+            hasFollowUpAfterSearch = hasFollowUp
+        )
+    }
+
+    private fun buildNamedTaskPlan(goal: String, searchSpec: SearchGoalSpec?): JSONArray {
+        val arr = JSONArray()
+        fun add(idx: Int, title: String) {
+            arr.put(JSONObject().apply {
+                put("idx", idx)
+                put("step", idx + 1)
+                put("title", title)
+                put("status", "pending")
+            })
+        }
+        if (searchSpec != null) {
+            add(0, "Open ${searchSpec.appDisplayName}")
+            add(1, "Tap Search in ${searchSpec.appDisplayName}")
+            add(2, "Type \"${searchSpec.query}\"")
+            if (searchSpec.hasFollowUpAfterSearch) {
+                add(3, "Open \"${searchSpec.query}\" chat")
+                add(4, "Complete follow-up (with approval)")
+            } else {
+                add(3, "Verify \"${searchSpec.query}\" results")
+            }
+            return arr
+        }
+        val segments = goal
+            .split(Regex("\\s+(?:aur|phir|then|uske\\s*baad|and)\\s+|,\\s*|और\\s+|फिर\\s+", RegexOption.IGNORE_CASE))
+            .map { it.trim() }
+            .filter { it.length >= 3 }
+        if (segments.size >= 2) {
+            segments.take(5).forEachIndexed { idx, seg ->
+                add(idx, seg.replaceFirstChar { it.uppercase() }.take(44))
+            }
+        } else {
+            add(0, "Read active screen")
+            add(1, goal.replaceFirstChar { it.uppercase() }.take(44))
+            add(2, "Verify screen result")
+        }
+        return arr
+    }
+
+    private fun markPlannedStep(planned: JSONArray, idx: Int, status: String) {
+        if (idx < 0 || idx >= planned.length()) return
+        try {
+            if (status == "running") {
+                for (i in 0 until idx) {
+                    val prev = planned.optJSONObject(i) ?: continue
+                    if (prev.optString("status") == "running") prev.put("status", "done")
+                }
+            }
+            planned.optJSONObject(idx)?.put("status", status)
+        } catch (_: Exception) {}
+    }
+
+    private fun markAllPlannedStepsDone(planned: JSONArray) {
+        for (i in 0 until planned.length()) {
+            try { planned.optJSONObject(i)?.put("status", "done") } catch (_: Exception) {}
+        }
+    }
+
+    private fun formatNotificationSteps(planned: JSONArray, fallback: String): String {
+        val parts = mutableListOf<String>()
+        for (i in 0 until planned.length()) {
+            val s = planned.optJSONObject(i) ?: continue
+            val icon = when (s.optString("status")) {
+                "done" -> "✓"
+                "running" -> "▶"
+                else -> "○"
+            }
+            parts.add("$icon ${s.optString("title")}")
+        }
+        return if (parts.isNotEmpty()) parts.joinToString("  •  ").take(140) else fallback
+    }
+
+    private fun hasHistoryTool(history: JSONArray, tool: String, textMustContain: String? = null): Boolean {
+        for (i in 0 until history.length()) {
+            val item = history.optJSONObject(i) ?: continue
+            if (item.optString("tool") != tool) continue
+            if (textMustContain == null) return true
+            val typed = item.optJSONObject("args")?.optString("text", "").orEmpty()
+            if (typed.contains(textMustContain, ignoreCase = true)) return true
+        }
+        return false
+    }
+
+    private fun tryLocalMultiStepAction(
+        spec: SearchGoalSpec?,
+        screen: JSONObject,
+        history: JSONArray
+    ): JSONObject? {
+        if (spec == null) return null
+        val pkg = screen.optString("packageName", "")
+        val nodes = screen.optJSONArray("nodes") ?: JSONArray()
+
+        // Step 0: Open target app if not currently in foreground
+        if (!packagesMatch(pkg, spec.packageName)) {
+            if (!hasHistoryTool(history, "launch_app")) {
+                return JSONObject().apply {
+                    put("tool", "launch_app")
+                    put("plannedStepIdx", 0)
+                    put("reasoning", "Opening ${spec.appDisplayName}")
+                    put("args", JSONObject().apply {
+                        put("app_name", spec.appDisplayName)
+                        put("package_name", spec.packageName)
+                    })
+                }
+            }
+            // Wait one cycle if launcher hasn't switched yet
+            return null
+        }
+
+        // Helper predicates over compact node JSON
+        var editableSearchNode: JSONObject? = null
+        var searchTriggerNode: JSONObject? = null
+        var matchingResultNode: JSONObject? = null
+        val qLower = spec.query.lowercase()
+        val firstToken = qLower.split(" ").firstOrNull { it.length >= 2 }.orEmpty()
+
+        for (i in 0 until nodes.length()) {
+            val n = nodes.optJSONObject(i) ?: continue
+            if (n.optBoolean("pw", false)) continue
+            val text = n.optString("text", "")
+            val desc = n.optString("desc", "")
+            val resId = n.optString("resId", "")
+            val combo = "$text $desc $resId".lowercase()
+            val isEdit = n.optBoolean("edit", false)
+            val isClick = n.optBoolean("click", false)
+
+            // Detect real editable search input (avoid WhatsApp chat message composer "Type a message")
+            if (editableSearchNode == null && isEdit && !combo.contains("message") && !combo.contains("entry")) {
+                if (combo.contains("search") || combo.contains("find") || combo.contains("query") || combo.contains("ask meta ai") || combo.contains("search_src_text")) {
+                    editableSearchNode = n
+                }
+            }
+            // Detect clickable Search bar / Search icon (e.g., WhatsApp "Ask Meta AI or Search", menuitem_search)
+            if (searchTriggerNode == null && (isClick || combo.contains("menuitem_search") || combo.contains("my_search_bar") || combo.contains("search_bar"))) {
+                if (!combo.contains("message") && !combo.contains("clear") && !combo.contains("back") &&
+                    (combo.contains("search") || combo.contains("ask meta ai") || combo.contains("menuitem_search") || combo.contains("search_input"))
+                ) {
+                    searchTriggerNode = n
+                }
+            }
+            // Detect matching contact/result row after search has been typed
+            if (matchingResultNode == null && !isEdit && !combo.contains("search_src_text")) {
+                val txtLower = "$text $desc".lowercase()
+                if (txtLower.contains(qLower) || (firstToken.isNotEmpty() && txtLower.contains(firstToken) && (isClick || txtLower.length <= 45))) {
+                    matchingResultNode = n
+                }
+            }
+        }
+
+        val alreadyTyped = hasHistoryTool(history, "type_text", spec.query)
+
+        // Step 2: Once we're inside the target app and editable search box is visible, type the query!
+        if (!alreadyTyped && editableSearchNode != null) {
+            return JSONObject().apply {
+                put("tool", "type_text")
+                put("plannedStepIdx", 2)
+                put("reasoning", "Searching \"${spec.query}\"")
+                put("args", JSONObject().apply {
+                    put("node_id", editableSearchNode.optInt("id"))
+                    put("text", spec.query)
+                    put("clear_first", true)
+                    put("press_enter", true)
+                })
+            }
+        }
+
+        // Step 1: If search box isn't open yet, tap the Search button/bar inside WhatsApp/Instagram/YouTube
+        if (!alreadyTyped && searchTriggerNode != null) {
+            val isEditableFallback = searchTriggerNode.optBoolean("edit", false)
+            return JSONObject().apply {
+                put("tool", if (isEditableFallback) "type_text" else "tap_node")
+                put("plannedStepIdx", if (isEditableFallback) 2 else 1)
+                put("reasoning", if (isEditableFallback) "Searching \"${spec.query}\"" else "Opening Search in ${spec.appDisplayName}")
+                put("args", JSONObject().apply {
+                    put("node_id", searchTriggerNode.optInt("id"))
+                    if (isEditableFallback) {
+                        put("text", spec.query)
+                        put("clear_first", true)
+                        put("press_enter", true)
+                    } else {
+                        put("text", searchTriggerNode.optString("text", "").ifBlank { searchTriggerNode.optString("desc", "Search") })
+                    }
+                })
+            }
+        }
+
+        // Step 3: Query is already typed!
+        if (alreadyTyped) {
+            // Check if screen is still showing a loading indicator right after submitting search
+            var isLoading = false
+            for (i in 0 until nodes.length()) {
+                val n = nodes.optJSONObject(i) ?: continue
+                val cls = n.optString("cls", "").lowercase()
+                val txt = n.optString("text", "").lowercase()
+                if (cls.contains("progressbar") || txt.contains("searching") || txt.contains("loading")) {
+                    isLoading = true
+                    break
+                }
+            }
+            if ((isLoading || nodes.length() <= 2) && !hasHistoryTool(history, "wait")) {
+                return JSONObject().apply {
+                    put("tool", "wait")
+                    put("plannedStepIdx", 3)
+                    put("reasoning", "Waiting for \"${spec.query}\" results")
+                    put("args", JSONObject().apply {
+                        put("ms", 900)
+                        put("reason", "Waiting for search results to load")
+                    })
+                }
+            }
+
+            if (!spec.hasFollowUpAfterSearch) {
+                if (spec.openFirstMatch && matchingResultNode != null) {
+                    return JSONObject().apply {
+                        put("tool", "tap_node")
+                        put("plannedStepIdx", 3)
+                        put("reasoning", "Opening \"${spec.query}\"")
+                        put("args", JSONObject().apply {
+                            put("node_id", matchingResultNode.optInt("id"))
+                            put("text", matchingResultNode.optString("text", spec.query))
+                        })
+                    }
+                }
+                val foundNote = if (matchingResultNode != null) {
+                    "${spec.appDisplayName} me \"${spec.query}\" mil gaya — sab steps complete!"
+                } else {
+                    "${spec.appDisplayName} me \"${spec.query}\" search kar diya hai!"
+                }
+                return JSONObject().apply {
+                    put("tool", "finish_task")
+                    put("plannedStepIdx", 3)
+                    put("reasoning", foundNote)
+                    put("args", JSONObject().apply {
+                        put("summary", foundNote)
+                    })
+                }
+            } else if (matchingResultNode != null && !hasHistoryTool(history, "tap_node", spec.query)) {
+                return JSONObject().apply {
+                    put("tool", "tap_node")
+                    put("plannedStepIdx", 3)
+                    put("reasoning", "Opening \"${spec.query}\"")
+                    put("args", JSONObject().apply {
+                        put("node_id", matchingResultNode.optInt("id"))
+                        put("text", matchingResultNode.optString("text", spec.query))
+                    })
+                }
+            }
+        }
+
+        // Fall back to Gemini planner for complex/follow-up/unusual layouts
+        return null
+    }
+
+    private fun summarizeObservedScreen(state: JSONObject): JSONObject {
+        val nodes = state.optJSONArray("nodes") ?: JSONArray()
+        val preview = JSONArray()
+        for (i in 0 until minOf(nodes.length(), 6)) {
+            val n = nodes.optJSONObject(i) ?: continue
+            val lbl = n.optString("text", "").ifBlank { n.optString("desc", "") }.trim()
+            if (lbl.isNotEmpty()) preview.put(lbl.take(36))
+        }
+        return JSONObject().apply {
+            put("packageName", state.optString("packageName", "unknown"))
+            put("nodeCount", nodes.length())
+            put("previewLabels", preview)
+        }
+    }
+
+    private fun verifyObjectiveIncompleteReason(
+        spec: SearchGoalSpec?,
+        screen: JSONObject,
+        history: JSONArray
+    ): String? {
+        if (spec == null) return null
+        val pkg = screen.optString("packageName", "")
+        if (!packagesMatch(pkg, spec.packageName)) {
+            return "${spec.appDisplayName} is not open yet."
+        }
+        if (!hasHistoryTool(history, "type_text", spec.query)) {
+            return "Still need to search for \"${spec.query}\" inside ${spec.appDisplayName}."
+        }
+        return null
+    }
+
     private fun emitState(
         status: String,
         phase: String,
         goal: String,
         message: String,
-        steps: JSONArray
+        steps: JSONArray,
+        plannedSteps: JSONArray? = null,
+        lastObservedScreen: JSONObject? = null,
+        failureReason: String = ""
     ) {
         var doneCount = 0
         for (i in 0 until steps.length()) {
             if (steps.optJSONObject(i)?.optString("status") == "done") doneCount++
         }
+        val completedList = JSONArray()
+        val remainingList = JSONArray()
+        var currentStepTitle = message
+        if (plannedSteps != null) {
+            for (i in 0 until plannedSteps.length()) {
+                val p = plannedSteps.optJSONObject(i) ?: continue
+                val title = p.optString("title", "")
+                when (p.optString("status", "pending")) {
+                    "done" -> completedList.put(title)
+                    "running" -> {
+                        currentStepTitle = title
+                        remainingList.put(title)
+                    }
+                    else -> remainingList.put(title)
+                }
+            }
+        }
         emit(JSONObject().apply {
             put("status", status)
+            put("executionStatus", status)
             put("phase", phase)
             put("goal", goal)
+            put("currentTask", goal)
+            put("currentStep", currentStepTitle)
+            put("completedSteps", completedList)
+            put("remainingSteps", remainingList)
             put("message", message)
             put("progressPct", computeProgressPct(status, phase, doneCount))
             put("accessibilityEnabled", XenoshAccessibilityService.isServiceEnabled())
             put("steps", snapshotSteps(steps))
+            if (plannedSteps != null && plannedSteps.length() > 0) {
+                put("plannedSteps", JSONArray(plannedSteps.toString()))
+            }
+            if (lastObservedScreen != null) {
+                put("lastObservedScreen", JSONObject(lastObservedScreen.toString()))
+            }
+            if (failureReason.isNotBlank()) {
+                put("failureReason", failureReason)
+            }
         })
     }
 

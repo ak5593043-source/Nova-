@@ -102,7 +102,8 @@
             android:launchMode="singleInstance"
             android:showWhenLocked="true"
             android:theme="@style/Theme.XenoshAssistOverlay"
-            android:turnScreenOn="true">
+            android:turnScreenOn="true"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.ASSIST" />
                 <category android:name="android.intent.category.DEFAULT" />

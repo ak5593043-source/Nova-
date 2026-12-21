@@ -111,3 +111,59 @@ test('assessActionRisk blocks automation inside banking, UPI, authenticator, and
   const launcher = sanitizeScreenState({ packageName: 'com.transsion.hilauncher', nodes: [] });
   assert.equal(assessActionRisk('launch_app', { package_name: 'net.one97.paytm' }, launcher).riskLevel, 'blocked');
 });
+
+test('tryDeterministicStep executes WhatsApp search multi-step flow (launch -> tap Search -> type query)', () => {
+  const goal = 'WhatsApp kholo aur Suman Kumar search karo';
+
+  // Step 1: launcher screen -> launch WhatsApp
+  const launcher = sanitizeScreenState({ packageName: 'com.transsion.hilauncher', nodes: [] });
+  const s1 = tryDeterministicStep(goal, launcher, []);
+  assert.equal(s1?.tool, 'launch_app');
+  assert.equal(s1?.args.package_name, 'com.whatsapp');
+
+  // Step 2: inside WhatsApp home screen -> tap "Ask Meta AI or Search" bar
+  const waHome = sanitizeScreenState({
+    packageName: 'com.whatsapp',
+    nodes: [
+      { id: 1, cls: 'TextView', text: 'Ask Meta AI or Search', resId: 'my_search_bar', click: true },
+      { id: 2, cls: 'TextView', text: 'Chats', click: true },
+    ],
+  });
+  const s2 = tryDeterministicStep(goal, waHome, [
+    { step: 1, tool: 'launch_app', args: { package_name: 'com.whatsapp' }, result: 'Opened WhatsApp', verified: true },
+  ]);
+  assert.equal(s2?.tool, 'tap_node');
+  assert.equal(s2?.args.node_id, 1);
+
+  // Step 3: editable search input visible -> type "Suman Kumar" and submit
+  const waSearch = sanitizeScreenState({
+    packageName: 'com.whatsapp',
+    nodes: [
+      { id: 5, cls: 'EditText', text: 'Search…', resId: 'search_src_text', edit: true, click: true },
+    ],
+  });
+  const s3 = tryDeterministicStep(goal, waSearch, [
+    { step: 1, tool: 'launch_app', args: { package_name: 'com.whatsapp' }, result: 'Opened WhatsApp', verified: true },
+    { step: 2, tool: 'tap_node', args: { node_id: 1, text: 'Ask Meta AI or Search' }, result: 'Tapped Search', verified: true },
+  ]);
+  assert.equal(s3?.tool, 'type_text');
+  assert.equal(s3?.args.node_id, 5);
+  assert.equal(s3?.args.text, 'Suman Kumar');
+  assert.equal(s3?.args.press_enter, true);
+
+  // Also verify exact English phrasing "Open WhatsApp and search for Suman Kumar"
+  const englishGoal = 'Open WhatsApp and search for Suman Kumar';
+  const e1 = tryDeterministicStep(englishGoal, launcher, []);
+  assert.equal(e1?.tool, 'launch_app');
+  const e2 = tryDeterministicStep(englishGoal, waHome, [
+    { step: 1, tool: 'launch_app', args: { package_name: 'com.whatsapp' }, result: 'Opened WhatsApp', verified: true },
+  ]);
+  assert.equal(e2?.tool, 'tap_node');
+  const e3 = tryDeterministicStep(englishGoal, waSearch, [
+    { step: 1, tool: 'launch_app', args: { package_name: 'com.whatsapp' }, result: 'Opened WhatsApp', verified: true },
+    { step: 2, tool: 'tap_node', args: { node_id: 1, text: 'Ask Meta AI or Search' }, result: 'Tapped Search', verified: true },
+  ]);
+  assert.equal(e3?.tool, 'type_text');
+  assert.equal(e3?.args.text, 'Suman Kumar');
+});
+

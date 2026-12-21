@@ -106,8 +106,9 @@ class XenoshAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
-        // Respect system interruption cleanly; avoid stale node refs
-        setTaskActive(false)
+        // System accessibility interruptions can fire briefly on keyboard open or app switch;
+        // clear stale cached node references without killing an active user-requested task.
+        clearCachedNodes()
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
@@ -156,6 +157,7 @@ class XenoshAccessibilityService : AccessibilityService() {
                 val sorted = windowList
                     .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
                     .sortedByDescending { it.layer }
+                var firstNonXenosh: AccessibilityNodeInfo? = null
                 for (win in sorted) {
                     val r = try {
                         win.root
@@ -164,9 +166,12 @@ class XenoshAccessibilityService : AccessibilityService() {
                     } ?: continue
                     val pkg = r.packageName?.toString().orEmpty()
                     if (pkg.isNotEmpty() && pkg != packageName) {
-                        return r
+                        if (firstNonXenosh == null) firstNonXenosh = r
+                        val childCount = try { r.childCount } catch (_: Exception) { 0 }
+                        if (childCount > 0) return r
                     }
                 }
+                if (firstNonXenosh != null) return firstNonXenosh
             }
         } catch (_: Exception) {
             // Fall back to rootInActiveWindow

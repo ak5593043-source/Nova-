@@ -9,6 +9,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -33,6 +34,12 @@ import android.os.Looper
 import android.provider.AlarmClock
 import android.provider.MediaStore
 import android.provider.Settings
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.text.method.ScrollingMovementMethod
+import android.transition.AutoTransition
+import android.transition.TransitionManager
 import android.util.Base64
 import android.util.DisplayMetrics
 import android.util.TypedValue
@@ -43,10 +50,14 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -110,16 +121,23 @@ class AssistOverlayActivity : AppCompatActivity() {
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
 
+    private lateinit var rootOverlay: FrameLayout
     private lateinit var auroraView: AssistAuroraView
-    private lateinit var pillRimView: GeminiPillRimView
+    private lateinit var pillBorderWrap: GeminiPillBorderLayout
     private lateinit var sparkleOrb: GeminiSparkleView
     private lateinit var dockStack: LinearLayout
     private lateinit var stepTray: LinearLayout
+    private lateinit var stepTrayBg: GradientDrawable
     private lateinit var capsuleCard: LinearLayout
+    private lateinit var capsuleBg: GradientDrawable
+    private lateinit var statusBadgeBg: GradientDrawable
     private lateinit var miniOrbWrap: FrameLayout
     private lateinit var miniOrbRimBg: GradientDrawable
+    private lateinit var miniOrbInner: TextView
     private var isMiniOrbMode = false
+    private var isTextInputMode = false
     private lateinit var taskTrackerCard: LinearLayout
+    private lateinit var taskTrackerCardBg: GradientDrawable
     private lateinit var taskTrackerHeader: LinearLayout
     private lateinit var taskTrackerBody: LinearLayout
     private lateinit var taskTrackerFooter: LinearLayout
@@ -134,8 +152,23 @@ class AssistOverlayActivity : AppCompatActivity() {
     private var trackerStatusTopPx = 0
     private lateinit var statusText: TextView
     private lateinit var captionText: TextView
-    private lateinit var micBtn: TextView
-    private lateinit var screenBtn: TextView
+    private lateinit var promptInput: EditText
+    private lateinit var textCol: LinearLayout
+    private lateinit var micBtn: FrameLayout
+    private lateinit var micBtnBg: GradientDrawable
+    private lateinit var micIconView: GoogleMicIconView
+    private lateinit var screenBtn: FrameLayout
+    private lateinit var screenBtnBg: GradientDrawable
+    private lateinit var screenIconView: ScreenShareIconView
+    private lateinit var fullAppBtn: FrameLayout
+    private lateinit var fullAppBtnBg: GradientDrawable
+    private lateinit var fullAppIconView: FullAppIconView
+    private lateinit var closeBtn: FrameLayout
+    private lateinit var closeBtnBg: GradientDrawable
+    private lateinit var closeIconView: CloseIconView
+    private lateinit var sendBtn: FrameLayout
+    private lateinit var sendBtnBg: GradientDrawable
+    private lateinit var sendIconView: SendIconView
 
     private val micPermissionCode = 2048
 
@@ -215,6 +248,15 @@ class AssistOverlayActivity : AppCompatActivity() {
             }, 180L)
         }
 
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (isTextInputMode) {
+                    exitTextInputMode(clearText = false)
+                } else {
+                    dismissSmoothly()
+                }
+            }
+        })
         DeviceAgentController.addListener(agentListener)
     }
 
@@ -252,6 +294,7 @@ class AssistOverlayActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        applyDynamicAuraTheme()
         if (isClosing || isAwaitingSystemDialog) return
         try {
             val st = JSONObject(DeviceAgentController.getStatusJson())
@@ -261,9 +304,14 @@ class AssistOverlayActivity : AppCompatActivity() {
                 return
             }
         } catch (_: Exception) {}
-        if (!isManuallyPaused && !isBusy && !isSpeaking && !isListening && !pendingGreetingAfterTts && !hasLaunchedExternalApp) {
+        if (!isTextInputMode && !isManuallyPaused && !isBusy && !isSpeaking && !isListening && !pendingGreetingAfterTts && !hasLaunchedExternalApp) {
             scheduleAutoListen(350L)
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyDynamicAuraTheme()
     }
 
     private fun dp(value: Int): Int = TypedValue.applyDimension(
@@ -283,26 +331,36 @@ class AssistOverlayActivity : AppCompatActivity() {
         return "Hi $name, kaise ho?"
     }
 
+    private fun isSystemDarkMode(): Boolean {
+        return (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    }
+
     private fun buildCapsuleUi() {
-        // Subtle bottom-screen dim so the underlying app stays crisp and readable
-        val root = FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#32020612"))
-            setOnClickListener { dismissSmoothly() }
+        // Subtle scrim so the underlying app stays completely clear with zero harsh overlay box
+        rootOverlay = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#24020612"))
+            setOnClickListener {
+                if (isTextInputMode) {
+                    exitTextInputMode(clearText = false)
+                } else {
+                    dismissSmoothly()
+                }
+            }
         }
 
-        // Full-width Gemini-style bottom edge ambient aurora haze blooming up behind the pill
+        // Soft feathered bottom-edge aurora bloom strictly behind the floating pill
         auroraView = AssistAuroraView(this).apply {
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(250),
+                dp(156),
                 Gravity.BOTTOM
             )
             isClickable = false
             isFocusable = false
         }
-        root.addView(auroraView)
+        rootOverlay.addView(auroraView)
 
-        // Bottom dock wrapper
+        // Strict bottom dock anchored right above gesture nav bar / keyboard
         val bottomDock = FrameLayout(this).apply {
             clipChildren = false
             clipToPadding = false
@@ -331,15 +389,15 @@ class AssistOverlayActivity : AppCompatActivity() {
         }
 
         // Slim live step-by-step execution tray (hidden when idle)
-        val trayBg = GradientDrawable().apply {
+        stepTrayBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(20).toFloat()
-            setColor(Color.parseColor("#DC0E1422"))
+            setColor(Color.parseColor("#E00E1422"))
             setStroke(dp(1), Color.parseColor("#38FFFFFF"))
         }
         stepTray = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = trayBg
+            background = stepTrayBg
             setPadding(dp(14), dp(10), dp(14), dp(10))
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(
@@ -353,35 +411,9 @@ class AssistOverlayActivity : AppCompatActivity() {
         }
         dockStack.addView(stepTray)
 
-        // Minimal Gemini floating chip above the left edge (+ discreet Orb & Full app triggers)
-        val quickRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = dp(10)
-                leftMargin = dp(2)
-                rightMargin = dp(2)
-            }
-        }
-        quickRow.addView(makeTrayPill("↳ Ask about screen", "#B812192A", "#F1F5F9") {
-            requestScreenCaptureAndAnalyze("Mere display par abhi jo dikh raha hai use simple Hinglish mein batao.")
-        })
-        quickRow.addView(View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
-        })
-        quickRow.addView(makeTrayPill("● Orb", "#9E12192A", "#BAE6FD") {
-            toggleMiniOrbMode(true)
-        })
-        quickRow.addView(makeTrayPill("↗ App", "#9E12192A", "#CBD5E1") {
-            openMainAppWithPrompt("")
-        })
-        dockStack.addView(quickRow)
-
-        // Single sleek frosted obsidian pill wrapped in ONE silky iridescent rim (no double borders!)
-        val pillAuraWrap = FrameLayout(this).apply {
+        // Self-contained pill border layout: draws the silky iridescent rim STRICTLY around its own bounds
+        // (zero full-screen stretching lines ever!)
+        pillBorderWrap = GeminiPillBorderLayout(this).apply {
             clipChildren = false
             clipToPadding = false
             layoutParams = LinearLayout.LayoutParams(
@@ -390,28 +422,29 @@ class AssistOverlayActivity : AppCompatActivity() {
             )
         }
 
-        val capsuleBg = GradientDrawable(
+        capsuleBg = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(
-                Color.parseColor("#E6101829"),
-                Color.parseColor("#EB0A0F1A")
+                Color.parseColor("#EB131824"),
+                Color.parseColor("#F20B0F19")
             )
         ).apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(999).toFloat()
+            cornerRadius = dp(32).toFloat()
         }
 
         capsuleCard = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = capsuleBg
-            elevation = dp(16).toFloat()
-            setPadding(dp(14), dp(12), dp(10), dp(12))
+            elevation = dp(14).toFloat()
+            setPadding(dp(12), dp(9), dp(8), dp(9))
+            minimumHeight = dp(56)
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply {
-                setMargins(dp(3), dp(3), dp(3), dp(3))
+                setMargins(dp(2), dp(2), dp(2), dp(2))
             }
         }
 
@@ -420,29 +453,30 @@ class AssistOverlayActivity : AppCompatActivity() {
         var swipeDownY = 0f
         var isSwiping = false
         capsuleCard.setOnTouchListener { v, event ->
+            if (isTextInputMode) return@setOnTouchListener false
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     swipeDownX = event.rawX
                     swipeDownY = event.rawY
                     isSwiping = false
-                    true
+                    false
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = event.rawX - swipeDownX
                     val dy = event.rawY - swipeDownY
-                    if (!isSwiping && (kotlin.math.abs(dx) > dp(12) || kotlin.math.abs(dy) > dp(12))) {
+                    if (!isSwiping && (kotlin.math.abs(dx) > dp(16) || kotlin.math.abs(dy) > dp(16))) {
                         isSwiping = true
                     }
                     if (isSwiping) {
-                        pillAuraWrap.translationX = (dx * 0.55f).coerceIn(-dp(76).toFloat(), dp(76).toFloat())
-                        pillAuraWrap.translationY = (dy * 0.55f).coerceIn(-dp(72).toFloat(), dp(16).toFloat())
+                        pillBorderWrap.translationX = (dx * 0.55f).coerceIn(-dp(76).toFloat(), dp(76).toFloat())
+                        pillBorderWrap.translationY = (dy * 0.55f).coerceIn(-dp(72).toFloat(), dp(14).toFloat())
                         true
                     } else false
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     val dx = event.rawX - swipeDownX
                     val dy = event.rawY - swipeDownY
-                    pillAuraWrap.animate().translationX(0f).translationY(0f).setDuration(200L).start()
+                    pillBorderWrap.animate().translationX(0f).translationY(0f).setDuration(200L).start()
                     if (isSwiping) {
                         isSwiping = false
                         if (kotlin.math.abs(dx) >= dp(54) && kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
@@ -458,31 +492,37 @@ class AssistOverlayActivity : AppCompatActivity() {
             }
         }
 
-        // Iconic 4-point Gemini sparkle gradient orb
+        // 1-tap Gemini sparkle logo -> opens full Xenosh app immediately
         sparkleOrb = GeminiSparkleView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply {
-                rightMargin = dp(10)
+            contentDescription = "Open full Xenosh app"
+            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply {
+                rightMargin = dp(8)
             }
+            setOnClickListener { openMainAppWithPrompt("") }
         }
         capsuleCard.addView(sparkleOrb)
 
-        // Compact 2-line status eyebrow badge + crisp live caption
-        val textCol = LinearLayout(this).apply {
+        // Tap-to-type / live expanding caption column
+        textCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                rightMargin = dp(8)
+                rightMargin = dp(6)
+            }
+            setOnClickListener {
+                if (!isTextInputMode) enterTextInputMode()
             }
         }
 
-        val statusBadgeBg = GradientDrawable().apply {
+        statusBadgeBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(999).toFloat()
-            setColor(Color.parseColor("#2A7DD3FC"))
+            setColor(Color.parseColor("#2638BDF8"))
         }
         statusText = TextView(this).apply {
             text = "Xenosh Live"
             setTextColor(Color.parseColor("#BAE6FD"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.8f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             background = statusBadgeBg
             setPadding(dp(7), dp(1), dp(7), dp(1))
@@ -497,42 +537,146 @@ class AssistOverlayActivity : AppCompatActivity() {
         textCol.addView(statusText)
 
         captionText = TextView(this).apply {
-            text = "Boliye..."
+            text = "Ask Xenosh..."
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             typeface = Typeface.create("sans-serif", Typeface.NORMAL)
-            maxLines = 2
-            setLineSpacing(dp(1).toFloat(), 1.06f)
+            maxLines = 6
+            isVerticalScrollBarEnabled = true
+            movementMethod = ScrollingMovementMethod()
+            setLineSpacing(dp(1).toFloat(), 1.12f)
+            setOnClickListener {
+                if (!isTextInputMode) enterTextInputMode()
+            }
         }
         textCol.addView(captionText)
+
+        promptInput = EditText(this).apply {
+            hint = "Ask anything..."
+            setHintTextColor(Color.parseColor("#94A3B8"))
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+            background = null
+            minLines = 1
+            maxLines = 5
+            isSingleLine = false
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            imeOptions = EditorInfo.IME_ACTION_SEND
+            setPadding(0, dp(2), 0, dp(2))
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_DONE) {
+                    submitTypedQuestion()
+                    true
+                } else false
+            }
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    val hasText = !s.isNullOrBlank()
+                    val showSend = isTextInputMode && hasText
+                    if (sendBtn.visibility != (if (showSend) View.VISIBLE else View.GONE)) {
+                        beginPillTransition()
+                        sendBtn.visibility = if (showSend) View.VISIBLE else View.GONE
+                    }
+                    updatePillCornerShape()
+                }
+            })
+        }
+        textCol.addView(promptInput)
         capsuleCard.addView(textCol)
 
-        // Screen-view Eye button
-        screenBtn = makeCapsuleIconButton("👁", "#1FFFFFFF", "#E0F2FE") {
-            requestScreenCaptureAndAnalyze("")
+        // WhatsApp-style Screen Share button
+        screenBtnBg = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor("#1EFFFFFF"))
+        }
+        screenIconView = ScreenShareIconView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER)
+        }
+        screenBtn = FrameLayout(this).apply {
+            background = screenBtnBg
+            contentDescription = "Share screen"
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply {
+                leftMargin = dp(4)
+            }
+            addView(screenIconView)
+            setOnClickListener {
+                exitTextInputMode(clearText = false)
+                requestScreenCaptureAndAnalyze("")
+            }
         }
         capsuleCard.addView(screenBtn)
 
-        // Glowing gradient Live Mic orb button
-        val micGrad = GradientDrawable(
-            GradientDrawable.Orientation.TL_BR,
-            intArrayOf(
-                Color.parseColor("#38BDF8"),
-                Color.parseColor("#6366F1"),
-                Color.parseColor("#A855F7")
-            )
-        ).apply { shape = GradientDrawable.OVAL }
-        micBtn = TextView(this).apply {
-            text = "🎤"
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            background = micGrad
-            elevation = dp(4).toFloat()
-            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply {
-                leftMargin = dp(6)
+        // 1-Tap Full App Access button
+        fullAppBtnBg = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor("#1EFFFFFF"))
+        }
+        fullAppIconView = FullAppIconView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+        }
+        fullAppBtn = FrameLayout(this).apply {
+            background = fullAppBtnBg
+            contentDescription = "Open full app"
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply {
+                leftMargin = dp(4)
             }
+            addView(fullAppIconView)
             setOnClickListener {
+                openMainAppWithPrompt(promptInput.text?.toString()?.trim().orEmpty())
+            }
+        }
+        capsuleCard.addView(fullAppBtn)
+
+        // Send button (shown cleanly when typing a question directly in the bar)
+        sendBtnBg = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor("#4285F4"))
+        }
+        sendIconView = SendIconView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+        }
+        sendBtn = FrameLayout(this).apply {
+            background = sendBtnBg
+            contentDescription = "Send question"
+            elevation = dp(3).toFloat()
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply {
+                leftMargin = dp(5)
+            }
+            addView(sendIconView)
+            setOnClickListener { submitTypedQuestion() }
+        }
+        capsuleCard.addView(sendBtn)
+
+        // Google-style 4-color Mic button
+        micBtnBg = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.WHITE)
+        }
+        micIconView = GoogleMicIconView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER)
+        }
+        micBtn = FrameLayout(this).apply {
+            background = micBtnBg
+            elevation = dp(4).toFloat()
+            contentDescription = "Voice mic"
+            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply {
+                leftMargin = dp(5)
+            }
+            addView(micIconView)
+            setOnClickListener {
+                if (isTextInputMode) {
+                    exitTextInputMode(clearText = false)
+                }
                 if (isListening) {
                     if (speechEnergyFrames >= 2) {
                         finishRecordingAndTranscribe(captureSessionSeq)
@@ -555,45 +699,54 @@ class AssistOverlayActivity : AppCompatActivity() {
         capsuleCard.addView(micBtn)
 
         // Minimal Close button
-        val closeBtn = makeCapsuleIconButton("✕", "#1AFFFFFF", "#CBD5E1") {
-            dismissSmoothly()
+        closeBtnBg = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor("#18FFFFFF"))
+        }
+        closeIconView = CloseIconView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+        }
+        closeBtn = FrameLayout(this).apply {
+            background = closeBtnBg
+            contentDescription = "Close assistant"
+            layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)).apply {
+                leftMargin = dp(4)
+            }
+            addView(closeIconView)
+            setOnClickListener {
+                if (isTextInputMode && !promptInput.text.isNullOrBlank()) {
+                    promptInput.setText("")
+                } else {
+                    dismissSmoothly()
+                }
+            }
         }
         capsuleCard.addView(closeBtn)
 
-        pillAuraWrap.addView(capsuleCard)
-
-        // Single rotating iridescent glass edge rim drawn cleanly over the exact pill contour
-        pillRimView = GeminiPillRimView(this).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-            isClickable = false
-            isFocusable = false
-        }
-        pillAuraWrap.addView(pillRimView)
-
-        dockStack.addView(pillAuraWrap)
+        pillBorderWrap.addView(capsuleCard)
+        dockStack.addView(pillBorderWrap)
         bottomDock.addView(dockStack)
-        root.addView(bottomDock)
+        rootOverlay.addView(bottomDock)
 
-        // Upper-left draggable Liquid Glass Live Task Tracker (hidden when idle)
-        taskTrackerCard = buildUpperLeftTaskTracker(root)
-        root.addView(taskTrackerCard)
+        // Upper-left draggable Live Task Tracker (hidden when idle)
+        taskTrackerCard = buildUpperLeftTaskTracker(rootOverlay)
+        rootOverlay.addView(taskTrackerCard)
 
-        // Tiny draggable floating Dynamic Orb ("chota gola", shown when minimized)
-        miniOrbWrap = buildMiniFloatingOrb(root)
-        root.addView(miniOrbWrap)
+        // Tiny draggable floating Dynamic Orb (shown when minimized via swipe or task automation)
+        miniOrbWrap = buildMiniFloatingOrb(rootOverlay)
+        rootOverlay.addView(miniOrbWrap)
         applyDynamicAuraTheme()
 
-        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(rootOverlay) { _, insets ->
             val navBottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+            val imeBottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
             val statusTop = insets.getInsets(
                 WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.displayCutout()
             ).top
             trackerStatusTopPx = statusTop
+            val bottomLift = maxOf(navBottom, imeBottom)
             val lp = dockStack.layoutParams as FrameLayout.LayoutParams
-            lp.bottomMargin = dp(18) + navBottom
+            lp.bottomMargin = (if (imeBottom > 0) dp(10) else dp(18)) + bottomLift
             dockStack.layoutParams = lp
             val tlp = taskTrackerCard.layoutParams as FrameLayout.LayoutParams
             if (taskTrackerCard.translationY == 0f) {
@@ -603,16 +756,97 @@ class AssistOverlayActivity : AppCompatActivity() {
             insets
         }
 
-        setContentView(root)
+        // Smoothly expand pill radius when multi-line caption/input wraps
+        captionText.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            updatePillCornerShape()
+        }
+
+        setContentView(rootOverlay)
+    }
+
+    private fun beginPillTransition() {
+        try {
+            TransitionManager.beginDelayedTransition(
+                dockStack,
+                AutoTransition().apply {
+                    duration = 190L
+                    interpolator = DecelerateInterpolator(1.6f)
+                }
+            )
+        } catch (_: Exception) {}
+    }
+
+    private fun updatePillCornerShape() {
+        if (!::capsuleBg.isInitialized || !::pillBorderWrap.isInitialized) return
+        val lineCount = if (isTextInputMode) {
+            promptInput.lineCount.coerceAtLeast(1)
+        } else {
+            captionText.lineCount.coerceAtLeast(1)
+        }
+        val radiusPx = if (lineCount >= 2 || isTextInputMode) dp(26).toFloat() else dp(999).toFloat()
+        capsuleBg.cornerRadius = radiusPx
+        pillBorderWrap.setMaxCornerRadius(radiusPx)
+    }
+
+    private fun enterTextInputMode() {
+        if (isTextInputMode) return
+        isTextInputMode = true
+        isManuallyPaused = true
+        clearPendingAutoListen()
+        cancelListening()
+        stopSpeaking()
+        beginPillTransition()
+        captionText.visibility = View.GONE
+        statusText.visibility = View.GONE
+        promptInput.visibility = View.VISIBLE
+        sendBtn.visibility = if (!promptInput.text.isNullOrBlank()) View.VISIBLE else View.GONE
+        capsuleCard.gravity = Gravity.BOTTOM
+        updatePillCornerShape()
+        promptInput.requestFocus()
+        promptInput.post {
+            try {
+                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                imm?.showSoftInput(promptInput, InputMethodManager.SHOW_IMPLICIT)
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun exitTextInputMode(clearText: Boolean) {
+        if (!isTextInputMode) return
+        isTextInputMode = false
+        try {
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.hideSoftInputFromWindow(promptInput.windowToken, 0)
+        } catch (_: Exception) {}
+        beginPillTransition()
+        if (clearText) promptInput.setText("")
+        promptInput.visibility = View.GONE
+        sendBtn.visibility = View.GONE
+        statusText.visibility = View.VISIBLE
+        captionText.visibility = View.VISIBLE
+        capsuleCard.gravity = Gravity.CENTER_VERTICAL
+        updatePillCornerShape()
+    }
+
+    private fun submitTypedQuestion() {
+        val text = promptInput.text?.toString()?.trim().orEmpty()
+        if (text.isBlank()) return
+        exitTextInputMode(clearText = true)
+        isManuallyPaused = false
+        isBusy = false
+        silentRetryCount = 0
+        captionText.text = text
+        setCapsuleStatus("Thinking...", true)
+        handleSpokenCommand(text)
     }
 
     private fun buildUpperLeftTaskTracker(root: FrameLayout): LinearLayout {
-        val cardBg = GradientDrawable(
+        taskTrackerCardBg = GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
             intArrayOf(
-                Color.parseColor("#D80B1222"),
-                Color.parseColor("#D4070B16"),
-                Color.parseColor("#D8110E22")
+                Color.parseColor("#E00B1222"),
+                Color.parseColor("#DC070B16"),
+                Color.parseColor("#E0110E22")
             )
         ).apply {
             shape = GradientDrawable.RECTANGLE
@@ -623,7 +857,7 @@ class AssistOverlayActivity : AppCompatActivity() {
         val maxW = (resources.displayMetrics.widthPixels - dp(32)).coerceAtMost(dp(298))
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = cardBg
+            background = taskTrackerCardBg
             elevation = dp(18).toFloat()
             visibility = View.GONE
             layoutParams = FrameLayout.LayoutParams(
@@ -819,7 +1053,7 @@ class AssistOverlayActivity : AppCompatActivity() {
     private fun setCapsuleStatus(label: String, processing: Boolean) {
         statusText.text = label
         auroraView.setProcessingMode(processing)
-        if (::pillRimView.isInitialized) pillRimView.setProcessingMode(processing)
+        if (::pillBorderWrap.isInitialized) pillBorderWrap.setProcessingMode(processing)
         if (::sparkleOrb.isInitialized) sparkleOrb.setActive(isListening || isSpeaking || processing)
         applyDynamicAuraTheme()
     }
@@ -835,51 +1069,126 @@ class AssistOverlayActivity : AppCompatActivity() {
 
     private fun computeDynamicPalette(): IntArray {
         val prefs = getSharedPreferences("xenosh_prefs", Context.MODE_PRIVATE)
-        val a1 = safeParseColor(prefs.getString("accent_c1", null), "#3B82F6")
+        val a1 = safeParseColor(prefs.getString("accent_c1", null), "#4285F4")
         val a2 = safeParseColor(prefs.getString("accent_c2", null), "#8B5CF6")
         val a3 = safeParseColor(prefs.getString("accent_c3", null), "#06B6D4")
         val accessOn = XenoshAccessibilityService.isServiceEnabled()
         return when {
             isListening -> intArrayOf(
-                Color.parseColor("#38BDF8"),
+                Color.parseColor("#4285F4"),
                 a3,
                 a1,
                 a2,
                 Color.parseColor("#22D3EE"),
-                Color.parseColor("#38BDF8")
+                Color.parseColor("#4285F4")
             )
             accessOn -> intArrayOf(
                 Color.parseColor("#10B981"),
-                Color.parseColor("#22C55E"),
+                Color.parseColor("#34A853"),
                 a3,
                 a1,
                 a2,
                 Color.parseColor("#10B981")
             )
             else -> intArrayOf(
-                Color.parseColor("#F59E0B"),
+                Color.parseColor("#4285F4"),
                 a1,
                 a2,
-                a3,
                 Color.parseColor("#EC4899"),
-                Color.parseColor("#F59E0B")
+                a3,
+                Color.parseColor("#4285F4")
             )
         }
     }
 
     private fun applyDynamicAuraTheme() {
         val palette = computeDynamicPalette()
+        val dark = isSystemDarkMode()
+
+        if (::rootOverlay.isInitialized) {
+            rootOverlay.setBackgroundColor(
+                Color.parseColor(if (dark) "#24020612" else "#120F172A")
+            )
+        }
         if (::auroraView.isInitialized) {
+            auroraView.setLightMode(!dark)
             auroraView.setDynamicPalette(palette)
         }
-        if (::pillRimView.isInitialized) {
-            pillRimView.setDynamicPalette(palette)
+        if (::pillBorderWrap.isInitialized) {
+            pillBorderWrap.setLightMode(!dark)
+            pillBorderWrap.setDynamicPalette(palette)
         }
         if (::sparkleOrb.isInitialized) {
             sparkleOrb.setPalette(palette)
         }
         if (::miniOrbRimBg.isInitialized) {
             miniOrbRimBg.colors = palette
+        }
+        if (::miniOrbInner.isInitialized) {
+            miniOrbInner.setTextColor(if (dark) Color.WHITE else Color.parseColor("#0F172A"))
+            miniOrbInner.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor(if (dark) "#E610131C" else "#F5FFFFFF"))
+            }
+        }
+        if (::capsuleBg.isInitialized) {
+            capsuleBg.colors = if (dark) {
+                intArrayOf(Color.parseColor("#EB131824"), Color.parseColor("#F20B0F19"))
+            } else {
+                intArrayOf(Color.parseColor("#F5FFFFFF"), Color.parseColor("#F0F4F7FC"))
+            }
+        }
+        if (::stepTrayBg.isInitialized) {
+            stepTrayBg.setColor(Color.parseColor(if (dark) "#E00E1422" else "#F2FFFFFF"))
+            stepTrayBg.setStroke(dp(1), Color.parseColor(if (dark) "#38FFFFFF" else "#1F0F172A"))
+        }
+        if (::taskTrackerCardBg.isInitialized) {
+            taskTrackerCardBg.colors = if (dark) {
+                intArrayOf(Color.parseColor("#E00B1222"), Color.parseColor("#DC070B16"), Color.parseColor("#E0110E22"))
+            } else {
+                intArrayOf(Color.parseColor("#F5FFFFFF"), Color.parseColor("#F2F1F5F9"), Color.parseColor("#F5EEF2FF"))
+            }
+            taskTrackerCardBg.setStroke(dp(1), Color.parseColor(if (dark) "#5C93C5FD" else "#332563EB"))
+        }
+        if (::taskTrackerTitle.isInitialized) {
+            taskTrackerTitle.setTextColor(Color.parseColor(if (dark) "#BAE6FD" else "#0369A1"))
+        }
+        if (::taskTrackerSubtitle.isInitialized) {
+            taskTrackerSubtitle.setTextColor(if (dark) Color.WHITE else Color.parseColor("#0F172A"))
+        }
+        if (::statusBadgeBg.isInitialized && ::statusText.isInitialized) {
+            statusBadgeBg.setColor(Color.parseColor(if (dark) "#2638BDF8" else "#1A0284C7"))
+            statusText.setTextColor(Color.parseColor(if (dark) "#BAE6FD" else "#0369A1"))
+        }
+        if (::captionText.isInitialized) {
+            captionText.setTextColor(if (dark) Color.parseColor("#F8FAFC") else Color.parseColor("#0F172A"))
+        }
+        if (::promptInput.isInitialized) {
+            promptInput.setTextColor(if (dark) Color.parseColor("#F8FAFC") else Color.parseColor("#0F172A"))
+            promptInput.setHintTextColor(Color.parseColor(if (dark) "#94A3B8" else "#64748B"))
+        }
+        val iconCircleHex = if (dark) "#1EFFFFFF" else "#120F172A"
+        val iconFg = Color.parseColor(if (dark) "#E2E8F0" else "#1E293B")
+        val closeFg = Color.parseColor(if (dark) "#CBD5E1" else "#334155")
+        if (::screenBtnBg.isInitialized) screenBtnBg.setColor(Color.parseColor(iconCircleHex))
+        if (::screenIconView.isInitialized) screenIconView.setIconColor(iconFg)
+        if (::fullAppBtnBg.isInitialized) fullAppBtnBg.setColor(Color.parseColor(iconCircleHex))
+        if (::fullAppIconView.isInitialized) fullAppIconView.setIconColor(iconFg)
+        if (::closeBtnBg.isInitialized) closeBtnBg.setColor(Color.parseColor(if (dark) "#18FFFFFF" else "#0F0F172A"))
+        if (::closeIconView.isInitialized) closeIconView.setIconColor(closeFg)
+        if (::micBtnBg.isInitialized && ::micIconView.isInitialized) {
+            if (isListening) {
+                micBtnBg.setColor(Color.parseColor("#4285F4"))
+                micIconView.setListening(true)
+            } else {
+                micBtnBg.setColor(Color.parseColor(if (dark) "#F8FAFC" else "#FFFFFF"))
+                micBtnBg.setStroke(if (dark) 0 else dp(1), Color.parseColor("#1A0F172A"))
+                micIconView.setListening(false)
+            }
+        }
+        if (::sendBtnBg.isInitialized && ::sendIconView.isInitialized) {
+            sendBtnBg.setColor(Color.parseColor(if (dark) "#3B82F6" else "#2563EB"))
+            sendIconView.setIconColor(Color.WHITE)
         }
     }
 
@@ -903,7 +1212,7 @@ class AssistOverlayActivity : AppCompatActivity() {
                 bottomMargin = dp(96)
             }
         }
-        val inner = TextView(this).apply {
+        miniOrbInner = TextView(this).apply {
             text = "✦"
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
@@ -917,7 +1226,7 @@ class AssistOverlayActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         }
-        orb.addView(inner)
+        orb.addView(miniOrbInner)
 
         var dX = 0f
         var dY = 0f
@@ -990,6 +1299,7 @@ class AssistOverlayActivity : AppCompatActivity() {
         }
         stepTray.removeAllViews()
         stepTray.visibility = View.VISIBLE
+        val dark = isSystemDarkMode()
         steps.forEachIndexed { idx, (label, state) ->
             val icon = when (state) {
                 "done" -> "✓"
@@ -997,9 +1307,9 @@ class AssistOverlayActivity : AppCompatActivity() {
                 else -> "•"
             }
             val colorHex = when (state) {
-                "done" -> "#6EE7B7"
-                "running" -> "#FFFFFF"
-                else -> "#94A3B8"
+                "done" -> if (dark) "#6EE7B7" else "#059669"
+                "running" -> if (dark) "#FFFFFF" else "#0F172A"
+                else -> if (dark) "#94A3B8" else "#64748B"
             }
             val row = TextView(this).apply {
                 text = "$icon Step ${idx + 1}: $label"
@@ -1301,6 +1611,8 @@ class AssistOverlayActivity : AppCompatActivity() {
         isListening = false
         teardownRecorder(deleteFile = true)
         auroraView.setVoiceLevel(0.12f)
+        if (::pillBorderWrap.isInitialized) pillBorderWrap.setVoiceLevel(0.12f)
+        applyDynamicAuraTheme()
     }
 
     /**
@@ -1352,7 +1664,7 @@ class AssistOverlayActivity : AppCompatActivity() {
                 val amp = try { rec.maxAmplitude.toDouble() } catch (_: Exception) { 0.0 }
                 val norm = (amp / 14000.0).coerceIn(0.08, 1.0).toFloat()
                 auroraView.setVoiceLevel(norm)
-                if (::pillRimView.isInitialized) pillRimView.setVoiceLevel(norm)
+                if (::pillBorderWrap.isInitialized) pillBorderWrap.setVoiceLevel(norm)
 
                 val now = System.currentTimeMillis()
                 val elapsed = now - recordStartedAtMs
@@ -1636,11 +1948,12 @@ class AssistOverlayActivity : AppCompatActivity() {
             taskTrackerSubtitle.text = steps.firstOrNull()?.second?.take(38) ?: "Running task"
             taskTrackerProgress.progress = pct
             taskTrackerStepsBox.removeAllViews()
+            val dark = isSystemDarkMode()
             uiStates.forEachIndexed { idx, (label, st) ->
                 val (icon, color) = when {
-                    st == "done" -> "✓" to "#6EE7B7"
-                    idx == activeIdx && !finished -> "●" to "#38BDF8"
-                    else -> "○" to "#64748B"
+                    st == "done" -> "✓" to (if (dark) "#6EE7B7" else "#059669")
+                    idx == activeIdx && !finished -> "●" to (if (dark) "#38BDF8" else "#0284C7")
+                    else -> "○" to (if (dark) "#64748B" else "#94A3B8")
                 }
                 taskTrackerStepsBox.addView(TextView(this).apply {
                     text = "$icon Step ${idx + 1}: $label"
@@ -1653,9 +1966,15 @@ class AssistOverlayActivity : AppCompatActivity() {
             }
             taskTrackerFooter.removeAllViews()
             if (finished) {
-                taskTrackerFooter.addView(makeTrayPill("Close", "#26FFFFFF", "#E2E8F0") {
-                    taskTrackerCard.visibility = View.GONE
-                })
+                taskTrackerFooter.addView(
+                    makeTrayPill(
+                        "Close",
+                        if (dark) "#26FFFFFF" else "#140F172A",
+                        if (dark) "#E2E8F0" else "#0F172A"
+                    ) {
+                        taskTrackerCard.visibility = View.GONE
+                    }
+                )
             }
         }
 
@@ -1983,7 +2302,9 @@ class AssistOverlayActivity : AppCompatActivity() {
                         "Abhi jawab nahi mil paaya — internet check karein ya ↗ dabakar Xenosh kholein."
                     }
                 }
-                captionText.text = finalReply.take(220)
+                beginPillTransition()
+                captionText.text = finalReply.take(420)
+                updatePillCornerShape()
                 setCapsuleStatus("Live · Speaking", false)
                 speakAndAutoListen(finalReply.take(260))
             }
@@ -2341,19 +2662,34 @@ class AssistOverlayActivity : AppCompatActivity() {
             "1. Tap App Info (⋮) → Allow restricted settings.",
             "2. Then tap Accessibility → turn Xenosh on manually."
         )
+        val dark = isSystemDarkMode()
         lines.forEachIndexed { idx, line ->
             taskTrackerStepsBox.addView(TextView(this).apply {
                 text = line
-                setTextColor(Color.parseColor(if (idx >= 3) "#BAE6FD" else "#E2E8F0"))
+                setTextColor(
+                    Color.parseColor(
+                        if (idx >= 3) {
+                            if (dark) "#BAE6FD" else "#0369A1"
+                        } else {
+                            if (dark) "#E2E8F0" else "#1E293B"
+                        }
+                    )
+                )
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
                 setPadding(0, dp(2), 0, dp(3))
             })
         }
 
         taskTrackerFooter.removeAllViews()
-        taskTrackerFooter.addView(makeTrayPill("Not now", "#26FFFFFF", "#E2E8F0") {
-            taskTrackerCard.visibility = View.GONE
-        })
+        taskTrackerFooter.addView(
+            makeTrayPill(
+                "Not now",
+                if (dark) "#26FFFFFF" else "#140F172A",
+                if (dark) "#E2E8F0" else "#0F172A"
+            ) {
+                taskTrackerCard.visibility = View.GONE
+            }
+        )
         taskTrackerFooter.addView(makeTrayPill("App Info (⋮)", "#CC7C3AED", "#FFFFFF") {
             try {
                 startActivity(
@@ -2409,21 +2745,44 @@ class AssistOverlayActivity : AppCompatActivity() {
             phase == "verify" -> 5
             else -> 4
         }
-        workflowLabels.forEachIndexed { idx, (_, label) ->
-            val (icon, colorHex) = when {
-                idx < activeIdx -> "✓" to "#6EE7B7"
-                idx == activeIdx && (status == "error" || phase == "blocked") -> "✕" to "#FDA4AF"
-                idx == activeIdx -> "●" to "#38BDF8"
-                else -> "○" to "#64748B"
+        val dark = isSystemDarkMode()
+        val plannedArr = payload.optJSONArray("plannedSteps")
+        if (plannedArr != null && plannedArr.length() > 0) {
+            for (i in 0 until plannedArr.length()) {
+                val p = plannedArr.optJSONObject(i) ?: continue
+                val st = p.optString("status", "pending")
+                val (icon, colorHex) = when (st) {
+                    "done" -> "✓" to (if (dark) "#6EE7B7" else "#059669")
+                    "running" -> "●" to (if (dark) "#38BDF8" else "#0284C7")
+                    "error" -> "✕" to (if (dark) "#FDA4AF" else "#DC2626")
+                    else -> "○" to (if (dark) "#64748B" else "#94A3B8")
+                }
+                taskTrackerStepsBox.addView(TextView(this).apply {
+                    text = "$icon ${p.optInt("step", i + 1)}. ${p.optString("title")}"
+                    setTextColor(Color.parseColor(colorHex))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.2f)
+                    typeface = if (st == "running") Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                    maxLines = 1
+                    setPadding(0, dp(2), 0, dp(2))
+                })
             }
-            taskTrackerStepsBox.addView(TextView(this).apply {
-                text = "$icon $label"
-                setTextColor(Color.parseColor(colorHex))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                typeface = if (idx == activeIdx) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                maxLines = 1
-                setPadding(0, dp(2), 0, dp(2))
-            })
+        } else {
+            workflowLabels.forEachIndexed { idx, (_, label) ->
+                val (icon, colorHex) = when {
+                    idx < activeIdx -> "✓" to (if (dark) "#6EE7B7" else "#059669")
+                    idx == activeIdx && (status == "error" || phase == "blocked") -> "✕" to (if (dark) "#FDA4AF" else "#DC2626")
+                    idx == activeIdx -> "●" to (if (dark) "#38BDF8" else "#0284C7")
+                    else -> "○" to (if (dark) "#64748B" else "#94A3B8")
+                }
+                taskTrackerStepsBox.addView(TextView(this).apply {
+                    text = "$icon $label"
+                    setTextColor(Color.parseColor(colorHex))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                    typeface = if (idx == activeIdx) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                    maxLines = 1
+                    setPadding(0, dp(2), 0, dp(2))
+                })
+            }
         }
 
         // Latest real executed Android actions
@@ -2438,9 +2797,9 @@ class AssistOverlayActivity : AppCompatActivity() {
                     else -> "⏳"
                 }
                 val color = when (st.optString("status")) {
-                    "done" -> "#6EE7B7"
-                    "error" -> "#FDA4AF"
-                    else -> "#FFFFFF"
+                    "done" -> if (dark) "#6EE7B7" else "#059669"
+                    "error" -> if (dark) "#FDA4AF" else "#DC2626"
+                    else -> if (dark) "#FFFFFF" else "#0F172A"
                 }
                 taskTrackerStepsBox.addView(TextView(this).apply {
                     text = "  $icon #${st.optInt("step", i + 1)} ${st.optString("summary")}"
@@ -2456,21 +2815,39 @@ class AssistOverlayActivity : AppCompatActivity() {
         taskTrackerFooter.removeAllViews()
         val confirmObj = payload.optJSONObject("pendingConfirmation")
         if (status == "awaiting_confirmation" && confirmObj != null) {
-            taskTrackerFooter.addView(makeTrayPill("Cancel", "#26FFFFFF", "#E2E8F0") {
-                DeviceAgentController.resolveConfirmation(false)
-            })
+            taskTrackerFooter.addView(
+                makeTrayPill(
+                    "Cancel",
+                    if (dark) "#26FFFFFF" else "#140F172A",
+                    if (dark) "#E2E8F0" else "#0F172A"
+                ) {
+                    DeviceAgentController.resolveConfirmation(false)
+                }
+            )
             taskTrackerFooter.addView(makeTrayPill("Approve", "#D910B981", "#052E16") {
                 DeviceAgentController.resolveConfirmation(true)
             })
         } else {
             if (status == "running") {
-                taskTrackerFooter.addView(makeTrayPill("Pause", "#33F59E0B", "#FDE68A") {
-                    DeviceAgentController.pause()
-                })
+                taskTrackerFooter.addView(
+                    makeTrayPill(
+                        "Pause",
+                        if (dark) "#33F59E0B" else "#26D97706",
+                        if (dark) "#FDE68A" else "#92400E"
+                    ) {
+                        DeviceAgentController.pause()
+                    }
+                )
             } else if (status == "paused") {
-                taskTrackerFooter.addView(makeTrayPill("Resume", "#3310B981", "#A7F3D0") {
-                    DeviceAgentController.resume()
-                })
+                taskTrackerFooter.addView(
+                    makeTrayPill(
+                        "Resume",
+                        if (dark) "#3310B981" else "#26059669",
+                        if (dark) "#A7F3D0" else "#065F46"
+                    ) {
+                        DeviceAgentController.resume()
+                    }
+                )
             }
             if (status == "running" || status == "paused" || status == "awaiting_confirmation") {
                 taskTrackerFooter.addView(makeTrayPill("Stop", "#CCDC2626", "#FFFFFF") {
@@ -2486,9 +2863,15 @@ class AssistOverlayActivity : AppCompatActivity() {
                 })
             }
             if (status == "done" || status == "stopped" || status == "error") {
-                taskTrackerFooter.addView(makeTrayPill("Close", "#26FFFFFF", "#E2E8F0") {
-                    taskTrackerCard.visibility = View.GONE
-                })
+                taskTrackerFooter.addView(
+                    makeTrayPill(
+                        "Close",
+                        if (dark) "#26FFFFFF" else "#140F172A",
+                        if (dark) "#E2E8F0" else "#0F172A"
+                    ) {
+                        taskTrackerCard.visibility = View.GONE
+                    }
+                )
             }
         }
 
