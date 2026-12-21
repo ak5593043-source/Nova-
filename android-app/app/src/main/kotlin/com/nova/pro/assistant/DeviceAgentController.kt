@@ -183,6 +183,8 @@ object DeviceAgentController {
         var failureReason = ""
 
         // Explicitly activate the Accessibility task gate & display transparent live notification with Stop button
+        XenoshAccessibilityService.instance?.clearTrace()
+        XenoshAccessibilityService.instance?.recordTrace("START goal=$cleanGoal spec=${searchSpec?.packageName}:${searchSpec?.query}")
         XenoshAccessibilityService.instance?.setTaskActive(true)
         AgentNotificationHelper.showActiveTask(
             appCtx,
@@ -485,10 +487,11 @@ object DeviceAgentController {
                                 val qRetry = args.optString("text", searchSpec?.query.orEmpty())
                                 var res = freshSvc.findAndTypeIntoSearchInput(targetPkgRetry, qRetry)
                                 if (!res.first) {
-                                    // Try opening search trigger once more, settle reactively, then type!
+                                    // Try a REAL touch gesture on the search bar center (handles custom pills that swallow ACTION_CLICK)!
                                     val preRetryEv = freshSvc.lastUiEventAtMs
-                                    freshSvc.findAndTapSearchTrigger(targetPkgRetry)
-                                    freshSvc.awaitUiSettle(preRetryEv, minWaitMs = 240L, maxWaitMs = 850L)
+                                    val tapped = freshSvc.forceTapSearchTriggerByGesture(targetPkgRetry)
+                                    if (!tapped.first) freshSvc.findAndTapSearchTrigger(targetPkgRetry)
+                                    freshSvc.awaitUiSettle(preRetryEv, minWaitMs = 260L, maxWaitMs = 950L)
                                     res = freshSvc.findAndTypeIntoSearchInput(targetPkgRetry, qRetry)
                                 }
                                 res
@@ -545,6 +548,10 @@ object DeviceAgentController {
                         failedActionCounts[actionSignature] = (failedActionCounts[actionSignature] ?: 0) + 1
                         failureReason = detail
                     }
+
+                    val tracePkg = afterState?.optString("packageName", "?") ?: "?"
+                    val traceNodes = afterState?.optJSONArray("nodes")?.length() ?: 0
+                    verifySvc?.recordTrace("#$stepNum $tool ok=$ok chg=$changed pkg=$tracePkg nodes=$traceNodes :: $detail")
 
                     stepsArray.put(
                         makeStepObj(
@@ -859,6 +866,8 @@ object DeviceAgentController {
             "watsapp" to ("WhatsApp" to "com.whatsapp"),
             "whatsap" to ("WhatsApp" to "com.whatsapp"),
             "व्हाट्सएप" to ("WhatsApp" to "com.whatsapp"),
+            "व्हाट्सऐप" to ("WhatsApp" to "com.whatsapp"),
+            "वाट्सऐप" to ("WhatsApp" to "com.whatsapp"),
             "instagram" to ("Instagram" to "com.instagram.android"),
             "insta" to ("Instagram" to "com.instagram.android"),
             "इंस्टाग्राम" to ("Instagram" to "com.instagram.android"),
@@ -878,13 +887,13 @@ object DeviceAgentController {
 
         // Extract clean person/search query from Hinglish/Hindi/English phrasing
         var q = goal
-            // Strip leading "whatsapp kholo aur / open whatsapp and"
-            .replace(Regex("^(?:open|launch|kholo|khol\\s*kar|kholke|khol)?\\s*(?:whatsapp|watsep|watsapp|whatsap|instagram|insta|youtube|telegram|spotify|व्हाट्सएप|इंस्टाग्राम|यूट्यूब|टेलीग्राम|स्पॉटिफाई)\\s*(?:open|kholo|khol\\s*kar|kholke|khol|pe|par|me|mein|पर|में)?\\s*(?:aur|phir|then|and|,|और|फिर)?\\s*", RegexOption.IGNORE_CASE), " ")
+            // Strip leading "whatsapp kholo aur / open whatsapp and" (including Devanagari Hindi variants)
+            .replace(Regex("^(?:open|launch|kholo|khol\\s*kar|kholke|khol|खोलो|खोलकर|खोल|ओपन)?\\s*(?:whatsapp|watsep|watsapp|whatsap|instagram|insta|youtube|telegram|spotify|व्हाट्सएप|व्हाट्सऐप|वाट्सऐप|इंस्टाग्राम|यूट्यूब|टेलीग्राम|स्पॉटिफाई)\\s*(?:open|kholo|khol\\s*kar|kholke|khol|खोलो|खोलकर|खोल|ओपन|pe|par|me|mein|पर|में)?\\s*(?:aur|phir|then|and|,|और|फिर)?\\s*", RegexOption.IGNORE_CASE), " ")
             // Strip trailing "ko search karo / search karke message bhejo..."
-            .replace(Regex("\\s*(?:aur|phir|then|and|,|और|फिर)\\s+(?:usse|usko|use|message|massage|msg|dm|chat|text|call|video|bhejo|bhej|send|likho|play|bajao|chalao|open).*$", RegexOption.IGNORE_CASE), " ")
-            .replace(Regex("\\s*(?:karke|kar\\s*ke|करके)\\s+(?:message|massage|msg|dm|chat|text|call|video|bhejo|bhej|send|likho|play|bajao|chalao|open).*$", RegexOption.IGNORE_CASE), " ")
-            .replace(Regex("\\b(?:search|find|dhundho|dhoondho|dhundh|nikalo|khojo|karo|karna|kar|ko|ka|for|naam|contact|chat|please|plz|bhai|yaar|in|on|par|pe|me|mein)\\b|सर्च|ढूंढो|खोजो|करो|को|का", RegexOption.IGNORE_CASE), " ")
-            .replace(Regex("[.,!?]+"), " ")
+            .replace(Regex("\\s*(?:aur|phir|then|and|,|और|फिर)\\s+(?:usse|usko|use|message|massage|msg|dm|chat|text|call|video|bhejo|bhej|send|likho|play|bajao|chalao|open|मैसेज|भेज|कॉल).*$", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("\\s*(?:karke|kar\\s*ke|करके)\\s+(?:message|massage|msg|dm|chat|text|call|video|bhejo|bhej|send|likho|play|bajao|chalao|open|मैसेज|भेज|कॉल).*$", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("\\b(?:search|find|dhundho|dhoondho|dhundh|nikalo|khojo|karo|karna|kar|ko|ka|ki|ke|for|naam|contact|chat|please|plz|bhai|yaar|in|on|par|pe|me|mein)\\b|(?:^|(?<=\\s))(?:सर्च|ढूंढो|खोजो|खोलो|खोल|ओपन|करो|कर|दो|देना|को|का|की|के)(?=\\s|$|[.,!?।])", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("[.,!?।]+"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
 

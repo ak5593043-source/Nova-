@@ -1,6 +1,8 @@
 package com.nova.pro.assistant
 
 import android.accessibilityservice.AccessibilityService
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Color
@@ -73,7 +75,7 @@ class AgentFloatingOverlay(private val service: AccessibilityService) {
             render(payload)
 
             if (status == "done" || status == "stopped" || status == "error") {
-                val delayMs = if (status == "done") 4500L else 8000L
+                val delayMs = if (status == "done") 4500L else 15000L
                 val r = Runnable { hide() }
                 autoHideRunnable = r
                 handler.postDelayed(r, delayMs)
@@ -363,6 +365,19 @@ class AgentFloatingOverlay(private val service: AccessibilityService) {
                 }
             )
         } else {
+            if (status == "error" || status == "stopped") {
+                fb.addView(
+                    makePillBtn("Copy Log", if (dark) "#3338BDF8" else "#260284C7", if (dark) "#BAE6FD" else "#0369A1") {
+                        val trace = XenoshAccessibilityService.instance?.getTraceText().orEmpty()
+                            .ifBlank { "status=$status phase=$phase msg=$message" }
+                        val cm = service.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        try {
+                            cm?.setPrimaryClip(ClipData.newPlainText("Xenosh Agent Log", trace))
+                            subtitleView?.text = "Log copied! Paste in chat."
+                        } catch (_: Exception) {}
+                    }
+                )
+            }
             fb.addView(
                 makePillBtn("Close", if (dark) "#26FFFFFF" else "#140F172A", if (dark) "#E2E8F0" else "#0F172A") {
                     hide()

@@ -73,10 +73,30 @@ class XenoshAccessibilityService : AccessibilityService() {
     }
 
     private val nodeRefMap = ConcurrentHashMap<Int, AccessibilityNodeInfo>()
+    private val traceLines = java.util.Collections.synchronizedList(mutableListOf<String>())
     private var floatingOverlay: AgentFloatingOverlay? = null
     private val agentOverlayListener: (JSONObject) -> Unit = { payload ->
         floatingOverlay?.update(payload)
     }
+
+    fun recordTrace(line: String) {
+        val clean = line.replace(Regex("[\\r\\n]+"), " ").take(120)
+        synchronized(traceLines) {
+            if (traceLines.size >= 14) traceLines.removeAt(0)
+            traceLines.add(clean)
+        }
+    }
+
+    fun clearTrace() {
+        synchronized(traceLines) { traceLines.clear() }
+    }
+
+    fun getTraceText(): String = synchronized(traceLines) { traceLines.joinToString("\n") }
+
+    private fun getNodeHint(node: AccessibilityNodeInfo): String =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try { node.hintText?.toString().orEmpty() } catch (_: Exception) { "" }
+        } else ""
 
     fun setTaskActive(active: Boolean) {
         _taskActive.set(active)
@@ -209,7 +229,11 @@ class XenoshAccessibilityService : AccessibilityService() {
             if (!windowList.isNullOrEmpty()) {
                 val sorted = windowList
                     .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
-                    .sortedByDescending { it.layer }
+                    .sortedWith(
+                        compareByDescending<AccessibilityWindowInfo> { it.isActive }
+                            .thenByDescending { it.isFocused }
+                            .thenByDescending { it.layer }
+                    )
                 var firstNonXenosh: AccessibilityNodeInfo? = null
                 for (win in sorted) {
                     val r = try {
@@ -722,12 +746,14 @@ class XenoshAccessibilityService : AccessibilityService() {
                 val visible = try { n.isVisibleToUser } catch (_: Exception) { false }
                 if (!visible) continue
                 val txt = try { n.text?.toString().orEmpty() } catch (_: Exception) { "" }
+                val hint = getNodeHint(n)
                 val desc = try { n.contentDescription?.toString().orEmpty() } catch (_: Exception) { "" }
                 val rid = try { n.viewIdResourceName?.substringAfterLast("/").orEmpty() } catch (_: Exception) { "" }
-                val combo = "$txt $desc $rid".lowercase()
+                val combo = "$txt $hint $desc $rid".lowercase()
                 if (!combo.contains("clear") && !combo.contains("back") && !combo.contains("voice") &&
                     !combo.contains("message") && !combo.contains("camera") &&
                     (combo.contains("ask meta ai or search") ||
+                        (combo.contains("meta ai") && combo.contains("search")) ||
                         combo.contains("search or start") ||
                         combo.contains("search whatsapp") ||
                         combo.contains("search chats") ||
@@ -738,13 +764,17 @@ class XenoshAccessibilityService : AccessibilityService() {
                         combo.contains("search_src_text") ||
                         desc.equals("Search", ignoreCase = true) ||
                         txt.equals("Search", ignoreCase = true) ||
+                        hint.equals("Search", ignoreCase = true) ||
                         txt.equals("Search…", ignoreCase = true) ||
                         combo.contains("खोजें") ||
                         combo.contains("सर्च"))
                 ) {
-                    val isDirect = combo.contains("ask meta ai") || combo.contains("search_src_text") ||
+                    val isDirect = combo.contains("ask meta ai or search") ||
+                        (combo.contains("meta ai") && combo.contains("search")) ||
+                        combo.contains("search_src_text") ||
                         combo.contains("menuitem_search") || desc.equals("Search", ignoreCase = true) ||
-                        txt.equals("Search", ignoreCase = true) || combo.contains("my_search_bar")
+                        txt.equals("Search", ignoreCase = true) || hint.equals("Search", ignoreCase = true) ||
+                        combo.contains("my_search_bar")
                     if (isDirect) {
                         candidate = n
                         break
@@ -760,8 +790,13 @@ class XenoshAccessibilityService : AccessibilityService() {
             if (candidate == null) candidate = bestFallback
         }
 
-        val target = candidate ?: return false to "Search button not visible yet."
+        val target = candidate ?: run {
+            recordTrace("search_open: NOT FOUND in pkg=$activePkg")
+            return false to "Search button not visible yet."
+        }
+        val foundDesc = try { target.viewIdResourceName?.substringAfterLast("/") ?: target.className?.toString()?.substringAfterLast(".") ?: "node" } catch (_: Exception) { "node" }
         if (performClickUpTree(target)) {
+            recordTrace("search_open: CLICK $foundDesc pkg=$activePkg")
             return true to "Opened Search bar"
         }
         val rect = Rect()
@@ -769,12 +804,75 @@ class XenoshAccessibilityService : AccessibilityService() {
             target.getBoundsInScreen(rect)
             if (rect.width() > 2 && rect.height() > 2) {
                 val ok = dispatchTapGesture(rect.exactCenterX(), rect.exactCenterY(), 80L)
+                recordTrace("search_open: GESTURE $foundDesc (${rect.centerX()},${rect.centerY()}) ok=$ok")
                 ok to if (ok) "Tapped Search bar" else "Search tap gesture failed"
+            } else {
+                recordTrace("search_open: BAD BOUNDS $foundDesc")
+                false to "Search bar bounds invalid."
+            }
+        } catch (_: Exception) {
+            recordTrace("search_open: STALE $foundDesc")
+            false to "Search bar became stale."
+        }
+    }
+
+    /**
+     * Forces a real touch gesture on the exact center coordinates of the search trigger
+     * (handles custom WhatsApp/Compose/Meta AI search pills that swallow ACTION_CLICK).
+     */
+    fun forceTapSearchTriggerByGesture(targetPkg: String): Pair<Boolean, String> {
+        if (!_taskActive.get()) return false to "Blocked: no active task."
+        val root = findTargetWindowRoot() ?: return false to "Screen not ready."
+        val activePkg = root.packageName?.toString().orEmpty()
+        if (isSensitiveAppPackage(activePkg)) return false to "Blocked: sensitive app."
+
+        val pkgsToCheck = linkedSetOf(activePkg, targetPkg, "com.whatsapp", "com.whatsapp.w4b").filter { it.isNotBlank() }
+        var target: AccessibilityNodeInfo? = null
+        outer@ for (p in pkgsToCheck) {
+            for (id in listOf("my_search_bar", "menuitem_search", "search_bar", "search_container", "search_src_text", "action_search")) {
+                val found = try { root.findAccessibilityNodeInfosByViewId("$p:id/$id") } catch (_: Exception) { null }
+                val vis = found?.firstOrNull { try { it.isVisibleToUser } catch (_: Exception) { false } }
+                if (vis != null) {
+                    target = vis
+                    break@outer
+                }
+            }
+        }
+        if (target == null) {
+            val queue = ArrayDeque<AccessibilityNodeInfo>()
+            queue.add(root)
+            var visited = 0
+            while (queue.isNotEmpty() && visited < 650) {
+                val n = queue.removeFirst()
+                visited++
+                val visible = try { n.isVisibleToUser } catch (_: Exception) { false }
+                if (!visible) continue
+                val c = "${try { n.text?.toString().orEmpty() } catch (_: Exception) { "" }} ${getNodeHint(n)} ${try { n.contentDescription?.toString().orEmpty() } catch (_: Exception) { "" }} ${try { n.viewIdResourceName?.substringAfterLast("/").orEmpty() } catch (_: Exception) { "" }}".lowercase()
+                if (!c.contains("clear") && !c.contains("back") && !c.contains("voice") &&
+                    ((c.contains("ask meta ai") && c.contains("search")) || c.contains("search_bar") || c.contains("menuitem_search") || c.contains("search whatsapp") || c.contains("search or start") || c.trim() == "search")
+                ) {
+                    target = n
+                    break
+                }
+                val cc = try { n.childCount } catch (_: Exception) { 0 }
+                for (i in 0 until cc) {
+                    try { n.getChild(i) } catch (_: Exception) { null }?.let { queue.add(it) }
+                }
+            }
+        }
+        val hit = target ?: return false to "Search bar not found for gesture tap."
+        val rect = Rect()
+        return try {
+            hit.getBoundsInScreen(rect)
+            if (rect.width() > 2 && rect.height() > 2) {
+                val ok = dispatchTapGesture(rect.exactCenterX(), rect.exactCenterY(), 85L)
+                recordTrace("search_gesture: (${rect.centerX()},${rect.centerY()}) ok=$ok")
+                ok to if (ok) "Tapped Search bar" else "Gesture tap failed"
             } else {
                 false to "Search bar bounds invalid."
             }
         } catch (_: Exception) {
-            false to "Search bar became stale."
+            false to "Search bar stale."
         }
     }
 
@@ -837,14 +935,15 @@ class XenoshAccessibilityService : AccessibilityService() {
                 val edit = try { n.isEditable } catch (_: Exception) { false }
                 if (edit && !n.isPassword) {
                     val txt = try { n.text?.toString().orEmpty() } catch (_: Exception) { "" }
+                    val hint = getNodeHint(n)
                     val desc = try { n.contentDescription?.toString().orEmpty() } catch (_: Exception) { "" }
                     val rid = try { n.viewIdResourceName?.substringAfterLast("/").orEmpty() } catch (_: Exception) { "" }
-                    val combo = "$txt $desc $rid".lowercase()
+                    val combo = "$txt $hint $desc $rid".lowercase()
                     if (!isSensitiveNode(n, rid, desc) &&
                         !combo.contains("type a message") &&
                         rid != "entry"
                     ) {
-                        if (combo.contains("search") || combo.contains("find") || combo.contains("query") || combo.contains("ask meta ai")) {
+                        if (combo.contains("search") || combo.contains("find") || combo.contains("query") || combo.contains("meta ai")) {
                             target = n
                             break
                         } else if (anyEditable == null) {
@@ -974,10 +1073,11 @@ class XenoshAccessibilityService : AccessibilityService() {
             if (visible && edit && !n.isPassword) {
                 val rid = try { n.viewIdResourceName?.substringAfterLast("/").orEmpty() } catch (_: Exception) { "" }
                 val txt = try { n.text?.toString().orEmpty() } catch (_: Exception) { "" }
+                val hint = getNodeHint(n)
                 val desc = try { n.contentDescription?.toString().orEmpty() } catch (_: Exception) { "" }
-                val c = "$txt $desc $rid".lowercase()
+                val c = "$txt $hint $desc $rid".lowercase()
                 if (!c.contains("type a message") && rid != "entry" &&
-                    (c.contains("search") || c.contains("find") || c.contains("query") || c.contains("ask meta ai"))
+                    (c.contains("search") || c.contains("find") || c.contains("query") || c.contains("meta ai"))
                 ) {
                     return true
                 }
