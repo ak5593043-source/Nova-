@@ -11,11 +11,13 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
@@ -51,8 +53,8 @@ class XenoshAccessibilityService : AccessibilityService() {
         fun isServiceEnabled(): Boolean = instance != null
         fun isTaskActive(): Boolean = _taskActive.get()
 
-        private const val MAX_NODES = 80
-        private const val MAX_DEPTH = 16
+        private const val MAX_NODES = 160
+        private const val MAX_DEPTH = 24
         private const val MAX_TEXT_LEN = 90
 
         private val SENSITIVE_FIELD_REGEX =
@@ -71,6 +73,10 @@ class XenoshAccessibilityService : AccessibilityService() {
     }
 
     private val nodeRefMap = ConcurrentHashMap<Int, AccessibilityNodeInfo>()
+    private var floatingOverlay: AgentFloatingOverlay? = null
+    private val agentOverlayListener: (JSONObject) -> Unit = { payload ->
+        floatingOverlay?.update(payload)
+    }
 
     fun setTaskActive(active: Boolean) {
         _taskActive.set(active)
@@ -94,14 +100,55 @@ class XenoshAccessibilityService : AccessibilityService() {
         _taskActive.set(false)
         instance = this
         _connectedFlow.value = true
+        floatingOverlay = AgentFloatingOverlay(this)
+        DeviceAgentController.addListener(agentOverlayListener)
     }
+
+    @Volatile
+    var lastUiEventAtMs: Long = 0L
+        private set
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         // Zero hidden background monitoring: ignore ALL events when no explicit user task is active!
         if (!_taskActive.get()) return
-        val pkg = event?.packageName?.toString()?.trim().orEmpty()
+        val type = event?.eventType ?: return
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+            type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
+            type == AccessibilityEvent.TYPE_VIEW_CLICKED ||
+            type == AccessibilityEvent.TYPE_VIEW_FOCUSED
+        ) {
+            lastUiEventAtMs = SystemClock.uptimeMillis()
+        }
+        val pkg = event.packageName?.toString()?.trim().orEmpty()
         if (pkg.isNotEmpty() && pkg != packageName && !isSensitiveAppPackage(pkg)) {
             lastPackageName = pkg
+        }
+    }
+
+    /**
+     * Event-driven UI settle wait: returns as soon as the UI stops changing for settleDebounceMs
+     * after a real AccessibilityEvent fires, cutting blind fixed sleeps down dramatically.
+     */
+    suspend fun awaitUiSettle(
+        previousEventMs: Long,
+        minWaitMs: Long = 160L,
+        maxWaitMs: Long = 1400L,
+        settleDebounceMs: Long = 110L
+    ) {
+        val started = SystemClock.uptimeMillis()
+        var sawChange = false
+        while (true) {
+            val now = SystemClock.uptimeMillis()
+            val elapsed = now - started
+            if (elapsed >= maxWaitMs) return
+            val lastEv = lastUiEventAtMs
+            if (lastEv > previousEventMs) {
+                sawChange = true
+            }
+            if (sawChange && elapsed >= minWaitMs && (now - lastEv) >= settleDebounceMs) {
+                return
+            }
+            delay(55L)
         }
     }
 
@@ -112,6 +159,9 @@ class XenoshAccessibilityService : AccessibilityService() {
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
+        DeviceAgentController.removeListener(agentOverlayListener)
+        floatingOverlay?.hide()
+        floatingOverlay = null
         setTaskActive(false)
         instance = null
         _connectedFlow.value = false
@@ -119,6 +169,9 @@ class XenoshAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        DeviceAgentController.removeListener(agentOverlayListener)
+        floatingOverlay?.hide()
+        floatingOverlay = null
         setTaskActive(false)
         instance = null
         _connectedFlow.value = false
@@ -605,6 +658,337 @@ class XenoshAccessibilityService : AccessibilityService() {
         nodeRefMap.values.firstOrNull {
             try { it.isScrollable && it.isVisibleToUser } catch (_: Exception) { false }
         }
+
+    /**
+     * Uncapped native Android ViewId + BFS finder for opening Search inside WhatsApp /
+     * WhatsApp Business / Instagram / YouTube / Telegram / Spotify even on deep Android 16 trees.
+     */
+    fun findAndTapSearchTrigger(targetPkg: String): Pair<Boolean, String> {
+        if (!_taskActive.get()) return false to "Blocked: no active user-requested task."
+        if (isDeviceLocked()) return false to "Blocked: unlock your device first."
+        val root = findTargetWindowRoot() ?: return false to "Target app screen not ready yet."
+        val activePkg = root.packageName?.toString().orEmpty()
+        if (isSensitiveAppPackage(activePkg)) return false to "Blocked: sensitive app."
+
+        val pkgsToCheck = linkedSetOf(activePkg, targetPkg, "com.whatsapp", "com.whatsapp.w4b")
+            .filter { it.isNotBlank() }
+        val viewIds = listOf(
+            "menuitem_search",
+            "my_search_bar",
+            "search_bar",
+            "search_container",
+            "search_layout",
+            "search_button",
+            "search_icon",
+            "action_search",
+            "menu_item_search",
+            "search_tab",
+            "fab_search",
+            "toolbar_search",
+            "search_input",
+            "home_search_box",
+            "search_src_text"
+        )
+
+        var candidate: AccessibilityNodeInfo? = null
+        outer@ for (p in pkgsToCheck) {
+            for (id in viewIds) {
+                val found = try {
+                    root.findAccessibilityNodeInfosByViewId("$p:id/$id")
+                } catch (_: Exception) {
+                    null
+                }
+                if (!found.isNullOrEmpty()) {
+                    for (n in found) {
+                        val visible = try { n.isVisibleToUser } catch (_: Exception) { false }
+                        if (visible) {
+                            candidate = n
+                            break@outer
+                        }
+                    }
+                }
+            }
+        }
+
+        // Full uncapped BFS fallback matching text/desc/resId (never drops after 80 nodes!)
+        if (candidate == null) {
+            val queue = ArrayDeque<AccessibilityNodeInfo>()
+            queue.add(root)
+            var visited = 0
+            var bestFallback: AccessibilityNodeInfo? = null
+            while (queue.isNotEmpty() && visited < 650) {
+                val n = queue.removeFirst()
+                visited++
+                val visible = try { n.isVisibleToUser } catch (_: Exception) { false }
+                if (!visible) continue
+                val txt = try { n.text?.toString().orEmpty() } catch (_: Exception) { "" }
+                val desc = try { n.contentDescription?.toString().orEmpty() } catch (_: Exception) { "" }
+                val rid = try { n.viewIdResourceName?.substringAfterLast("/").orEmpty() } catch (_: Exception) { "" }
+                val combo = "$txt $desc $rid".lowercase()
+                if (!combo.contains("clear") && !combo.contains("back") && !combo.contains("voice") &&
+                    !combo.contains("message") && !combo.contains("camera") &&
+                    (combo.contains("ask meta ai or search") ||
+                        combo.contains("search or start") ||
+                        combo.contains("search whatsapp") ||
+                        combo.contains("search chats") ||
+                        combo.contains("search contacts") ||
+                        combo.contains("menuitem_search") ||
+                        combo.contains("my_search_bar") ||
+                        combo.contains("search_bar") ||
+                        combo.contains("search_src_text") ||
+                        desc.equals("Search", ignoreCase = true) ||
+                        txt.equals("Search", ignoreCase = true) ||
+                        txt.equals("Search…", ignoreCase = true) ||
+                        combo.contains("खोजें") ||
+                        combo.contains("सर्च"))
+                ) {
+                    val isDirect = combo.contains("ask meta ai") || combo.contains("search_src_text") ||
+                        combo.contains("menuitem_search") || desc.equals("Search", ignoreCase = true) ||
+                        txt.equals("Search", ignoreCase = true) || combo.contains("my_search_bar")
+                    if (isDirect) {
+                        candidate = n
+                        break
+                    } else if (bestFallback == null) {
+                        bestFallback = n
+                    }
+                }
+                val cc = try { n.childCount } catch (_: Exception) { 0 }
+                for (i in 0 until cc) {
+                    try { n.getChild(i) } catch (_: Exception) { null }?.let { queue.add(it) }
+                }
+            }
+            if (candidate == null) candidate = bestFallback
+        }
+
+        val target = candidate ?: return false to "Search button not visible yet."
+        if (performClickUpTree(target)) {
+            return true to "Opened Search bar"
+        }
+        val rect = Rect()
+        return try {
+            target.getBoundsInScreen(rect)
+            if (rect.width() > 2 && rect.height() > 2) {
+                val ok = dispatchTapGesture(rect.exactCenterX(), rect.exactCenterY(), 80L)
+                ok to if (ok) "Tapped Search bar" else "Search tap gesture failed"
+            } else {
+                false to "Search bar bounds invalid."
+            }
+        } catch (_: Exception) {
+            false to "Search bar became stale."
+        }
+    }
+
+    /**
+     * Uncapped native Android finder for any visible search EditText (WhatsApp search_src_text,
+     * Instagram/YouTube/Telegram search inputs) with ACTION_SET_TEXT + clipboard PASTE fallback + IME submit.
+     */
+    fun findAndTypeIntoSearchInput(targetPkg: String, query: String): Pair<Boolean, String> {
+        if (!_taskActive.get()) return false to "Blocked: no active user-requested task."
+        if (isDeviceLocked()) return false to "Blocked: unlock your device first."
+        val root = findTargetWindowRoot() ?: return false to "Target app screen not ready yet."
+        val activePkg = root.packageName?.toString().orEmpty()
+        if (isSensitiveAppPackage(activePkg)) return false to "Blocked: sensitive app."
+
+        val pkgsToCheck = linkedSetOf(activePkg, targetPkg, "com.whatsapp", "com.whatsapp.w4b")
+            .filter { it.isNotBlank() }
+        val inputIds = listOf(
+            "search_src_text",
+            "search_input",
+            "search_bar_text",
+            "search_edit_text",
+            "action_bar_search_edit_text",
+            "query_edit_text",
+            "search_box",
+            "search_input_text"
+        )
+
+        var target: AccessibilityNodeInfo? = null
+        outer@ for (p in pkgsToCheck) {
+            for (id in inputIds) {
+                val found = try {
+                    root.findAccessibilityNodeInfosByViewId("$p:id/$id")
+                } catch (_: Exception) {
+                    null
+                }
+                if (!found.isNullOrEmpty()) {
+                    for (n in found) {
+                        val visible = try { n.isVisibleToUser } catch (_: Exception) { false }
+                        val edit = try { n.isEditable } catch (_: Exception) { false }
+                        if (visible && edit && !n.isPassword) {
+                            target = n
+                            break@outer
+                        }
+                    }
+                }
+            }
+        }
+
+        // Uncapped BFS fallback for ANY visible non-password, non-composer EditText
+        if (target == null) {
+            val queue = ArrayDeque<AccessibilityNodeInfo>()
+            queue.add(root)
+            var visited = 0
+            var anyEditable: AccessibilityNodeInfo? = null
+            while (queue.isNotEmpty() && visited < 650) {
+                val n = queue.removeFirst()
+                visited++
+                val visible = try { n.isVisibleToUser } catch (_: Exception) { false }
+                if (!visible) continue
+                val edit = try { n.isEditable } catch (_: Exception) { false }
+                if (edit && !n.isPassword) {
+                    val txt = try { n.text?.toString().orEmpty() } catch (_: Exception) { "" }
+                    val desc = try { n.contentDescription?.toString().orEmpty() } catch (_: Exception) { "" }
+                    val rid = try { n.viewIdResourceName?.substringAfterLast("/").orEmpty() } catch (_: Exception) { "" }
+                    val combo = "$txt $desc $rid".lowercase()
+                    if (!isSensitiveNode(n, rid, desc) &&
+                        !combo.contains("type a message") &&
+                        rid != "entry"
+                    ) {
+                        if (combo.contains("search") || combo.contains("find") || combo.contains("query") || combo.contains("ask meta ai")) {
+                            target = n
+                            break
+                        } else if (anyEditable == null) {
+                            anyEditable = n
+                        }
+                    }
+                }
+                val cc = try { n.childCount } catch (_: Exception) { 0 }
+                for (i in 0 until cc) {
+                    try { n.getChild(i) } catch (_: Exception) { null }?.let { queue.add(it) }
+                }
+            }
+            if (target == null) target = anyEditable
+        }
+
+        val input = target ?: return false to "Search input field not open yet."
+        return try {
+            input.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            input.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            val setArgs = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, query)
+            }
+            var ok = input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, setArgs)
+            if (!ok) {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                val previousClip = try { cm?.primaryClip } catch (_: Exception) { null }
+                try {
+                    cm?.setPrimaryClip(ClipData.newPlainText("Xenosh Search", query))
+                    input.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                    ok = input.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+                } finally {
+                    if (previousClip != null) {
+                        try { cm?.setPrimaryClip(previousClip) } catch (_: Exception) {}
+                    }
+                }
+            }
+            if (ok && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                try {
+                    input.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+                } catch (_: Exception) {}
+            }
+            ok to if (ok) "Typed \"$query\" into Search" else "Could not type into Search box"
+        } catch (_: Exception) {
+            false to "Search input changed while typing."
+        }
+    }
+
+    /**
+     * Checks uncapped active screen tree for a matching contact/result row (excluding the search input itself).
+     */
+    fun findMatchingResultNodeUncapped(query: String): AccessibilityNodeInfo? {
+        val root = findTargetWindowRoot() ?: return null
+        val qLower = query.trim().lowercase()
+        if (qLower.length < 2) return null
+        val firstToken = qLower.split(" ").firstOrNull { it.length >= 2 }.orEmpty()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var visited = 0
+        var partialMatch: AccessibilityNodeInfo? = null
+        while (queue.isNotEmpty() && visited < 650) {
+            val n = queue.removeFirst()
+            visited++
+            val visible = try { n.isVisibleToUser } catch (_: Exception) { false }
+            if (!visible) continue
+            val edit = try { n.isEditable } catch (_: Exception) { false }
+            val rid = try { n.viewIdResourceName?.substringAfterLast("/").orEmpty() } catch (_: Exception) { "" }
+            if (!edit && !rid.contains("search_src_text")) {
+                val txt = try { n.text?.toString().orEmpty() } catch (_: Exception) { "" }
+                val desc = try { n.contentDescription?.toString().orEmpty() } catch (_: Exception) { "" }
+                val combo = "$txt $desc".lowercase().trim()
+                if (combo.contains(qLower)) return n
+                if (partialMatch == null && firstToken.isNotEmpty() && combo.contains(firstToken) && combo.length <= 48) {
+                    partialMatch = n
+                }
+            }
+            val cc = try { n.childCount } catch (_: Exception) { 0 }
+            for (i in 0 until cc) {
+                try { n.getChild(i) } catch (_: Exception) { null }?.let { queue.add(it) }
+            }
+        }
+        return partialMatch
+    }
+
+    fun hasVisibleMatchOnScreen(query: String): Boolean = findMatchingResultNodeUncapped(query) != null
+
+    fun findAndTapMatchingResult(query: String): Pair<Boolean, String> {
+        if (!_taskActive.get()) return false to "Blocked: no active user-requested task."
+        val target = findMatchingResultNodeUncapped(query)
+            ?: return false to "No result matching \"$query\" found yet."
+        if (performClickUpTree(target)) {
+            return true to "Opened \"$query\""
+        }
+        val rect = Rect()
+        return try {
+            target.getBoundsInScreen(rect)
+            if (rect.width() > 2 && rect.height() > 2) {
+                val ok = dispatchTapGesture(rect.exactCenterX(), rect.exactCenterY(), 80L)
+                ok to if (ok) "Tapped \"$query\"" else "Could not tap \"$query\""
+            } else {
+                false to "Result bounds invalid."
+            }
+        } catch (_: Exception) {
+            false to "Result became stale."
+        }
+    }
+
+    fun hasOpenSearchInput(targetPkg: String): Boolean {
+        val root = findTargetWindowRoot() ?: return false
+        val activePkg = root.packageName?.toString().orEmpty()
+        val pkgsToCheck = linkedSetOf(activePkg, targetPkg, "com.whatsapp", "com.whatsapp.w4b").filter { it.isNotBlank() }
+        for (p in pkgsToCheck) {
+            for (id in listOf("search_src_text", "search_input", "search_edit_text", "action_bar_search_edit_text")) {
+                val found = try { root.findAccessibilityNodeInfosByViewId("$p:id/$id") } catch (_: Exception) { null }
+                if (!found.isNullOrEmpty() && found.any { try { it.isVisibleToUser && it.isEditable } catch (_: Exception) { false } }) {
+                    return true
+                }
+            }
+        }
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < 400) {
+            val n = queue.removeFirst()
+            visited++
+            val visible = try { n.isVisibleToUser } catch (_: Exception) { false }
+            val edit = try { n.isEditable } catch (_: Exception) { false }
+            if (visible && edit && !n.isPassword) {
+                val rid = try { n.viewIdResourceName?.substringAfterLast("/").orEmpty() } catch (_: Exception) { "" }
+                val txt = try { n.text?.toString().orEmpty() } catch (_: Exception) { "" }
+                val desc = try { n.contentDescription?.toString().orEmpty() } catch (_: Exception) { "" }
+                val c = "$txt $desc $rid".lowercase()
+                if (!c.contains("type a message") && rid != "entry" &&
+                    (c.contains("search") || c.contains("find") || c.contains("query") || c.contains("ask meta ai"))
+                ) {
+                    return true
+                }
+            }
+            val cc = try { n.childCount } catch (_: Exception) { 0 }
+            for (i in 0 until cc) {
+                try { n.getChild(i) } catch (_: Exception) { null }?.let { queue.add(it) }
+            }
+        }
+        return false
+    }
 
     private fun dispatchTapGesture(x: Float, y: Float, durationMs: Long): Boolean {
         return try {

@@ -546,26 +546,15 @@ export function useSpeech(options?: {
               text: clean,
             };
           }
-          // Never silently substitute a fake/warped robotic device voice!
           setSpeechError(
-            data?.reason === 'missing_key'
-              ? 'Add ELEVENLABS_API_KEY in Settings > Secrets to enable real ElevenLabs voices.'
-              : data?.reason === 'invalid_key'
-                ? 'Invalid ELEVENLABS_API_KEY. Please update it in Settings > Secrets.'
-                : data?.reason === 'quota_exceeded'
-                  ? 'ElevenLabs character credits finished on this API key.'
-                  : data?.reason === 'voice_not_found'
-                    ? 'Voice not found on your ElevenLabs account. Tap Refresh Voices in Settings.'
-                    : data?.reason === 'rate_limited'
-                      ? 'ElevenLabs voice is busy briefly. Tap Play again.'
-                      : data?.message || 'ElevenLabs studio voice temporarily unavailable.'
+            data?.message || 'Voice temporarily unavailable. Please try again.'
           );
           return { kind: 'skip' };
         }
-        setSpeechError('ElevenLabs voice connection failed. Please try again.');
+        setSpeechError('Voice connection failed. Please try again.');
       } catch {
         if (gen !== speechGenRef.current) return { kind: 'skip' };
-        setSpeechError('ElevenLabs voice timed out. Please try again.');
+        setSpeechError('Voice request timed out. Please try again.');
       } finally {
         clearTimeout(timer);
         abortControllersRef.current.delete(ctrl);
@@ -624,7 +613,14 @@ export function useSpeech(options?: {
           if (prepared.kind === 'skip') continue;
 
           if (prepared.kind === 'audio' && audioRef.current) {
-            // Defensively silence any lingering Android/browser TTS before playing Gemini WAV
+            // Strict half-duplex turn-taking: always silence mic BEFORE speaking so assistant never talks over user
+            if (isListeningRef.current) {
+              captureCancelledRef.current = true;
+              setIsListening(false);
+              isListeningRef.current = false;
+              teardownMic();
+            }
+            // Defensively silence any lingering Android/browser TTS before playing audio
             try {
               (window as any).NovaAndroidBridge?.stopOfflineSpeech?.();
             } catch {}
@@ -687,7 +683,7 @@ export function useSpeech(options?: {
         }
       }
     },
-    [fetchNeuralChunk, releaseBlobUrl, schedulePrefetch]
+    [fetchNeuralChunk, releaseBlobUrl, schedulePrefetch, teardownMic]
   );
 
   const beginSpeechStream = useCallback(
@@ -1115,13 +1111,13 @@ export function useSpeech(options?: {
             const threshold = Math.max(0.0065, Math.min(0.026, noiseFloorRef.current * 2.2));
             if (rms > threshold) {
               speechFramesRef.current += 1;
-              if (speechFramesRef.current >= 3) speechDetectedRef.current = true;
+              if (speechFramesRef.current >= 4) speechDetectedRef.current = true;
               lastSpeechAtRef.current = now;
             } else if (!speechDetectedRef.current) {
               speechFramesRef.current = Math.max(0, speechFramesRef.current - 1);
               noiseFloorRef.current = noiseFloorRef.current * 0.94 + rms * 0.06;
               if (elapsed >= 20000) captureStartedAtRef.current = now;
-            } else if (now - lastSpeechAtRef.current >= 1300) {
+            } else if (now - lastSpeechAtRef.current >= 1450) {
               stopListening();
             }
           }, 40);

@@ -15,6 +15,7 @@ import {
   DEFAULT_GIRL_ELEVENLABS_ID,
   DEFAULT_BOY_ELEVENLABS_ID,
 } from './neuralTtsService.ts';
+import { pickEdgeNeuralVoice, buildEdgeEmotionProsody } from './edgeTtsService.ts';
 import {
   setUserProviderKey,
   getUserProviderKey,
@@ -127,4 +128,19 @@ test('Encrypted key vault stores, masks, scrubs, and removes provider keys per a
   assert.equal(scrubSecretsFromText(`Error with ${fakeKey}`, 'user:test_vault').includes(fakeKey), false);
   assert.equal(removeUserProviderKey('groq', 'user:test_vault'), true);
   assert.equal(getUserProviderKey('groq', 'user:test_vault'), null);
+});
+
+test('Edge Neural free voice fallback selects natural Hindi/Hinglish/English voices with emotion prosody', () => {
+  assert.equal(pickEdgeNeuralVoice('female', 'hi'), 'hi-IN-SwaraNeural');
+  assert.equal(pickEdgeNeuralVoice('male', 'hi'), 'hi-IN-MadhurNeural');
+  assert.equal(pickEdgeNeuralVoice('female', 'hinglish'), 'en-IN-NeerjaExpressiveNeural');
+  assert.equal(pickEdgeNeuralVoice('male', 'en'), 'en-US-AndrewMultilingualNeural');
+
+  const excited = buildEdgeEmotionProsody('excited', 'nova-expressive');
+  assert.equal(excited.rate, '+8%');
+  assert.ok(parseInt(excited.pitch, 10) > 10);
+
+  const calm = buildEdgeEmotionProsody('empathetic', 'nova-calm');
+  assert.ok(parseInt(calm.rate, 10) < 0);
+  assert.ok(parseInt(calm.pitch, 10) < 0);
 });

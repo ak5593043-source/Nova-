@@ -86,6 +86,7 @@ import {
   fetchElevenLabsAccountVoices,
   synthesizeNovaSpeech,
 } from './src/server/neuralTtsService.ts';
+import { synthesizeEdgeNeuralSpeech } from './src/server/edgeTtsService.ts';
 import { runDailyToolsForQuery } from './src/server/dailyTools.ts';
 import {
   generatePdfBuffer,
@@ -956,12 +957,14 @@ interface CachedTtsEntry {
   format: string;
   voice: string;
   gender: 'male' | 'female';
-  provider: 'elevenlabs';
+  provider: 'elevenlabs' | 'edge-neural';
   model: string;
   engineVoice: string;
   detectedLanguage: string;
   cachedAt: number;
 }
+
+let elevenLabsCooldownUntilMs = 0;
 
 const TTS_AUDIO_CACHE = new Map<string, CachedTtsEntry>();
 const TTS_CACHE_MAX_ENTRIES = 200;
@@ -1035,6 +1038,7 @@ app.get('/api/tts/voices', async (req: Request, res: Response) => {
 app.post('/api/tts/clear-cache', (_req: Request, res: Response) => {
   const clearedEntries = TTS_AUDIO_CACHE.size;
   TTS_AUDIO_CACHE.clear();
+  elevenLabsCooldownUntilMs = 0;
   clearTtsModelCooldowns();
   res.json({ success: true, clearedEntries });
 });
@@ -1090,7 +1094,7 @@ app.post('/api/tts', async (req: Request, res: Response) => {
     const toneStr = typeof voiceTone === 'string' ? voiceTone : 'nova-studio';
     const cacheKey =
       cleanedText.length <= 1200
-        ? `v14_el_emo|${preset.voiceId}|${resolvedModelReq}|${toneStr}|${detectedEmotion}|${cleanedText}`
+        ? `v15_hybrid_emo|${preset.voiceId}|${resolvedModelReq}|${toneStr}|${detectedEmotion}|${cleanedText}`
         : null;
 
     if (cacheKey) {
@@ -1119,32 +1123,61 @@ app.post('/api/tts', async (req: Request, res: Response) => {
 
     const buffers: Buffer[] = [];
     let resolvedFormat: 'audio/mpeg' = 'audio/mpeg';
-    let resolvedProvider: 'elevenlabs' = 'elevenlabs';
+    let resolvedProvider: 'elevenlabs' | 'edge-neural' = 'elevenlabs';
     let resolvedModel: string = resolvedModelReq;
     let resolvedEngineVoice = preset.engineVoice;
     let resolvedLabel = `Xenosh · ${preset.name}`;
+    let useEdgeOnly = !hasElevenLabsKey() || Date.now() < elevenLabsCooldownUntilMs;
 
     for (const chunk of chunks) {
-      const synth = await synthesizeNovaSpeech({
+      if (!useEdgeOnly) {
+        const el = await synthesizeNovaSpeech({
+          text: chunk,
+          preset,
+          voiceTone: toneStr,
+          modelId: resolvedModelReq,
+          emotion: detectedEmotion,
+        });
+        if (el.ok) {
+          resolvedFormat = el.format;
+          resolvedProvider = el.provider;
+          resolvedModel = el.model;
+          resolvedEngineVoice = el.engineVoice;
+          resolvedLabel = `Xenosh · ${el.displayLabel}`;
+          buffers.push(el.audio);
+          continue;
+        }
+        // Circuit-breaker: if ElevenLabs key/quota/rate/free-plan library voice blocks playback,
+        // stop retrying it for a few minutes and switch instantly to free expressive Edge Neural TTS.
+        if (el.code === 'missing_key' || el.code === 'invalid_key' || el.code === 'quota_exceeded') {
+          elevenLabsCooldownUntilMs = Date.now() + 10 * 60 * 1000;
+        } else if (el.code === 'rate_limited') {
+          elevenLabsCooldownUntilMs = Date.now() + 2 * 60 * 1000;
+        } else if (/paid|free_users|library/i.test(el.message || '')) {
+          elevenLabsCooldownUntilMs = Date.now() + 5 * 60 * 1000;
+        }
+        useEdgeOnly = true;
+      }
+
+      const edge = await synthesizeEdgeNeuralSpeech({
         text: chunk,
-        preset,
-        voiceTone: toneStr,
-        modelId: resolvedModelReq,
+        gender,
         emotion: detectedEmotion,
+        voiceTone: toneStr,
       });
-      if (!synth.ok) {
+      if (!edge.ok) {
         return res.json({
           success: false,
-          reason: synth.code || 'tts_unavailable',
-          message: synth.message,
+          reason: 'tts_unavailable',
+          message: edge.message || 'Voice temporarily unavailable.',
         });
       }
-      resolvedFormat = synth.format;
-      resolvedProvider = synth.provider;
-      resolvedModel = synth.model;
-      resolvedEngineVoice = synth.engineVoice;
-      resolvedLabel = `Xenosh · ${synth.displayLabel}`;
-      buffers.push(synth.audio);
+      resolvedFormat = edge.format;
+      resolvedProvider = edge.provider;
+      resolvedModel = edge.model;
+      resolvedEngineVoice = edge.engineVoice;
+      resolvedLabel = `Xenosh · ${edge.displayLabel}`;
+      buffers.push(edge.audio);
     }
 
     const merged = buffers.length === 1 ? buffers[0] : Buffer.concat(buffers);
@@ -1179,7 +1212,7 @@ app.post('/api/tts', async (req: Request, res: Response) => {
     return res.json({
       success: false,
       reason: 'upstream_error',
-      message: 'ElevenLabs voice temporarily unavailable. Please try again.',
+      message: 'Voice temporarily unavailable. Please try again.',
     });
   }
 });
@@ -1204,7 +1237,7 @@ app.post('/api/agent/step', async (req: Request, res: Response) => {
   const sanitizedScreen = sanitizeScreenState(screenState || {});
   const sanitizedHistory: AgentHistoryEntry[] = Array.isArray(history)
     ? history
-        .slice(-10)
+        .slice(-16)
         .filter((h: any) => h && typeof h === 'object' && typeof h.tool === 'string')
         .map((h: any, idx: number) => ({
           step: Number.isInteger(h.step) ? h.step : idx + 1,
@@ -1214,7 +1247,7 @@ app.post('/api/agent/step', async (req: Request, res: Response) => {
           verified: Boolean(h.verified),
         }))
     : [];
-  const safeStepNumber = Math.max(1, Math.min(20, Number(stepNumber) || 1));
+  const safeStepNumber = Math.max(1, Math.min(500, Number(stepNumber) || 1));
 
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache, no-transform');

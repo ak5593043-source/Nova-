@@ -10,6 +10,7 @@
 -keep class com.nova.pro.assistant.NovaReminderReceiver { *; }
 -keep class com.nova.pro.assistant.AgentStopReceiver { *; }
 -keep class com.nova.pro.assistant.AgentNotificationHelper { *; }
+-keep class com.nova.pro.assistant.AgentFloatingOverlay { *; }
 -keep class com.nova.pro.assistant.AssistOverlayActivity { *; }
 -keep class com.nova.pro.assistant.AssistAuroraView { *; }
 -keep class com.nova.pro.assistant.GeminiPillBorderLayout { *; }

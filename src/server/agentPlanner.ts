@@ -632,7 +632,7 @@ export async function planAgentStepStream(params: {
 
   const prompt = [
     `USER GOAL: ${goal}`,
-    `STEP NUMBER: ${stepNumber} / 12`,
+    `STEP NUMBER: ${stepNumber} (continuous — keep executing until the full goal is verified complete; never stop after step 1)`,
     compactHistory.length > 0
       ? `PREVIOUS STEPS:\n${JSON.stringify(compactHistory)}`
       : 'PREVIOUS STEPS: none',

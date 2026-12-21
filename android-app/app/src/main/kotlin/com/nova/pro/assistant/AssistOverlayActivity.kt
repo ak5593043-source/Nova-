@@ -1350,6 +1350,10 @@ class AssistOverlayActivity : AppCompatActivity() {
             scheduleAutoListen(280L)
             return
         }
+        // Strict half-duplex turn-taking: always stop mic BEFORE preparing or speaking TTS
+        // so the assistant never talks over the user or captures its own speaker echo.
+        clearPendingAutoListen()
+        cancelListening()
         stopSpeaking()
         val seq = ++ttsPlaybackSeq
         isSpeaking = true
@@ -1493,7 +1497,7 @@ class AssistOverlayActivity : AppCompatActivity() {
                 releaseTtsPlayer()
                 isSpeaking = false
                 if (!isClosing && !hasLaunchedExternalApp) {
-                    scheduleAutoListen(240L)
+                    scheduleAutoListen(360L)
                 }
             }
             player.setOnErrorListener { _, _, _ ->
@@ -1501,7 +1505,7 @@ class AssistOverlayActivity : AppCompatActivity() {
                 releaseTtsPlayer()
                 isSpeaking = false
                 if (!isClosing && !hasLaunchedExternalApp) {
-                    scheduleAutoListen(280L)
+                    scheduleAutoListen(380L)
                 }
                 true
             }
@@ -1510,7 +1514,7 @@ class AssistOverlayActivity : AppCompatActivity() {
             releaseTtsPlayer()
             isSpeaking = false
             if (!isClosing && !hasLaunchedExternalApp) {
-                scheduleAutoListen(280L)
+                scheduleAutoListen(380L)
             }
         }
     }
@@ -1669,7 +1673,7 @@ class AssistOverlayActivity : AppCompatActivity() {
                 val now = System.currentTimeMillis()
                 val elapsed = now - recordStartedAtMs
                 // Adaptive background noise tracking during initial silence
-                if (speechEnergyFrames < 3 && elapsed > 200L) {
+                if (speechEnergyFrames < 4 && elapsed > 200L) {
                     noiseFloorAmp = noiseFloorAmp * 0.85 + amp * 0.15
                 }
                 val threshold = maxOf(1050.0, noiseFloorAmp * 2.55)
@@ -1679,13 +1683,13 @@ class AssistOverlayActivity : AppCompatActivity() {
                     silentRetryCount = 0
                 }
 
-                // Auto-finish after 1.15s of silence once real speech was heard
-                if (speechEnergyFrames >= 3 && (now - lastSpeechDetectedAtMs) >= 1150L) {
+                // Wait until user actually finishes speaking (1.45s natural quiet after sustained speech)
+                if (speechEnergyFrames >= 4 && (now - lastSpeechDetectedAtMs) >= 1450L) {
                     finishRecordingAndTranscribe(sessionId)
                     return
                 }
-                // Timeout gently on prolonged silence (7.5s)
-                if (speechEnergyFrames < 3 && elapsed >= 7500L) {
+                // Timeout gently on prolonged silence (8.0s)
+                if (speechEnergyFrames < 4 && elapsed >= 8000L) {
                     cancelListening()
                     if (silentRetryCount < 3) {
                         silentRetryCount++

@@ -635,10 +635,16 @@ function parseSinglePhoneCommand(rawText: string, now = new Date()): ParsedPhone
   }
 
   // 10f. Google / Chrome web search ("Google par Virat Kohli search karo", "Chrome kholo aur weather search karo")
+  const mentionsExplicitWeb = /\b(google|chrome|browser|web|internet)\b|गूगल|क्रोम|इंटरनेट/i.test(lower);
+  const mentionsOtherApp =
+    mentionsInstagram ||
+    /\b(whatsapp|watsep|watsapp|whats\s*app|telegram|youtube|maps|spotify|facebook|fb|snapchat|amazon|flipkart|swiggy|zomato|paytm|phonepe|gpay|settings|contacts|messages|gmail|calendar|gallery|play\s*store|discord|reddit|pinterest|linkedin|netflix|hotstar|jiocinema|meesho|myntra|blinkit|zepto|ola|uber|rapido)\b|व्हाट्सएप|व्हाट्सऐप|वाट्सऐप|टेलीग्राम|इंस्टाग्राम|यूट्यूब|मैप्स|स्पॉटिफाई|सेटिंग्स|फेसबुक|अमेज़न|फ्लिपकार्ट/i.test(
+      lower
+    );
   if (
-    (/\b(google|chrome|browser|web)\b|गूगल|क्रोम/i.test(lower) &&
+    (mentionsExplicitWeb &&
       /\b(search|find|dhundho|batao|dekho|kya\s*hai)\b|सर्च|ढूंढो/i.test(lower)) ||
-    (/\bsearch\s+(?:for\s+)?/i.test(lower) && !mentionsInstagram && !/\b(youtube|maps|spotify)\b/i.test(lower))
+    (/\bsearch\s+(?:for\s+)?/i.test(lower) && !mentionsOtherApp)
   ) {
     const q = text
       .replace(/\b(google|chrome|browser|web|open|kholo|khol|aur|phir|then|and|pe|par|mein|me|search|for|find|dhundho|dekho|karo|on)\b|गूगल|क्रोम|खोलो|सर्च|ढूंढो|पर|में|और/gi, ' ')
@@ -681,6 +687,20 @@ function parseSinglePhoneCommand(rawText: string, now = new Date()): ParsedPhone
   return null;
 }
 
+export function isMultiStepDeviceAgentCommand(rawText: string): boolean {
+  const text = String(rawText || '').trim();
+  if (!text || text.length < 6 || text.length > 500) return false;
+  const lower = text.toLowerCase();
+  const hasExplicitWeb = /\b(google|chrome|browser|web|internet)\b|गूगल|क्रोम|इंटरनेट/i.test(lower);
+  const hasNonWebApp =
+    /\b(whatsapp|watsep|watsapp|whats\s*app|instagram|insta|ig|telegram|youtube|spotify|facebook|fb|snapchat|amazon|flipkart|swiggy|zomato|paytm|phonepe|gpay|settings|contacts|messages|gmail|calendar|gallery|play\s*store|discord|reddit|pinterest|linkedin|netflix|hotstar|jiocinema|meesho|myntra|blinkit|zepto|ola|uber|rapido)\b|व्हाट्सएप|व्हाट्सऐप|वाट्सऐप|इंस्टाग्राम|टेलीग्राम|यूट्यूब|स्पॉटिफाई|सेटिंग्स|फेसबुक|अमेज़न|फ्लिपकार्ट/i.test(
+      lower
+    );
+  const hasMultiStepConnector = /\b(aur|and|then|phir|uske\s*baad|after\s+that|usme|usmein)\b|,|और|फिर/i.test(lower);
+  const hasInAppAction = /\b(search|find|dhundho|dhoondho|type|likho|tap|click|scroll|select|open\s+chat|chat\s+kholo|look\s+up|dekho|check|filter|go\s+to)\b|सर्च|ढूंढो|टाइप|लिखो|स्क्रॉल|क्लिक|देखो/i.test(lower);
+  return hasNonWebApp && !hasExplicitWeb && (hasInAppAction || hasMultiStepConnector) && hasInAppAction;
+}
+
 /**
  * Parses both single natural commands AND long multi-step chained commands
  * (e.g. "Instagram kholo aur rahul_sharma search karo aur usko hello message karo",
@@ -690,8 +710,22 @@ export function parsePhoneCommand(rawText: string, now = new Date()): ParsedPhon
   const text = String(rawText || '').trim();
   if (!text || text.length < 3 || text.length > 500) return null;
 
-  // 1. Try whole-sentence rich match first (keeps cohesive Instagram / YouTube / Maps / WhatsApp phrases intact!)
+  // 0. Do not hijack general non-web in-app multi-step automation commands (e.g. "WhatsApp kholo aur Suman Kumar search karo")
+  //    into a web search or open_app-only command; let DeviceAgentController run every step on screen.
   const whole = parseSinglePhoneCommand(text, now);
+  const hasDedicatedDeepLink =
+    whole &&
+    (whole.type === 'instagram_action' ||
+      whole.type === 'youtube_search' ||
+      whole.type === 'maps_search' ||
+      whole.type === 'spotify_search' ||
+      whole.type === 'telegram_chat' ||
+      whole.type === 'whatsapp');
+  if (!hasDedicatedDeepLink && isMultiStepDeviceAgentCommand(text)) {
+    return null;
+  }
+
+  // 1. Try whole-sentence rich match first (keeps cohesive Instagram / YouTube / Maps / WhatsApp phrases intact!)
   if (
     whole &&
     whole.type !== 'open_app' &&
@@ -731,6 +765,10 @@ export function parsePhoneCommand(rawText: string, now = new Date()): ParsedPhon
     let activeAppHint = '';
     for (const seg of segments) {
       let candidate = parseSinglePhoneCommand(seg, now);
+      if (candidate?.type === 'web_search' && activeAppHint && !/^(google|chrome)$/i.test(activeAppHint)) {
+        // Never let a follow-up in-app search segment after a non-web app become a Google web search.
+        candidate = null;
+      }
       if (!candidate && activeAppHint) {
         // Carry app context across steps ("Instagram kholo" -> "rahul search karo" -> "message karo hello")
         candidate = parseSinglePhoneCommand(`${activeAppHint} ${seg}`, now);

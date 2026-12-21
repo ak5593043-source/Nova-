@@ -49,8 +49,9 @@ object DeviceAgentController {
     @Volatile
     private var lastSnapshotJson: String = JSONObject().put("status", "idle").toString()
 
-    private const val MAX_STEPS = 12
     private const val MAX_SSE_RETRIES = 2
+    private const val MAX_CONSECUTIVE_STALLS = 4
+    private const val MAX_CONSECUTIVE_FAILURES = 3
 
     private val CLIENT_EXTERNAL_RISK_REGEX = Regex(
         "\\b(send|post|publish|comment|reply|share|repost|retweet|tweet|submit|pay|buy|order|purchase|checkout|transfer|send\\s*money|delete|uninstall|deactivate|remove\\s*account|upload|confirm\\s*order|place\\s*order|send\\s*message|send\\s*dm)\\b|भेज|पोस्ट|कमेंट|शेयर|पेमेंट|डिलीट|खरीद",
@@ -177,6 +178,7 @@ object DeviceAgentController {
         val plannedSteps = buildNamedTaskPlan(cleanGoal, searchSpec)
         val failedActionCounts = mutableMapOf<String, Int>()
         var consecutiveFailures = 0
+        var consecutiveNoChange = 0
         var lastObservedScreen = JSONObject().put("packageName", "unknown").put("nodeCount", 0)
         var failureReason = ""
 
@@ -191,6 +193,7 @@ object DeviceAgentController {
         activeJob = scope.launch {
             try {
                 var completed = false
+                var stepNum = 0
                 val targetPkg = searchSpec?.packageName.orEmpty()
                 markPlannedStep(plannedSteps, 0, "running")
                 emitState(
@@ -198,8 +201,10 @@ object DeviceAgentController {
                     stepsArray, plannedSteps, lastObservedScreen, failureReason
                 )
 
-                for (stepNum in 1..MAX_STEPS) {
-                    if (stoppedFlag.get() || !isActive) break
+                // Continuous unbounded loop: keeps going step after step until verified complete,
+                // blocked by a safety gate, paused/stopped by user, or genuinely stalled.
+                while (!stoppedFlag.get() && isActive) {
+                    stepNum++
                     awaitIfPaused()
                     if (stoppedFlag.get() || !isActive) break
 
@@ -243,7 +248,8 @@ object DeviceAgentController {
                         )
                     ) {
                         observeTries++
-                        delay(750L)
+                        val prevEv = observeSvc.lastUiEventAtMs
+                        observeSvc.awaitUiSettle(prevEv, minWaitMs = 180L, maxWaitMs = 650L, settleDebounceMs = 95L)
                         if (stoppedFlag.get() || !isActive) break
                         beforeState = observeSvc.captureCompactScreenState()
                     }
@@ -258,9 +264,9 @@ object DeviceAgentController {
                     }
                     val beforeFp = observeSvc.computeScreenFingerprint(beforeState)
 
-                    // 2. PLAN — check built-in reliable multi-step search fast-path FIRST,
+                    // 2. PLAN — check built-in reliable uncapped native multi-step search fast-path FIRST,
                     // then fall back seamlessly to Gemini /api/agent/step planner
-                    val localPlan = tryLocalMultiStepAction(searchSpec, beforeState, historyArray)
+                    val localPlan = tryLocalMultiStepAction(observeSvc, searchSpec, beforeState, historyArray)
                     val plan = if (localPlan != null) {
                         localPlan
                     } else {
@@ -312,7 +318,7 @@ object DeviceAgentController {
                     // Terminal planning tools — NEVER accept premature finish_task before verifying objective!
                     if (tool == "finish_task") {
                         val prematureReason = verifyObjectiveIncompleteReason(searchSpec, beforeState, historyArray)
-                        if (prematureReason != null && stepNum < MAX_STEPS) {
+                        if (prematureReason != null && consecutiveNoChange < MAX_CONSECUTIVE_STALLS) {
                             historyArray.put(JSONObject().apply {
                                 put("step", stepNum)
                                 put("tool", "finish_task_rejected")
@@ -331,7 +337,7 @@ object DeviceAgentController {
                                 lastObservedScreen,
                                 ""
                             )
-                            delay(500L)
+                            observeSvc.awaitUiSettle(observeSvc.lastUiEventAtMs, minWaitMs = 150L, maxWaitMs = 450L)
                             continue
                         }
                         val summary = args.optString("summary", "Task completed.")
@@ -459,8 +465,9 @@ object DeviceAgentController {
                         break
                     }
 
-                    // 3. ACT
-                    emitState("running", "act", cleanGoal, "Step $stepNum: $reasoning", stepsArray, plannedSteps)
+                    // 3. ACT (record event clock BEFORE action for reactive fast UI settle detection)
+                    val preActionEventMs = actSvc.lastUiEventAtMs
+                    emitState("running", "act", cleanGoal, "Step $stepNum: $reasoning", stepsArray, plannedSteps, lastObservedScreen, "")
                     AgentNotificationHelper.showActiveTask(
                         appCtx,
                         "Xenosh Agent · Step $stepNum",
@@ -468,35 +475,49 @@ object DeviceAgentController {
                     )
                     var (ok, detail) = executeTool(appCtx, actSvc, tool, args)
 
-                    // WhatsApp/Compose search bar focus retry: if typing into newly focused field fails once,
-                    // wait briefly for the real EditText to appear and retry with fresh node tree!
-                    if (!ok && tool == "type_text") {
-                        delay(550L)
+                    // Smart on-device recovery if search input needed one extra beat to open after tapping Search
+                    if (!ok && (tool == "direct_search_type" || tool == "type_text")) {
+                        actSvc.awaitUiSettle(preActionEventMs, minWaitMs = 220L, maxWaitMs = 680L)
                         val freshSvc = XenoshAccessibilityService.instance
                         if (freshSvc != null && !stoppedFlag.get()) {
-                            freshSvc.captureCompactScreenState()
-                            val retryArgs = JSONObject(args.toString()).apply { remove("node_id") }
-                            val retryRes = executeTool(appCtx, freshSvc, tool, retryArgs)
+                            val retryRes = if (tool == "direct_search_type") {
+                                val targetPkgRetry = args.optString("package_name", targetPkg)
+                                val qRetry = args.optString("text", searchSpec?.query.orEmpty())
+                                var res = freshSvc.findAndTypeIntoSearchInput(targetPkgRetry, qRetry)
+                                if (!res.first) {
+                                    // Try opening search trigger once more, settle reactively, then type!
+                                    val preRetryEv = freshSvc.lastUiEventAtMs
+                                    freshSvc.findAndTapSearchTrigger(targetPkgRetry)
+                                    freshSvc.awaitUiSettle(preRetryEv, minWaitMs = 240L, maxWaitMs = 850L)
+                                    res = freshSvc.findAndTypeIntoSearchInput(targetPkgRetry, qRetry)
+                                }
+                                res
+                            } else {
+                                freshSvc.captureCompactScreenState()
+                                val retryArgs = JSONObject(args.toString()).apply { remove("node_id") }
+                                executeTool(appCtx, freshSvc, tool, retryArgs)
+                            }
                             ok = retryRes.first
                             detail = retryRes.second
                         }
                     }
 
-                    // Brief settle delay for animations/transitions (longer for cold-start app launches like WhatsApp)
-                    val waitMs = when (tool) {
-                        "launch_app" -> 2100L
-                        "wait" -> args.optLong("ms", 750L).coerceIn(250L, 2500L)
-                        "type_text" -> 900L
-                        else -> 800L
+                    // Fast event-driven UI settle: moves straight to next step once UI stabilizes
+                    when (tool) {
+                        "launch_app" -> actSvc.awaitUiSettle(preActionEventMs, minWaitMs = 450L, maxWaitMs = 2800L, settleDebounceMs = 150L)
+                        "direct_search_open" -> actSvc.awaitUiSettle(preActionEventMs, minWaitMs = 220L, maxWaitMs = 1100L, settleDebounceMs = 110L)
+                        "direct_search_type" -> actSvc.awaitUiSettle(preActionEventMs, minWaitMs = 300L, maxWaitMs = 1200L, settleDebounceMs = 130L)
+                        "wait" -> delay(args.optLong("ms", 600L).coerceIn(200L, 2000L))
+                        "type_text" -> actSvc.awaitUiSettle(preActionEventMs, minWaitMs = 240L, maxWaitMs = 1000L, settleDebounceMs = 120L)
+                        else -> actSvc.awaitUiSettle(preActionEventMs, minWaitMs = 180L, maxWaitMs = 900L, settleDebounceMs = 105L)
                     }
-                    delay(waitMs)
 
                     awaitIfPaused()
                     if (stoppedFlag.get() || !isActive) break
 
                     // 4. VERIFY
                     val verifySvc = XenoshAccessibilityService.instance
-                    emitState("running", "verify", cleanGoal, "Step $stepNum: Verifying screen...", stepsArray, plannedSteps)
+                    emitState("running", "verify", cleanGoal, "Step $stepNum: Verifying screen...", stepsArray, plannedSteps, lastObservedScreen, "")
                     val afterState = verifySvc?.captureCompactScreenState()
                     if (afterState != null) {
                         lastObservedScreen = summarizeObservedScreen(afterState)
@@ -505,7 +526,13 @@ object DeviceAgentController {
                         verifySvc.computeScreenFingerprint(afterState)
                     } else beforeFp
                     val changed = beforeFp != afterFp
-                    val verified = ok && (changed || tool == "wait" || tool == "read_screen" || tool == "type_text")
+                    val verified = ok && (changed || tool == "wait" || tool == "read_screen" || tool == "type_text" || tool == "direct_search_type")
+
+                    if (changed || tool == "type_text" || tool == "direct_search_type") {
+                        consecutiveNoChange = 0
+                    } else if (tool != "wait" && tool != "read_screen") {
+                        consecutiveNoChange++
+                    }
 
                     if (ok) {
                         consecutiveFailures = 0
@@ -534,6 +561,7 @@ object DeviceAgentController {
                         put("tool", tool)
                         put("args", args)
                         put("result", detail)
+                        put("ok", ok)
                         put("verified", verified)
                     })
 
@@ -544,10 +572,17 @@ object DeviceAgentController {
                         formatNotificationSteps(plannedSteps, detail)
                     )
 
-                    if (consecutiveFailures >= 3) {
-                        val msg = "Stopped after 3 consecutive failures: $detail"
+                    if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+                        val msg = "Stopped after $MAX_CONSECUTIVE_FAILURES consecutive failures: $detail"
                         failureReason = msg
                         emitState("error", "error", cleanGoal, msg, stepsArray, plannedSteps, lastObservedScreen, failureReason)
+                        completed = true
+                        break
+                    }
+                    if (consecutiveNoChange >= MAX_CONSECUTIVE_STALLS) {
+                        val msg = "Screen stopped changing after $MAX_CONSECUTIVE_STALLS actions. Paused safely so it doesn't loop."
+                        failureReason = msg
+                        emitState("stopped", "stalled", cleanGoal, msg, stepsArray, plannedSteps, lastObservedScreen, failureReason)
                         completed = true
                         break
                     }
@@ -556,9 +591,9 @@ object DeviceAgentController {
                 if (!completed && !stoppedFlag.get()) {
                     emitState(
                         "stopped",
-                        "done",
+                        "stopped",
                         cleanGoal,
-                        "Stopped after reaching $MAX_STEPS steps safely.",
+                        "Task stopped.",
                         stepsArray,
                         plannedSteps,
                         lastObservedScreen,
@@ -649,6 +684,19 @@ object DeviceAgentController {
                     svc.scrollDirection(dir, nodeId)
                 }
                 "navigate" -> svc.performGlobalNav(args.optString("action", "back"))
+                "direct_search_open" -> {
+                    val targetPkg = args.optString("package_name", "")
+                    svc.findAndTapSearchTrigger(targetPkg)
+                }
+                "direct_search_type" -> {
+                    val targetPkg = args.optString("package_name", "")
+                    val query = args.optString("text", "")
+                    svc.findAndTypeIntoSearchInput(targetPkg, query)
+                }
+                "direct_open_match" -> {
+                    val query = args.optString("text", "")
+                    svc.findAndTapMatchingResult(query)
+                }
                 "wait" -> true to (args.optString("reason", "Waited briefly"))
                 else -> false to "Unsupported tool: $tool"
             }
@@ -932,10 +980,16 @@ object DeviceAgentController {
         return if (parts.isNotEmpty()) parts.joinToString("  •  ").take(140) else fallback
     }
 
-    private fun hasHistoryTool(history: JSONArray, tool: String, textMustContain: String? = null): Boolean {
+    private fun hasHistoryTool(
+        history: JSONArray,
+        tool: String,
+        textMustContain: String? = null,
+        requireSucceeded: Boolean = true
+    ): Boolean {
         for (i in 0 until history.length()) {
             val item = history.optJSONObject(i) ?: continue
             if (item.optString("tool") != tool) continue
+            if (requireSucceeded && !item.optBoolean("ok", item.optBoolean("verified", false))) continue
             if (textMustContain == null) return true
             val typed = item.optJSONObject("args")?.optString("text", "").orEmpty()
             if (typed.contains(textMustContain, ignoreCase = true)) return true
@@ -944,6 +998,7 @@ object DeviceAgentController {
     }
 
     private fun tryLocalMultiStepAction(
+        svc: XenoshAccessibilityService,
         spec: SearchGoalSpec?,
         screen: JSONObject,
         history: JSONArray
@@ -954,7 +1009,7 @@ object DeviceAgentController {
 
         // Step 0: Open target app if not currently in foreground
         if (!packagesMatch(pkg, spec.packageName)) {
-            if (!hasHistoryTool(history, "launch_app")) {
+            if (!hasHistoryTool(history, "launch_app", requireSucceeded = false)) {
                 return JSONObject().apply {
                     put("tool", "launch_app")
                     put("plannedStepIdx", 0)
@@ -965,90 +1020,57 @@ object DeviceAgentController {
                     })
                 }
             }
-            // Wait one cycle if launcher hasn't switched yet
             return null
         }
 
-        // Helper predicates over compact node JSON
-        var editableSearchNode: JSONObject? = null
-        var searchTriggerNode: JSONObject? = null
-        var matchingResultNode: JSONObject? = null
-        val qLower = spec.query.lowercase()
-        val firstToken = qLower.split(" ").firstOrNull { it.length >= 2 }.orEmpty()
+        val alreadyTyped =
+            hasHistoryTool(history, "direct_search_type", spec.query, requireSucceeded = true) ||
+                hasHistoryTool(history, "type_text", spec.query, requireSucceeded = true)
+        val alreadyTappedSearch =
+            hasHistoryTool(history, "direct_search_open", requireSucceeded = true) ||
+                hasHistoryTool(history, "tap_node", requireSucceeded = true)
 
-        for (i in 0 until nodes.length()) {
-            val n = nodes.optJSONObject(i) ?: continue
-            if (n.optBoolean("pw", false)) continue
-            val text = n.optString("text", "")
-            val desc = n.optString("desc", "")
-            val resId = n.optString("resId", "")
-            val combo = "$text $desc $resId".lowercase()
-            val isEdit = n.optBoolean("edit", false)
-            val isClick = n.optBoolean("click", false)
-
-            // Detect real editable search input (avoid WhatsApp chat message composer "Type a message")
-            if (editableSearchNode == null && isEdit && !combo.contains("message") && !combo.contains("entry")) {
-                if (combo.contains("search") || combo.contains("find") || combo.contains("query") || combo.contains("ask meta ai") || combo.contains("search_src_text")) {
-                    editableSearchNode = n
-                }
-            }
-            // Detect clickable Search bar / Search icon (e.g., WhatsApp "Ask Meta AI or Search", menuitem_search)
-            if (searchTriggerNode == null && (isClick || combo.contains("menuitem_search") || combo.contains("my_search_bar") || combo.contains("search_bar"))) {
-                if (!combo.contains("message") && !combo.contains("clear") && !combo.contains("back") &&
-                    (combo.contains("search") || combo.contains("ask meta ai") || combo.contains("menuitem_search") || combo.contains("search_input"))
-                ) {
-                    searchTriggerNode = n
-                }
-            }
-            // Detect matching contact/result row after search has been typed
-            if (matchingResultNode == null && !isEdit && !combo.contains("search_src_text")) {
-                val txtLower = "$text $desc".lowercase()
-                if (txtLower.contains(qLower) || (firstToken.isNotEmpty() && txtLower.contains(firstToken) && (isClick || txtLower.length <= 45))) {
-                    matchingResultNode = n
-                }
-            }
-        }
-
-        val alreadyTyped = hasHistoryTool(history, "type_text", spec.query)
-
-        // Step 2: Once we're inside the target app and editable search box is visible, type the query!
-        if (!alreadyTyped && editableSearchNode != null) {
+        // Step 2: If an editable search input is already open (uncapped native scan!), type query directly!
+        if (!alreadyTyped && svc.hasOpenSearchInput(spec.packageName)) {
             return JSONObject().apply {
-                put("tool", "type_text")
+                put("tool", "direct_search_type")
                 put("plannedStepIdx", 2)
-                put("reasoning", "Searching \"${spec.query}\"")
+                put("reasoning", "Typing \"${spec.query}\"")
                 put("args", JSONObject().apply {
-                    put("node_id", editableSearchNode.optInt("id"))
+                    put("package_name", spec.packageName)
                     put("text", spec.query)
-                    put("clear_first", true)
-                    put("press_enter", true)
                 })
             }
         }
 
-        // Step 1: If search box isn't open yet, tap the Search button/bar inside WhatsApp/Instagram/YouTube
-        if (!alreadyTyped && searchTriggerNode != null) {
-            val isEditableFallback = searchTriggerNode.optBoolean("edit", false)
+        // Step 1: Open the Search bar / magnifying glass inside WhatsApp/Instagram/YouTube using uncapped ViewId + BFS!
+        if (!alreadyTyped && !alreadyTappedSearch) {
             return JSONObject().apply {
-                put("tool", if (isEditableFallback) "type_text" else "tap_node")
-                put("plannedStepIdx", if (isEditableFallback) 2 else 1)
-                put("reasoning", if (isEditableFallback) "Searching \"${spec.query}\"" else "Opening Search in ${spec.appDisplayName}")
+                put("tool", "direct_search_open")
+                put("plannedStepIdx", 1)
+                put("reasoning", "Opening Search in ${spec.appDisplayName}")
                 put("args", JSONObject().apply {
-                    put("node_id", searchTriggerNode.optInt("id"))
-                    if (isEditableFallback) {
-                        put("text", spec.query)
-                        put("clear_first", true)
-                        put("press_enter", true)
-                    } else {
-                        put("text", searchTriggerNode.optString("text", "").ifBlank { searchTriggerNode.optString("desc", "Search") })
-                    }
+                    put("package_name", spec.packageName)
+                    put("text", "Search")
                 })
             }
         }
 
-        // Step 3: Query is already typed!
+        // If Search was tapped once and the input just opened or is animating in, try typing immediately
+        if (!alreadyTyped && alreadyTappedSearch) {
+            return JSONObject().apply {
+                put("tool", "direct_search_type")
+                put("plannedStepIdx", 2)
+                put("reasoning", "Typing \"${spec.query}\"")
+                put("args", JSONObject().apply {
+                    put("package_name", spec.packageName)
+                    put("text", spec.query)
+                })
+            }
+        }
+
+        // Step 3: Query is already typed! Verify real results uncapped across the whole app hierarchy.
         if (alreadyTyped) {
-            // Check if screen is still showing a loading indicator right after submitting search
             var isLoading = false
             for (i in 0 until nodes.length()) {
                 val n = nodes.optJSONObject(i) ?: continue
@@ -1065,25 +1087,25 @@ object DeviceAgentController {
                     put("plannedStepIdx", 3)
                     put("reasoning", "Waiting for \"${spec.query}\" results")
                     put("args", JSONObject().apply {
-                        put("ms", 900)
+                        put("ms", 950)
                         put("reason", "Waiting for search results to load")
                     })
                 }
             }
 
+            val hasMatch = svc.hasVisibleMatchOnScreen(spec.query)
             if (!spec.hasFollowUpAfterSearch) {
-                if (spec.openFirstMatch && matchingResultNode != null) {
+                if (spec.openFirstMatch && hasMatch) {
                     return JSONObject().apply {
-                        put("tool", "tap_node")
+                        put("tool", "direct_open_match")
                         put("plannedStepIdx", 3)
                         put("reasoning", "Opening \"${spec.query}\"")
                         put("args", JSONObject().apply {
-                            put("node_id", matchingResultNode.optInt("id"))
-                            put("text", matchingResultNode.optString("text", spec.query))
+                            put("text", spec.query)
                         })
                     }
                 }
-                val foundNote = if (matchingResultNode != null) {
+                val foundNote = if (hasMatch) {
                     "${spec.appDisplayName} me \"${spec.query}\" mil gaya — sab steps complete!"
                 } else {
                     "${spec.appDisplayName} me \"${spec.query}\" search kar diya hai!"
@@ -1096,14 +1118,13 @@ object DeviceAgentController {
                         put("summary", foundNote)
                     })
                 }
-            } else if (matchingResultNode != null && !hasHistoryTool(history, "tap_node", spec.query)) {
+            } else if (hasMatch && !hasHistoryTool(history, "direct_open_match", spec.query) && !hasHistoryTool(history, "tap_node", spec.query)) {
                 return JSONObject().apply {
-                    put("tool", "tap_node")
+                    put("tool", "direct_open_match")
                     put("plannedStepIdx", 3)
                     put("reasoning", "Opening \"${spec.query}\"")
                     put("args", JSONObject().apply {
-                        put("node_id", matchingResultNode.optInt("id"))
-                        put("text", matchingResultNode.optString("text", spec.query))
+                        put("text", spec.query)
                     })
                 }
             }
@@ -1138,7 +1159,9 @@ object DeviceAgentController {
         if (!packagesMatch(pkg, spec.packageName)) {
             return "${spec.appDisplayName} is not open yet."
         }
-        if (!hasHistoryTool(history, "type_text", spec.query)) {
+        if (!hasHistoryTool(history, "type_text", spec.query) &&
+            !hasHistoryTool(history, "direct_search_type", spec.query)
+        ) {
             return "Still need to search for \"${spec.query}\" inside ${spec.appDisplayName}."
         }
         return null
@@ -1185,6 +1208,7 @@ object DeviceAgentController {
             put("completedSteps", completedList)
             put("remainingSteps", remainingList)
             put("message", message)
+            put("stepCount", steps.length())
             put("progressPct", computeProgressPct(status, phase, doneCount))
             put("accessibilityEnabled", XenoshAccessibilityService.isServiceEnabled())
             put("steps", snapshotSteps(steps))

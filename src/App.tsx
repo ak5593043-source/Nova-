@@ -45,6 +45,7 @@ import { extractFollowUpsPayload } from './utils/followUpParser.ts';
 import { findSafeStreamingScanEnd, splitTextForSpeech } from './utils/speechChunker.ts';
 import {
   parsePhoneCommand,
+  isMultiStepDeviceAgentCommand,
   executePhoneCommand,
   formatTimeFriendly,
 } from './utils/phoneControl.ts';
@@ -2124,6 +2125,65 @@ export default function App() {
       !options?.forceImageGen && (userMessage.attachedFiles?.length || 0) === 0
         ? parsePhoneCommand(userMessage.content)
         : null;
+    if (
+      !phoneCmd &&
+      !options?.forceImageGen &&
+      (userMessage.attachedFiles?.length || 0) === 0 &&
+      isMultiStepDeviceAgentCommand(userMessage.content)
+    ) {
+      const bridge = (window as any)?.NovaAndroidBridge;
+      if (typeof bridge?.startAgentTask === 'function') {
+        const hasConsented = (() => {
+          try {
+            return localStorage.getItem('xenosh_accessibility_consent_v1') === 'accepted';
+          } catch {
+            return false;
+          }
+        })();
+        const accEnabled =
+          typeof bridge?.isAccessibilityEnabled === 'function'
+            ? Boolean(bridge.isAccessibilityEnabled())
+            : true;
+        let replyMsg = `Theek hai! Screen par step-by-step start kar raha hoon: "${userMessage.content}".`;
+        if (!hasConsented || !accEnabled) {
+          setPendingAgentGoal(userMessage.content);
+          setShowAccessibilityConsent(true);
+          replyMsg = !hasConsented
+            ? 'Step-by-step automation chalane ke liye pehle screen par Accessibility permission allow karo.'
+            : 'Xenosh Accessibility ON nahi hai — settings khol ke ek baar ON karo, phir ye task saare steps automatically karega.';
+        } else {
+          try {
+            bridge.startAgentTask(userMessage.content);
+          } catch {
+            replyMsg = 'Automation start karne mein issue aaya — Accessibility OFF/ON karke dubara try karo.';
+          }
+        }
+        const agentAssistantMsg: Message = {
+          id: assistantMsgId,
+          role: 'assistant',
+          content: replyMsg,
+          timestamp: Date.now(),
+          isStreaming: false,
+        };
+        updateConversationById(targetConvId, (c) => ({
+          ...c,
+          title:
+            !isTempSession &&
+            !c.customTitle &&
+            (c.messages.length === 0 || isGenericConversationTitle(c.title))
+              ? generateTitleFromMessage(userMessage.content)
+              : c.title,
+          updatedAt: Date.now(),
+          messages: [...historyMessages, userMessage, agentAssistantMsg],
+        }));
+        if (assistOverlayOpenRef.current) {
+          setAssistReplyText(replyMsg);
+        }
+        setIsStreaming(false);
+        abortControllerRef.current = null;
+        return;
+      }
+    }
     if (phoneCmd) {
       let finalReplyText = phoneCmd.replyText;
       if (phoneCmd.type === 'chain' && Array.isArray(phoneCmd.steps) && phoneCmd.steps.length > 0 && assistOverlayOpenRef.current) {

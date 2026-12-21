@@ -166,3 +166,10 @@ test('parsePhoneCommand parses Instagram profile/search/DM, YouTube, Maps, Spoti
   assert.equal(chain.steps?.[1].type, 'volume');
 });
 
+test('parsePhoneCommand does not hijack WhatsApp in-app search commands as Google web_search', () => {
+  const fixedNow = new Date('2026-12-19T10:00:00');
+  assert.equal(parsePhoneCommand('WhatsApp kholo aur Suman Kumar search karo', fixedNow), null);
+  assert.equal(parsePhoneCommand('Open WhatsApp and search for Suman Kumar', fixedNow), null);
+  assert.equal(parsePhoneCommand('Telegram kholo aur Rahul search karo', fixedNow), null);
+  assert.equal(parsePhoneCommand('Settings kholo aur battery check karo', fixedNow), null);
+});
