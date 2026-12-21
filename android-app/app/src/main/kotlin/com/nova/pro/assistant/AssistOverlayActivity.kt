@@ -974,7 +974,7 @@ class AssistOverlayActivity : AppCompatActivity() {
     }
 
     private fun initQuickTts() {
-        // Pure Gemini AI Studio TTS via /api/tts + MediaPlayer (no Android TextToSpeech robot/overlap).
+        // Pure ElevenLabs Studio TTS via /api/tts + MediaPlayer (no Android TextToSpeech robot/overlap).
         isTtsReady = true
     }
 
@@ -1018,7 +1018,7 @@ class AssistOverlayActivity : AppCompatActivity() {
                     setRequestProperty("Content-Type", "application/json")
                 }
                 val prefs = getSharedPreferences("xenosh_voice_prefs", Context.MODE_PRIVATE)
-                val voiceUri = prefs.getString("voice_uri", "nova:gemini-kore") ?: "nova:gemini-kore"
+                val voiceUri = prefs.getString("voice_uri", "el:cgSgspJ2msm6clMCkdW9") ?: "el:cgSgspJ2msm6clMCkdW9"
                 val charId = prefs.getString("character_id", "jarvis-female") ?: "jarvis-female"
                 val payload = JSONObject().apply {
                     put("text", clean.take(400))
@@ -1034,13 +1034,15 @@ class AssistOverlayActivity : AppCompatActivity() {
                 val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
                 val json = JSONObject(body)
                 if (!json.optBoolean("success", false)) {
-                    throw IllegalStateException(json.optString("message", "Gemini voice unavailable"))
+                    throw IllegalStateException(json.optString("message", "ElevenLabs voice unavailable"))
                 }
                 val b64 = json.optString("audioBase64", "")
-                if (b64.isBlank()) throw IllegalStateException("Empty Gemini audio")
-                val wavBytes = Base64.decode(b64, Base64.DEFAULT)
-                val outFile = File(cacheDir, "xenosh_gemini_tts_$seq.wav")
-                outFile.writeBytes(wavBytes)
+                if (b64.isBlank()) throw IllegalStateException("Empty ElevenLabs audio")
+                val mime = json.optString("format", "audio/mpeg").lowercase()
+                val ext = if (mime.contains("wav")) "wav" else "mp3"
+                val audioBytes = Base64.decode(b64, Base64.DEFAULT)
+                val outFile = File(cacheDir, "xenosh_el_tts_$seq.$ext")
+                outFile.writeBytes(audioBytes)
 
                 handler.post {
                     if (isClosing || seq != ttsPlaybackSeq) {

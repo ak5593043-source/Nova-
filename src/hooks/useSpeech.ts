@@ -101,6 +101,8 @@ export function useSpeech(options?: {
   emotion?: string;
   getEmotion?: () => string;
   voiceURI?: string;
+  voiceLabel?: string;
+  modelId?: string;
   voiceTone?: string;
   rate?: number;
   pitch?: number;
@@ -128,6 +130,10 @@ export function useSpeech(options?: {
   characterIdRef.current = options?.characterId || 'jarvis-female';
   const voiceURIRef = useRef<string | undefined>(options?.voiceURI);
   voiceURIRef.current = options?.voiceURI;
+  const voiceLabelRef = useRef<string | undefined>(options?.voiceLabel);
+  voiceLabelRef.current = options?.voiceLabel;
+  const modelIdRef = useRef<string>(options?.modelId || 'eleven_multilingual_v2');
+  modelIdRef.current = options?.modelId || 'eleven_multilingual_v2';
   const voiceToneRef = useRef<string>(options?.voiceTone || 'nova-studio');
   voiceToneRef.current = options?.voiceTone || 'nova-studio';
   const rateRef = useRef<number>(options?.rate ?? 1.0);
@@ -198,13 +204,15 @@ export function useSpeech(options?: {
   const syllablePulseRef = useRef({ ts: 0, open: 0, round: 0, wide: 0 });
 
   useEffect(() => {
-    setActiveVoiceName(getVoiceDisplayLabel(options?.characterId, options?.voiceURI));
+    setActiveVoiceName(
+      getStudioVoiceDisplayLabel(options?.characterId, options?.voiceURI, options?.voiceLabel)
+    );
     try {
       const charId: CharacterId = options?.characterId || 'jarvis-female';
       const normalized = normalizeStudioVoiceURIForCharacter(charId, options?.voiceURI);
       (window as any).NovaAndroidBridge?.setPreferredVoice?.(normalized, charId);
     } catch {}
-  }, [options?.characterId, options?.voiceURI]);
+  }, [options?.characterId, options?.voiceURI, options?.voiceLabel]);
 
   const releaseBlobUrl = useCallback((url?: string) => {
     if (!url || !blobUrlsRef.current.has(url)) return;
@@ -482,7 +490,7 @@ export function useSpeech(options?: {
         (isOnlineRef.current ?? true) && (typeof navigator === 'undefined' || navigator.onLine);
       if (!online) {
         if (gen === speechGenRef.current) {
-          setSpeechError('Connect to internet for Gemini AI Studio voice.');
+          setSpeechError('Connect to internet for ElevenLabs studio voice.');
         }
         return { kind: 'skip' };
       }
@@ -491,6 +499,8 @@ export function useSpeech(options?: {
       const charId: CharacterId = ov?.characterId || characterIdRef.current;
       const voiceName = normalizeStudioVoiceURIForCharacter(charId, ov?.voiceURI || voiceURIRef.current);
       const voiceTone = ov?.voiceTone || voiceToneRef.current || 'nova-studio';
+      const voiceLabel = voiceLabelRef.current;
+      const modelId = modelIdRef.current || 'eleven_multilingual_v2';
 
       const ctrl = new AbortController();
       abortControllersRef.current.add(ctrl);
@@ -510,8 +520,9 @@ export function useSpeech(options?: {
             text: clean,
             characterId: charId,
             voiceName,
+            voiceLabel,
             voiceTone,
-            fast: true,
+            modelId,
           }),
         });
         if (gen !== speechGenRef.current) return { kind: 'skip' };
@@ -519,29 +530,37 @@ export function useSpeech(options?: {
           const data = await res.json();
           if (gen !== speechGenRef.current) return { kind: 'skip' };
           if (data?.success && data.audioBase64) {
-            const { url, isObjectUrl } = base64ToAudioUrl(data.audioBase64, data.format || 'audio/wav');
+            const { url, isObjectUrl } = base64ToAudioUrl(data.audioBase64, data.format || 'audio/mpeg');
             if (isObjectUrl) blobUrlsRef.current.add(url);
             setSpeechError(null);
             return {
               kind: 'audio',
               url,
               isObjectUrl,
-              label: data.voice || getVoiceDisplayLabel(charId, voiceName),
+              label: data.voice || getStudioVoiceDisplayLabel(charId, voiceName, voiceLabel),
               text: clean,
             };
           }
           // Never silently substitute a fake/warped robotic device voice!
           setSpeechError(
-            data?.reason === 'rate_limited'
-              ? 'Gemini voice limit reached briefly. Wait a few seconds and tap Play again.'
-              : data?.message || 'Gemini AI Studio voice temporarily unavailable.'
+            data?.reason === 'missing_key'
+              ? 'Add ELEVENLABS_API_KEY in Settings > Secrets to enable real ElevenLabs voices.'
+              : data?.reason === 'invalid_key'
+                ? 'Invalid ELEVENLABS_API_KEY. Please update it in Settings > Secrets.'
+                : data?.reason === 'quota_exceeded'
+                  ? 'ElevenLabs character credits finished on this API key.'
+                  : data?.reason === 'voice_not_found'
+                    ? 'Voice not found on your ElevenLabs account. Tap Refresh Voices in Settings.'
+                    : data?.reason === 'rate_limited'
+                      ? 'ElevenLabs voice is busy briefly. Tap Play again.'
+                      : data?.message || 'ElevenLabs studio voice temporarily unavailable.'
           );
           return { kind: 'skip' };
         }
-        setSpeechError('Gemini AI Studio voice connection failed. Please try again.');
+        setSpeechError('ElevenLabs voice connection failed. Please try again.');
       } catch {
         if (gen !== speechGenRef.current) return { kind: 'skip' };
-        setSpeechError('Gemini AI Studio voice timed out. Please try again.');
+        setSpeechError('ElevenLabs voice timed out. Please try again.');
       } finally {
         clearTimeout(timer);
         abortControllersRef.current.delete(ctrl);
@@ -621,7 +640,7 @@ export function useSpeech(options?: {
                 errorCallbackRef.current = null;
                 if (prepared.isObjectUrl) releaseBlobUrl(prepared.url);
                 if (gen === speechGenRef.current) {
-                  setSpeechError('Could not play Gemini voice audio.');
+                  setSpeechError('Could not play ElevenLabs voice audio.');
                 }
                 resolve();
               };
@@ -692,7 +711,7 @@ export function useSpeech(options?: {
   const enqueueSpeechChunk = useCallback(
     (rawChunk: string) => {
       if (!streamOpenRef.current) return;
-      const parts = splitTextForSpeech(rawChunk, { firstChunkMaxChars: 140, maxChunkChars: 280 });
+      const parts = splitTextForSpeech(rawChunk, { firstChunkMaxChars: 900, maxChunkChars: 1100 });
       if (parts.length === 0) return;
       const gen = speechGenRef.current;
       for (const p of parts) {
@@ -731,7 +750,7 @@ export function useSpeech(options?: {
       _fast = false,
       customCharacterId?: CharacterId
     ) => {
-      const parts = splitTextForSpeech(text, { firstChunkMaxChars: 220, maxChunkChars: 340 });
+      const parts = splitTextForSpeech(text, { firstChunkMaxChars: 900, maxChunkChars: 1100 });
       if (parts.length === 0 || isAndroidPhoneSilent()) {
         if (onEnd) onEnd();
         return;

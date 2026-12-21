@@ -202,6 +202,9 @@ export interface UserSettings {
   activeCharacter?: CharacterId;
   maleVoiceURI?: string;
   femaleVoiceURI?: string;
+  maleVoiceLabel?: string;
+  femaleVoiceLabel?: string;
+  elevenLabsModel?: 'eleven_multilingual_v2' | 'eleven_v3' | 'eleven_flash_v2_5';
   model: string;
   routingMode: RoutingMode;
   reasoningMode: ReasoningMode;
@@ -242,8 +245,11 @@ export const DEFAULT_SETTINGS: UserSettings = {
   theme: 'dark',
   accentColor: 'ocean',
   activeCharacter: 'jarvis-female',
-  maleVoiceURI: 'gemini:Charon',
-  femaleVoiceURI: 'gemini:Aoede',
+  maleVoiceURI: 'el:TX3LPaxmHKxFdv7VOQHJ',
+  femaleVoiceURI: 'el:cgSgspJ2msm6clMCkdW9',
+  maleVoiceLabel: 'Liam',
+  femaleVoiceLabel: 'Jessica',
+  elevenLabsModel: 'eleven_multilingual_v2',
   model: 'auto',
   routingMode: 'auto',
   reasoningMode: 'balanced',
@@ -253,8 +259,8 @@ export const DEFAULT_SETTINGS: UserSettings = {
   responseStyle: 'balanced',
   learningPreference: 'step-by-step',
   textEmphasisMode: 'auto',
-  voiceURI: 'gemini:Aoede',
-  selectedVoiceId: 'gemini:Aoede',
+  voiceURI: 'el:cgSgspJ2msm6clMCkdW9',
+  selectedVoiceId: 'el:cgSgspJ2msm6clMCkdW9',
   voiceTone: 'nova-studio',
   voiceRate: 1.0,
   voicePitch: 1.0,

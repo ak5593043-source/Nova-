@@ -589,6 +589,11 @@ export default function App() {
   } = useSpeech({
     language: settings.language,
     voiceURI: activeCharacterVoiceURI,
+    voiceLabel:
+      activeCharacter === 'jarvis-male'
+        ? settings.maleVoiceLabel
+        : settings.femaleVoiceLabel,
+    modelId: settings.elevenLabsModel || 'eleven_multilingual_v2',
     voiceTone: settings.voiceTone || 'nova-studio',
     characterId: activeCharacter,
     getEmotion: () => activeEmotionRef.current,
@@ -2555,7 +2560,7 @@ export default function App() {
           const chunk = typeof data.content === 'string' ? data.content : '';
           if (!chunk) return;
           assistantContent += chunk;
-          flushVoiceSentences(assistantContent, false);
+          // Synthesize once at reply completion (saves 3–5× Gemini TTS quota & avoids chunk cut-ins).
           updateConversationById(targetConvId, (c) => ({
             ...c,
             messages: c.messages.map((m) =>
@@ -2724,12 +2729,7 @@ export default function App() {
           }
 
           if (shouldVocalize && cleanFinalContent) {
-            flushVoiceSentences(assistantContent || cleanFinalContent, true);
-            if (voiceStreamStarted) {
-              endSpeechStream();
-            } else {
-              play(cleanFinalContent, assistantMsgId, scheduleMicReopen, undefined, undefined, true);
-            }
+            play(cleanFinalContent, assistantMsgId, scheduleMicReopen, undefined, undefined, true);
           } else if (voiceStreamStarted) {
             endSpeechStream();
           } else if (isLiveVoiceChannel()) {

@@ -39,8 +39,10 @@ import {
 import {
   DEFAULT_BOY_VOICE_URI,
   DEFAULT_GIRL_VOICE_URI,
+  ELEVENLABS_MODEL_OPTIONS,
   STUDIO_BOY_VOICES,
   STUDIO_GIRL_VOICES,
+  type ElevenLabsModelId,
   getStudioVoiceShortName,
 } from '../utils/studioVoices.ts';
 import {
@@ -300,6 +302,83 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const [cacheClearing, setCacheClearing] = useState(false);
   const [cacheClearMsg, setCacheClearMsg] = useState<string | null>(null);
+
+  // Live ElevenLabs Studio voice catalog state (synced from server, zero keys stored client-side)
+  const [elConfigured, setElConfigured] = useState<boolean | null>(null);
+  const [elLiveSynced, setElLiveSynced] = useState(false);
+  const [elVoicesError, setElVoicesError] = useState<string | null>(null);
+  const [elLoadingVoices, setElLoadingVoices] = useState(false);
+  const [elGirlVoices, setElGirlVoices] = useState<
+    Array<{ uri: string; shortName: string; tag: string; isCustom?: boolean; accent?: string }>
+  >(() =>
+    STUDIO_GIRL_VOICES.map((v) => ({
+      uri: v.uri,
+      shortName: v.shortName,
+      tag: v.tag,
+      accent: v.accent,
+    }))
+  );
+  const [elBoyVoices, setElBoyVoices] = useState<
+    Array<{ uri: string; shortName: string; tag: string; isCustom?: boolean; accent?: string }>
+  >(() =>
+    STUDIO_BOY_VOICES.map((v) => ({
+      uri: v.uri,
+      shortName: v.shortName,
+      tag: v.tag,
+      accent: v.accent,
+    }))
+  );
+
+  const loadElevenLabsVoices = useCallback(async (forceRefresh = false) => {
+    setElLoadingVoices(true);
+    setElVoicesError(null);
+    try {
+      const authHeaders = await getAuthHeaders();
+      const res = await fetch(
+        apiUrl(forceRefresh ? '/api/tts/voices?refresh=1' : '/api/tts/voices'),
+        { headers: { ...authHeaders } }
+      );
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      setElConfigured(Boolean(data?.configured));
+      setElLiveSynced(Boolean(data?.liveSynced));
+      if (data?.error) setElVoicesError(String(data.error));
+      const girl = Array.isArray(data?.voices?.girl) ? data.voices.girl : [];
+      const boy = Array.isArray(data?.voices?.boy) ? data.voices.boy : [];
+      if (girl.length > 0) {
+        setElGirlVoices(
+          girl.map((v: any) => ({
+            uri: String(v.uri || `el:${v.voiceId}`),
+            shortName: String(v.name || v.shortName || 'Voice'),
+            tag: String(v.tag || v.accent || 'Studio'),
+            isCustom: Boolean(v.isCustom),
+            accent: String(v.accent || ''),
+          }))
+        );
+      }
+      if (boy.length > 0) {
+        setElBoyVoices(
+          boy.map((v: any) => ({
+            uri: String(v.uri || `el:${v.voiceId}`),
+            shortName: String(v.name || v.shortName || 'Voice'),
+            tag: String(v.tag || v.accent || 'Studio'),
+            isCustom: Boolean(v.isCustom),
+            accent: String(v.accent || ''),
+          }))
+        );
+      }
+    } catch {
+      setElVoicesError('Could not check ElevenLabs voice catalog right now.');
+    } finally {
+      setElLoadingVoices(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isOpen && page === 'voice') {
+      void loadElevenLabsVoices(false);
+    }
+  }, [isOpen, page, loadElevenLabsVoices]);
 
   const flushCustomInstructions = useCallback(() => {
     if (customInstructionsTimerRef.current) {
@@ -1393,14 +1472,57 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </div>
 
-              {/* Built-in Zero-Key Real Indian Neural Voices */}
+              {/* ElevenLabs Studio Voices — Live Account Sync + Verified Defaults */}
               <div className="nova-settings-card rounded-[26px] p-4 space-y-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-[13.5px] font-semibold text-[#18181B] dark:text-white">
+                      ElevenLabs Studio Voices
+                    </div>
+                    <div className="text-[11px] text-[#71717A] dark:text-[#9CA3AF]">
+                      {elLiveSynced
+                        ? 'Synced live with your ElevenLabs account'
+                        : elConfigured === false
+                          ? 'Add ELEVENLABS_API_KEY in Settings > Secrets'
+                          : 'Exact web player studio quality · MP3 44.1kHz'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void loadElevenLabsVoices(true)}
+                    disabled={elLoadingVoices}
+                    className="nova-settings-tile flex min-h-[38px] items-center gap-1.5 rounded-full px-3 text-[11px] font-medium text-[#18181B] dark:text-white cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${elLoadingVoices ? 'animate-spin' : ''}`} />
+                    <span>Refresh</span>
+                  </button>
+                </div>
+
+                {elConfigured === false && (
+                  <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-3 text-[11.5px] leading-relaxed text-amber-800 dark:text-amber-200">
+                    <div className="font-semibold flex items-center gap-1.5 mb-1">
+                      <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                      <span>ElevenLabs key not set yet</span>
+                    </div>
+                    Add your <code className="font-mono text-[10.5px]">ELEVENLABS_API_KEY</code> in{' '}
+                    <span className="font-semibold">Settings &gt; Secrets</span>, then tap{' '}
+                    <span className="font-semibold">Refresh</span> to load all voices from your
+                    account (including Akshita &amp; custom Voice Library voices).
+                  </div>
+                )}
+
+                {elVoicesError && (
+                  <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-[11.5px] text-rose-700 dark:text-rose-200">
+                    {elVoicesError}
+                  </div>
+                )}
+
                 <div className="space-y-2.5">
                   <div className="text-xs font-medium text-[#71717A] dark:text-[#9CA3AF]">
-                    Girl Voices (AI Studio · Hindi / Hinglish)
+                    Girl Voices ({elGirlVoices.length})
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                    {STUDIO_GIRL_VOICES.map((v) => {
+                    {elGirlVoices.map((v) => {
                       const activeUri =
                         (draft.activeCharacter || 'jarvis-female') === 'jarvis-female'
                           ? draft.femaleVoiceURI || draft.voiceURI || DEFAULT_GIRL_VOICE_URI
@@ -1418,17 +1540,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               voiceURI: v.uri,
                               selectedVoiceId: v.uri,
                               femaleVoiceURI: v.uri,
+                              femaleVoiceLabel: v.shortName,
                             })
                           }
-                          className={`rounded-2xl px-2.5 py-2.5 text-center cursor-pointer transition-all ${
+                          className={`min-h-[48px] rounded-2xl px-2.5 py-2.5 text-center cursor-pointer transition-all nova-press ${
                             selected
                               ? 'nova-settings-tile-active'
                               : 'nova-settings-tile text-[#3F3F46] dark:text-[#E4E4E7]'
                           }`}
                         >
-                          <div className="text-xs font-semibold leading-tight truncate">{v.shortName}</div>
+                          <div className="text-xs font-semibold leading-tight truncate">
+                            {v.shortName}
+                          </div>
                           <div className="text-[10px] opacity-70 mt-0.5 leading-tight truncate">
-                            {v.tag}
+                            {v.isCustom ? `Library · ${v.tag}` : v.tag}
                           </div>
                         </button>
                       );
@@ -1438,10 +1563,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 <div className="space-y-2.5">
                   <div className="text-xs font-medium text-[#71717A] dark:text-[#9CA3AF]">
-                    Boy Voices (AI Studio · Hindi / Hinglish)
+                    Boy Voices ({elBoyVoices.length})
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                    {STUDIO_BOY_VOICES.map((v) => {
+                    {elBoyVoices.map((v) => {
                       const activeUri =
                         draft.activeCharacter === 'jarvis-male'
                           ? draft.maleVoiceURI || draft.voiceURI || DEFAULT_BOY_VOICE_URI
@@ -1458,21 +1583,49 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               voiceURI: v.uri,
                               selectedVoiceId: v.uri,
                               maleVoiceURI: v.uri,
+                              maleVoiceLabel: v.shortName,
                             })
                           }
-                          className={`rounded-2xl px-2.5 py-2.5 text-center cursor-pointer transition-all ${
+                          className={`min-h-[48px] rounded-2xl px-2.5 py-2.5 text-center cursor-pointer transition-all nova-press ${
                             selected
                               ? 'nova-settings-tile-active'
                               : 'nova-settings-tile text-[#3F3F46] dark:text-[#E4E4E7]'
                           }`}
                         >
-                          <div className="text-xs font-semibold leading-tight truncate">{v.shortName}</div>
+                          <div className="text-xs font-semibold leading-tight truncate">
+                            {v.shortName}
+                          </div>
                           <div className="text-[10px] opacity-70 mt-0.5 leading-tight truncate">
-                            {v.tag}
+                            {v.isCustom ? `Library · ${v.tag}` : v.tag}
                           </div>
                         </button>
                       );
                     })}
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="text-xs font-medium text-[#71717A] dark:text-[#9CA3AF]">
+                    ElevenLabs Model
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {ELEVENLABS_MODEL_OPTIONS.map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() =>
+                          commitPatch({ elevenLabsModel: m.id as ElevenLabsModelId })
+                        }
+                        className={`min-h-[48px] rounded-2xl px-2 py-2 text-center cursor-pointer nova-press ${
+                          (draft.elevenLabsModel || 'eleven_multilingual_v2') === m.id
+                            ? 'nova-settings-tile-active'
+                            : 'nova-settings-tile text-[#3F3F46] dark:text-[#E4E4E7]'
+                        }`}
+                      >
+                        <div className="text-[11px] font-semibold leading-tight">{m.label}</div>
+                        <div className="text-[9.5px] opacity-70 mt-0.5">{m.tag}</div>
+                      </button>
+                    ))}
                   </div>
                 </div>
 
@@ -1492,7 +1645,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         key={t.id}
                         type="button"
                         onClick={() => commitPatch({ voiceTone: t.id })}
-                        className={`rounded-2xl px-3 py-2 text-xs font-medium cursor-pointer ${
+                        className={`min-h-[44px] rounded-2xl px-3 py-2 text-xs font-medium cursor-pointer nova-press ${
                           (draft.voiceTone || 'nova-studio') === t.id
                             ? 'nova-settings-tile-active'
                             : 'nova-settings-tile text-[#3F3F46] dark:text-[#E4E4E7]'
@@ -1505,9 +1658,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
 
                 <div className="flex items-center justify-between rounded-2xl px-3.5 py-2.5 nova-settings-tile text-xs">
-                  <span className="text-[#52525B] dark:text-[#A1A1AA]">Playback Mode</span>
+                  <span className="text-[#52525B] dark:text-[#A1A1AA]">Playback Engine</span>
                   <span className="font-medium text-[#18181B] dark:text-white">
-                    Native 1.0x · Pure Gemini TTS
+                    Native 1.0x · Pure ElevenLabs MP3
                   </span>
                 </div>
 
@@ -1518,28 +1671,60 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     : draft.femaleVoiceURI || DEFAULT_GIRL_VOICE_URI;
                   const activeName = getStudioVoiceShortName(
                     isMale ? 'jarvis-male' : 'jarvis-female',
-                    activeUri
+                    activeUri,
+                    isMale ? draft.maleVoiceLabel : draft.femaleVoiceLabel
                   );
                   return (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onTestVoice(
-                          isMale
-                            ? `Namaste, main Xenosh hoon ${activeName} ki awaaz mein. Boliye, kya help kar sakta hoon?`
-                            : `Namaste, main Xenosh hoon ${activeName} ki awaaz mein. Boliye, kya help kar sakti hoon?`,
-                          activeUri,
-                          draft.voiceTone || 'nova-studio',
-                          isMale ? 'jarvis-male' : 'jarvis-female'
-                        );
-                      }}
-                      className="nova-accent-bg flex w-full items-center justify-center gap-2 rounded-full px-4 py-2.5 text-xs font-semibold cursor-pointer"
-                    >
-                      <Play className="h-3.5 w-3.5 fill-current" />
-                      <span>Test {activeName} Voice</span>
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onTestVoice(
+                            isMale
+                              ? `Namaste, main Xenosh hoon ${activeName} ki awaaz mein. Boliye, kya help kar sakta hoon?`
+                              : `Namaste, main Xenosh hoon ${activeName} ki awaaz mein. Boliye, kya help kar sakti hoon?`,
+                            activeUri,
+                            draft.voiceTone || 'nova-studio',
+                            isMale ? 'jarvis-male' : 'jarvis-female'
+                          );
+                        }}
+                        className="nova-accent-bg flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-full px-4 py-2.5 text-xs font-semibold cursor-pointer nova-press"
+                      >
+                        <Play className="h-3.5 w-3.5 fill-current" />
+                        <span>Test {activeName}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setCacheClearing(true);
+                          setCacheClearMsg(null);
+                          try {
+                            const authHeaders = await getAuthHeaders();
+                            await fetch(apiUrl('/api/tts/clear-cache'), {
+                              method: 'POST',
+                              headers: { ...authHeaders },
+                            });
+                            setCacheClearMsg('Voice cache cleared');
+                          } catch {
+                            setCacheClearMsg('Cache reset failed');
+                          } finally {
+                            setCacheClearing(false);
+                          }
+                        }}
+                        disabled={cacheClearing}
+                        className="nova-settings-tile flex min-h-[46px] items-center justify-center gap-1.5 rounded-full px-4 text-xs font-medium text-[#3F3F46] dark:text-[#E4E4E7] cursor-pointer disabled:opacity-50 nova-press"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Clear Cache</span>
+                      </button>
+                    </div>
                   );
                 })()}
+                {cacheClearMsg && (
+                  <div className="text-center text-[11px] text-[#71717A] dark:text-[#9CA3AF]">
+                    {cacheClearMsg}
+                  </div>
+                )}
               </div>
             </div>
           )}

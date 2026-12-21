@@ -9,6 +9,10 @@ import {
 import {
   resolveNovaVoicePreset,
   getNovaVoiceCatalog,
+  validateElevenLabsVoiceId,
+  buildElevenLabsVoiceSettings,
+  DEFAULT_GIRL_ELEVENLABS_ID,
+  DEFAULT_BOY_ELEVENLABS_ID,
 } from './neuralTtsService.ts';
 import {
   setUserProviderKey,
@@ -67,19 +71,39 @@ test('splitSpeechIntoChunks preserves long replies completely without truncation
   assert.ok(combined.includes('Final ending sentence guaranteed spoken.'));
 });
 
-test('AI Studio voice preset resolution returns Zoya and Arjun defaults safely', () => {
+test('ElevenLabs voice preset resolution, validation, and studio voice_settings work safely', () => {
   const catalog = getNovaVoiceCatalog();
-  assert.equal(catalog.recommendedGirlVoiceId, 'gemini-kore');
-  assert.equal(catalog.recommendedBoyVoiceId, 'gemini-puck');
-  assert.equal(catalog.girl.length, 8);
-  assert.equal(catalog.boy.length, 4);
-  assert.equal(resolveNovaVoicePreset('nova:gemini-kore', 'female').engineVoice, 'Kore');
-  assert.equal(resolveNovaVoicePreset('nova:gemini-aoede', 'female').engineVoice, 'Aoede');
-  assert.equal(resolveNovaVoicePreset('nova:gemini-leda', 'female').engineVoice, 'Leda');
-  assert.equal(resolveNovaVoicePreset('nova:gemini-puck', 'male').engineVoice, 'Puck');
-  assert.equal(resolveNovaVoicePreset('../../etc/passwd', 'female').voiceId, 'gemini-kore');
-  assert.equal(resolveNovaVoicePreset('nova:swara', 'female').voiceId, 'gemini-kore');
-  assert.equal(resolveNovaVoicePreset('nova:madhur', 'male').voiceId, 'gemini-puck');
+  assert.equal(catalog.recommendedGirlVoiceId, DEFAULT_GIRL_ELEVENLABS_ID);
+  assert.equal(catalog.recommendedBoyVoiceId, DEFAULT_BOY_ELEVENLABS_ID);
+  assert.equal(catalog.girl.length, 5);
+  assert.equal(catalog.boy.length, 7);
+
+  // Curated verified premade voices
+  assert.equal(resolveNovaVoicePreset('el:cgSgspJ2msm6clMCkdW9', 'female').name, 'Jessica');
+  assert.equal(resolveNovaVoicePreset('el:TX3LPaxmHKxFdv7VOQHJ', 'male').name, 'Liam');
+  assert.equal(resolveNovaVoicePreset('el:pNInz6obpgDQGcFmaJgB', 'male').name, 'Adam');
+
+  // Custom / Voice Library IDs (e.g., Akshita) allowed strictly when alphanumeric 10-40 chars
+  const custom = resolveNovaVoicePreset('el:CustomVoiceID123456', 'female', 'Akshita');
+  assert.equal(custom.voiceId, 'CustomVoiceID123456');
+  assert.equal(custom.name, 'Akshita');
+  assert.equal(custom.isCustom, true);
+
+  // Blocks path traversal & invalid legacy URIs
+  assert.equal(validateElevenLabsVoiceId('../../etc/passwd'), null);
+  assert.equal(resolveNovaVoicePreset('../../etc/passwd', 'female').voiceId, DEFAULT_GIRL_ELEVENLABS_ID);
+  assert.equal(resolveNovaVoicePreset('nova:gemini-kore', 'female').voiceId, DEFAULT_GIRL_ELEVENLABS_ID);
+  assert.equal(resolveNovaVoicePreset('nova:gemini-puck', 'male').voiceId, DEFAULT_BOY_ELEVENLABS_ID);
+
+  // Exact studio-parity voice_settings
+  assert.deepEqual(buildElevenLabsVoiceSettings('nova-studio'), {
+    stability: 0.5,
+    similarity_boost: 0.78,
+    style: 0.0,
+    use_speaker_boost: true,
+  });
+  assert.equal(buildElevenLabsVoiceSettings('nova-expressive').style, 0.25);
+  assert.equal(buildElevenLabsVoiceSettings('nova-calm').stability, 0.68);
 });
 
 test('Encrypted key vault stores, masks, scrubs, and removes provider keys per account', () => {

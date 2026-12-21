@@ -670,7 +670,7 @@ class MainActivity : AppCompatActivity() {
                 try {
                     getSharedPreferences("xenosh_voice_prefs", Context.MODE_PRIVATE)
                         .edit()
-                        .putString("voice_uri", voiceUri.trim().ifBlank { "nova:gemini-kore" })
+                        .putString("voice_uri", voiceUri.trim().ifBlank { "el:cgSgspJ2msm6clMCkdW9" })
                         .putString("character_id", if (characterId == "jarvis-male") "jarvis-male" else "jarvis-female")
                         .apply()
                 } catch (_: Exception) {}

@@ -149,11 +149,11 @@ export function loadSettings(accountId?: string | null): UserSettings {
     );
     merged.memories = merged.smartMemories.map((m) => m.content).slice(0, 200);
 
-    // Normalize active living character and purge all legacy ElevenLabs voice data cleanly
+    // Normalize active living character and purge all obsolete Gemini/legacy voice cache keys cleanly
     if (merged.activeCharacter !== 'jarvis-male' && merged.activeCharacter !== 'jarvis-female') {
       merged.activeCharacter = DEFAULT_SETTINGS.activeCharacter;
     }
-    const voiceMigKey = scopedKey('xenosh_aistudio_clean_v12', accountId);
+    const voiceMigKey = scopedKey('xenosh_elevenlabs_clean_v13', accountId);
     if (!localStorage.getItem(voiceMigKey)) {
       try {
         const keysToRemove: string[] = [];
@@ -161,7 +161,7 @@ export function loadSettings(accountId?: string | null): UserSettings {
           const k = localStorage.key(i);
           if (
             k &&
-            /elevenlabs|xenosh_eleven|xenosh_studio_|xenosh_neural_|xenosh_aistudio_|nova_voice_|jarvis_voice_/i.test(k)
+            /xenosh_aistudio_|xenosh_studio_|xenosh_neural_|nova_voice_|jarvis_voice_|gemini.*tts|elevenlabs_cache/i.test(k)
           ) {
             keysToRemove.push(k);
           }
@@ -170,6 +170,9 @@ export function loadSettings(accountId?: string | null): UserSettings {
       } catch {}
       merged.maleVoiceURI = DEFAULT_BOY_VOICE_URI;
       merged.femaleVoiceURI = DEFAULT_GIRL_VOICE_URI;
+      merged.maleVoiceLabel = 'Liam';
+      merged.femaleVoiceLabel = 'Jessica';
+      merged.elevenLabsModel = 'eleven_multilingual_v2';
       const defaultUri =
         merged.activeCharacter === 'jarvis-male' ? DEFAULT_BOY_VOICE_URI : DEFAULT_GIRL_VOICE_URI;
       merged.voiceURI = defaultUri;
@@ -181,11 +184,20 @@ export function loadSettings(accountId?: string | null): UserSettings {
         localStorage.setItem(voiceMigKey, '1');
       } catch {}
     }
+    if (
+      merged.elevenLabsModel !== 'eleven_multilingual_v2' &&
+      merged.elevenLabsModel !== 'eleven_v3' &&
+      merged.elevenLabsModel !== 'eleven_flash_v2_5'
+    ) {
+      merged.elevenLabsModel = 'eleven_multilingual_v2';
+    }
     if (!isValidMaleStudioVoiceURI(merged.maleVoiceURI)) {
       merged.maleVoiceURI = DEFAULT_BOY_VOICE_URI;
+      merged.maleVoiceLabel = 'Liam';
     }
     if (!isValidFemaleStudioVoiceURI(merged.femaleVoiceURI)) {
       merged.femaleVoiceURI = DEFAULT_GIRL_VOICE_URI;
+      merged.femaleVoiceLabel = 'Jessica';
     }
     if (merged.addressUserAs !== 'sir' && merged.addressUserAs !== 'name') {
       merged.addressUserAs = 'name';
