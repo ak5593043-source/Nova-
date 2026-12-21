@@ -155,7 +155,7 @@ const SidebarInner: React.FC<SidebarProps> = ({
 
       <aside
         data-testid="nova-sidebar"
-        className={`nova-glass-drawer fixed left-2.5 top-[calc(max(env(safe-area-inset-top,0px),var(--nova-status-bar-top,0px))+8px)] bottom-[calc(max(env(safe-area-inset-bottom,0px),var(--nova-nav-bar-bottom,0px))+8px)] z-50 flex w-[296px] max-w-[calc(88vw-12px)] flex-col overflow-hidden rounded-3xl will-change-transform transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] ${
+        className={`nova-glass-drawer fixed left-2.5 top-[calc(max(env(safe-area-inset-top,0px),var(--nova-status-bar-top,0px))+8px)] bottom-[calc(max(env(safe-area-inset-bottom,0px),var(--nova-nav-bar-bottom,0px))+8px)] z-50 flex w-[304px] max-w-[calc(89vw-12px)] flex-col overflow-hidden rounded-[28px] will-change-transform transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] ${
           isOpen ? 'translate-x-0' : '-translate-x-[calc(100%+20px)]'
         }`}
       >
@@ -185,9 +185,9 @@ const SidebarInner: React.FC<SidebarProps> = ({
               onNewChat();
               onClose();
             }}
-            className="nova-accent-bg flex w-full items-center justify-center gap-2 rounded-full px-3.5 py-2.5 text-sm font-semibold shadow-md transition-transform active:scale-[0.98] cursor-pointer"
+            className="nova-accent-glow-btn flex w-full items-center justify-center gap-2 rounded-full px-4 py-2.5 text-sm font-semibold cursor-pointer"
           >
-            <Plus className="h-4 w-4" />
+            <Plus className="h-4 w-4" strokeWidth={2.4} />
             <span>New Chat</span>
           </button>
 
@@ -361,7 +361,7 @@ const SidebarInner: React.FC<SidebarProps> = ({
                                     title={isLocked ? 'Unlock / remove lock' : 'Lock chat with PIN'}
                                     aria-label={isLocked ? 'Remove chat lock' : 'Lock chat'}
                                     data-testid={`lock-chat-${conv.id}`}
-                                    className="rounded-full p-1 text-[#71717A] dark:text-[#A1A1AA] hover:bg-white/50 dark:hover:bg-white/[0.12] hover:text-[var(--nova-accent-text)] cursor-pointer"
+                                    className="rounded-full p-1.5 text-[#71717A] dark:text-[#A1A1AA] hover:bg-white/55 dark:hover:bg-white/[0.12] hover:text-[var(--nova-accent-text)] transition-colors cursor-pointer"
                                   >
                                     {isLocked ? <Unlock className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
                                   </button>
@@ -375,7 +375,7 @@ const SidebarInner: React.FC<SidebarProps> = ({
                                     title={conv.archived ? 'Restore from archive' : 'Archive chat'}
                                     aria-label={conv.archived ? 'Unarchive chat' : 'Archive chat'}
                                     data-testid={`archive-chat-${conv.id}`}
-                                    className="rounded-full p-1 text-[#71717A] dark:text-[#A1A1AA] hover:bg-white/50 dark:hover:bg-white/[0.12] hover:text-[#18181B] dark:hover:text-white cursor-pointer"
+                                    className="rounded-full p-1.5 text-[#71717A] dark:text-[#A1A1AA] hover:bg-white/55 dark:hover:bg-white/[0.12] hover:text-[#18181B] dark:hover:text-white transition-colors cursor-pointer"
                                   >
                                     {conv.archived ? (
                                       <ArchiveRestore className="h-3.5 w-3.5" />
@@ -389,7 +389,7 @@ const SidebarInner: React.FC<SidebarProps> = ({
                                     onClick={(e) => startEditing(conv, e)}
                                     title="Rename"
                                     aria-label="Rename chat"
-                                    className="rounded-full p-1 text-[#71717A] dark:text-[#A1A1AA] hover:bg-white/50 dark:hover:bg-white/[0.12] hover:text-[#18181B] dark:hover:text-white cursor-pointer"
+                                    className="rounded-full p-1.5 text-[#71717A] dark:text-[#A1A1AA] hover:bg-white/55 dark:hover:bg-white/[0.12] hover:text-[#18181B] dark:hover:text-white transition-colors cursor-pointer"
                                   >
                                     <Edit2 className="h-3.5 w-3.5" />
                                   </button>
@@ -402,7 +402,7 @@ const SidebarInner: React.FC<SidebarProps> = ({
                                     }}
                                     title="Delete"
                                     aria-label="Delete chat"
-                                    className="rounded-full p-1 text-[#71717A] dark:text-[#A1A1AA] hover:bg-red-500/15 hover:text-red-600 dark:hover:text-red-400 cursor-pointer"
+                                    className="rounded-full p-1.5 text-[#71717A] dark:text-[#A1A1AA] hover:bg-red-500/15 hover:text-red-600 dark:hover:text-red-400 transition-colors cursor-pointer"
                                   >
                                     <Trash2 className="h-3.5 w-3.5" />
                                   </button>

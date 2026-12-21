@@ -47,10 +47,10 @@ export const FollowUpSuggestions: React.FC<FollowUpSuggestionsProps> = ({
             disabled={disabled}
             data-testid={`followup-chip-${idx}`}
             onClick={() => onSelect(text)}
-            className="nova-settings-tile inline-flex items-center gap-1.5 rounded-xl hover:border-[var(--nova-accent-border)] hover:text-[var(--nova-accent-text)] px-3 py-2 text-[13px] font-medium text-[#18181B] dark:text-[#E4E4E7] text-left transition-all active:scale-[0.98] disabled:opacity-50 cursor-pointer"
+            className="group nova-settings-tile inline-flex items-center gap-2 rounded-2xl hover:border-[var(--nova-accent-border)] hover:text-[var(--nova-accent-text)] px-3.5 py-2.5 text-[13px] font-medium text-[#18181B] dark:text-[#E4E4E7] text-left transition-all active:scale-[0.98] disabled:opacity-50 cursor-pointer"
           >
             <span>{text}</span>
-            <ArrowUpRight className="h-3.5 w-3.5 shrink-0 opacity-60" />
+            <ArrowUpRight className="h-3.5 w-3.5 shrink-0 opacity-60 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100" />
           </button>
         ))}
       </div>

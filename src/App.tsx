@@ -3030,6 +3030,12 @@ export default function App() {
 
       {/* Main Chat Workspace */}
       <div className="flex flex-1 flex-col h-full min-w-0 bg-[#FAFAF9] dark:bg-[#030912] relative transition-colors">
+        {/* Subtle luminous ambient mesh softly refracting through all Liquid Glass surfaces */}
+        <div
+          aria-hidden="true"
+          className="nova-ambient-mesh pointer-events-none absolute inset-0 z-0"
+        />
+
         {/* Seamless rising volumetric atmospheric fog anchored flush to the bottom edge (zero cutoff line) */}
         <div
           aria-hidden="true"

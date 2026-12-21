@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   build-android-apk:
-    name: Build Signed NOVA/Xenosh APK (${{ inputs.build_type || 'release' }})
+    name: Build Signed NOVA/Xenosh APK (${{ github.event.inputs.build_type || inputs.build_type || 'release' }})
     runs-on: ubuntu-latest
     timeout-minutes: 35
 
@@ -41,12 +41,23 @@ jobs:
 
       - name: Install frontend dependencies
         run: |
-          bun install --no-frozen-lockfile || npm install --legacy-peer-deps
+          set -euo pipefail
+          bun install --no-frozen-lockfile || npm install --legacy-peer-deps --no-audit --no-fund
 
       - name: Run TypeScript typecheck & unit tests
         run: |
-          npx tsc --noEmit
-          npx tsx --test src/server/agentPlanner.test.ts src/server/ttsHelper.test.ts src/server/providers/providerKeyStore.test.ts src/utils/speechChunker.test.ts src/utils/phoneControl.test.ts
+          set -euo pipefail
+          if [ -x ./node_modules/.bin/tsc ]; then
+            ./node_modules/.bin/tsc --noEmit
+          else
+            bunx tsc --noEmit
+          fi
+          TEST_FILES="src/server/agentPlanner.test.ts src/server/ttsHelper.test.ts src/server/voicePrecision.test.ts src/server/dailyTools.test.ts src/server/providers/providerKeyStore.test.ts src/utils/speechChunker.test.ts src/utils/phoneControl.test.ts src/utils/storage.test.ts"
+          if [ -x ./node_modules/.bin/tsx ]; then
+            ./node_modules/.bin/tsx --test $TEST_FILES
+          else
+            bunx tsx --test $TEST_FILES
+          fi
 
       - name: Validate Backend URL configuration
         env:
@@ -82,7 +93,7 @@ jobs:
           else
             export VITE_API_BASE_URL="$DEFAULT_PUBLIC_URL"
           fi
-          bun run build:android
+          npm run build:android || bun run build:android
           if [ ! -f android-app/app/src/main/assets/www/index.html ]; then
             echo "::error::Android web assets failed to sync (missing index.html)."
             exit 1
@@ -138,18 +149,20 @@ jobs:
                 echo "Decoded and verified permanent repository signing keystore (android-app/app/debug-keystore.b64)."
                 KEYSTORE_READY=1
               else
-                if openssl pkcs12 -in android-app/app/debug.keystore -nodes -passin pass:android -out /tmp/nova-debug-bundle.pem 2>/dev/null \
+                if (openssl pkcs12 -in android-app/app/debug.keystore -nodes -passin pass:android -out /tmp/nova-debug-bundle.pem 2>/dev/null \
+                    || openssl pkcs12 -legacy -in android-app/app/debug.keystore -nodes -passin pass:android -out /tmp/nova-debug-bundle.pem 2>/dev/null) \
                   && openssl pkcs12 -export -in /tmp/nova-debug-bundle.pem -inkey /tmp/nova-debug-bundle.pem \
                     -name androiddebugkey -passout pass:android \
                     -certpbe AES-128-CBC -keypbe AES-128-CBC -macalg sha1 \
-                    -out android-app/app/debug.keystore 2>/dev/null \
-                  && keytool -list -storetype PKCS12 -keystore android-app/app/debug.keystore -alias androiddebugkey -storepass android >/dev/null 2>&1; then
+                    -out /tmp/nova-rewrapped.keystore 2>/dev/null \
+                  && keytool -list -storetype PKCS12 -keystore /tmp/nova-rewrapped.keystore -alias androiddebugkey -storepass android >/dev/null 2>&1; then
+                  mv /tmp/nova-rewrapped.keystore android-app/app/debug.keystore
                   echo "Re-wrapped and verified permanent repository signing keystore with identical SHA-1."
                   KEYSTORE_READY=1
                 else
-                  rm -f android-app/app/debug.keystore
+                  rm -f android-app/app/debug.keystore /tmp/nova-rewrapped.keystore
                 fi
-                rm -f /tmp/nova-debug-bundle.pem
+                rm -f /tmp/nova-debug-bundle.pem /tmp/nova-rewrapped.keystore
               fi
             fi
           fi
@@ -171,30 +184,36 @@ jobs:
       - name: Build Signed APK
         working-directory: android-app
         env:
-          BUILD_TYPE: ${{ inputs.build_type || 'release' }}
+          BUILD_TYPE: ${{ github.event.inputs.build_type || inputs.build_type || 'release' }}
           SECRET_API_BASE_URL: ${{ secrets.NOVA_API_BASE_URL }}
           SECRET_GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
         run: |
+          set -euo pipefail
           DEFAULT_PUBLIC_URL="https://jarvis-premium-personal-ai-assistant-404445835558.asia-east1.run.app"
-          if [ -n "$SECRET_API_BASE_URL" ]; then
+          if [ -n "${SECRET_API_BASE_URL:-}" ]; then
             CLEAN_URL=$(printf '%s' "$SECRET_API_BASE_URL" | sed 's/[?#].*$//' | sed 's:/*$::')
             export NOVA_API_BASE_URL="$CLEAN_URL"
           else
             export NOVA_API_BASE_URL="$DEFAULT_PUBLIC_URL"
           fi
           DEFAULT_WEB_CLIENT_ID="404445835558-69qas05cft9aiksob6bobnfai6ae724n.apps.googleusercontent.com"
-          CLEAN_CLIENT_ID=$(printf '%s' "$SECRET_GOOGLE_WEB_CLIENT_ID" | tr -d '[:space:]"')
+          CLEAN_CLIENT_ID=$(printf '%s' "${SECRET_GOOGLE_WEB_CLIENT_ID:-}" | tr -d '[:space:]"')
           if [ -n "$CLEAN_CLIENT_ID" ]; then
             export GOOGLE_WEB_CLIENT_ID="$CLEAN_CLIENT_ID"
           else
             export GOOGLE_WEB_CLIENT_ID="$DEFAULT_WEB_CLIENT_ID"
           fi
-          export NOVA_VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))
-          export NOVA_VERSION_NAME="2.2.${GITHUB_RUN_NUMBER}"
+          RUN_NUM="${GITHUB_RUN_NUMBER:-1}"
+          export NOVA_VERSION_CODE=$((100 + RUN_NUM))
+          export NOVA_VERSION_NAME="2.2.${RUN_NUM}"
           echo "NOVA_VERSION_CODE=$NOVA_VERSION_CODE" >> "$GITHUB_ENV"
           echo "NOVA_VERSION_NAME=$NOVA_VERSION_NAME" >> "$GITHUB_ENV"
           echo "NOVA_BUILD_TYPE=$BUILD_TYPE" >> "$GITHUB_ENV"
 
+          if [ ! -f gradle/wrapper/gradle-wrapper.jar ]; then
+            echo "::error::Missing android-app/gradle/wrapper/gradle-wrapper.jar."
+            exit 1
+          fi
           chmod +x gradlew
           if [ "$BUILD_TYPE" = "debug" ]; then
             echo "Building DEBUG APK versionName=$NOVA_VERSION_NAME (versionCode=$NOVA_VERSION_CODE)"

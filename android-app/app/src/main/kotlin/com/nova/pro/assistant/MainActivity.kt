@@ -1400,7 +1400,6 @@ class MainActivity : AppCompatActivity() {
                 tts.setLanguage(Locale.US)
             }
             // Strictly pick matching gender voice on Android (prefer offline, then online Google TTS voices)
-            var matchedExplicitGender = false
             val voices = tts.voices
             if (voices != null && voices.isNotEmpty()) {
                 val langPrefix = locale.language.lowercase(Locale.ROOT)
@@ -1436,7 +1435,6 @@ class MainActivity : AppCompatActivity() {
 
                 if (preferred != null) {
                     tts.voice = preferred
-                    matchedExplicitGender = true
                 } else if (!isFemale) {
                     // Fallback: pick any non-female voice for the target language
                     val nonFemale = voices.firstOrNull { v ->

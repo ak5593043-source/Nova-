@@ -1049,7 +1049,7 @@ class AssistOverlayActivity : AppCompatActivity() {
                         outFile.delete()
                         return@post
                     }
-                    playGeminiWavFile(outFile, seq)
+                    playStudioAudioFile(outFile, seq)
                 }
             } catch (_: Exception) {
                 handler.post {
@@ -1068,7 +1068,7 @@ class AssistOverlayActivity : AppCompatActivity() {
         }
     }
 
-    private fun playGeminiWavFile(file: File, seq: Int) {
+    private fun playStudioAudioFile(file: File, seq: Int) {
         try {
             releaseTtsPlayer()
             ttsTempFile = file
@@ -1668,7 +1668,7 @@ class AssistOverlayActivity : AppCompatActivity() {
                     }, handler)
                 }
 
-                val (rawW, rawH, densityDpi) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val (rawW, rawH, _) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     val bounds = windowManager.currentWindowMetrics.bounds
                     Triple(bounds.width(), bounds.height(), resources.displayMetrics.densityDpi)
                 } else {

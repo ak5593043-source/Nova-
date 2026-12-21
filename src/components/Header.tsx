@@ -140,14 +140,14 @@ const HeaderInner: React.FC<HeaderProps> = ({
           className="relative flex h-[44px] w-full items-center justify-between gap-2"
         >
           {/* Left: Menu Drawer Trigger */}
-          <div className="flex items-center min-w-[42px] sm:w-[86px] shrink-0">
+          <div className="flex items-center min-w-[42px] sm:w-[92px] shrink-0">
             <button
               type="button"
               data-testid="header-menu-btn"
               onClick={onOpenSidebar}
               aria-label="Open menu drawer"
               title="Menu"
-              className="nova-header-glass nova-press pointer-events-auto flex h-[40px] w-[40px] items-center justify-center rounded-full text-[#18181B] dark:text-white/95 hover:scale-[1.03] cursor-pointer"
+              className="nova-header-glass nova-press pointer-events-auto flex h-[42px] w-[42px] sm:h-[40px] sm:w-[40px] items-center justify-center rounded-full text-[#18181B] dark:text-white/95 hover:scale-[1.03] cursor-pointer"
             >
               <Menu className="h-[19px] w-[19px]" strokeWidth={1.9} />
             </button>
@@ -164,18 +164,20 @@ const HeaderInner: React.FC<HeaderProps> = ({
                 triggerHaptic(HAPTIC_PATTERNS.sendOrb);
                 setMenuOpen((prev) => !prev);
               }}
-              className="nova-header-glass nova-press inline-flex h-[40px] max-w-[calc(100vw-152px)] items-center gap-1.5 sm:gap-2 rounded-full pl-3 pr-2.5 sm:pl-3.5 sm:pr-3 text-[#18181B] dark:text-white hover:scale-[1.01] cursor-pointer"
+              className="nova-header-glass nova-press inline-flex h-[42px] sm:h-[40px] max-w-[calc(100vw-158px)] items-center gap-2 rounded-full pl-3.5 pr-3 sm:pl-4 sm:pr-3.5 text-[#18181B] dark:text-white hover:scale-[1.01] cursor-pointer"
             >
               <span className="text-[13px] sm:text-[14px] font-bold tracking-tight whitespace-nowrap truncate">
                 Xenosh 2.1 Pro
               </span>
 
+              <span aria-hidden="true" className="h-3.5 w-px bg-black/15 dark:bg-white/20 shrink-0" />
+
               <span
                 data-testid="header-active-mode-badge"
-                className="inline-flex items-center gap-1 rounded-full bg-black/[0.06] dark:bg-white/[0.1] px-2 py-0.5 text-[10.5px] sm:text-[11px] font-semibold text-[#3F3F46] dark:text-slate-200 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1 text-[11px] sm:text-[11.5px] font-semibold text-[#3F3F46] dark:text-slate-200 whitespace-nowrap shrink-0"
               >
                 <ActiveIcon
-                  className="h-3 w-3 shrink-0"
+                  className="h-3.5 w-3.5 shrink-0"
                   style={{ color: activeOption.dotColor }}
                 />
                 <span>{activeOption.shortLabel}</span>
@@ -192,7 +194,7 @@ const HeaderInner: React.FC<HeaderProps> = ({
               <div
                 role="menu"
                 data-testid="nova-mode-dropdown"
-                className="nova-dropdown-in nova-glass-popover absolute left-1/2 top-[48px] z-50 w-[286px] max-w-[calc(100vw-24px)] rounded-2xl p-1.5"
+                className="nova-dropdown-in nova-glass-popover absolute left-1/2 top-[50px] z-50 w-[296px] max-w-[calc(100vw-24px)] rounded-[22px] p-2"
               >
                 <div className="px-3 pt-1.5 pb-2 border-b border-black/[0.06] dark:border-white/[0.09]">
                   <div className="text-[12px] font-bold tracking-tight text-[#18181B] dark:text-white">
@@ -268,7 +270,7 @@ const HeaderInner: React.FC<HeaderProps> = ({
                 aria-label={isTemporaryChat ? 'Exit temporary chat' : 'Start temporary chat'}
                 aria-pressed={isTemporaryChat}
                 title={isTemporaryChat ? 'Temporary Chat Active (Tap to exit)' : 'Temporary Chat'}
-                className={`nova-header-glass nova-press pointer-events-auto flex h-[40px] w-[40px] items-center justify-center rounded-full hover:scale-[1.03] cursor-pointer ${
+                className={`nova-header-glass nova-press pointer-events-auto flex h-[42px] w-[42px] sm:h-[40px] sm:w-[40px] items-center justify-center rounded-full hover:scale-[1.03] cursor-pointer ${
                   isTemporaryChat
                     ? 'nova-temp-chat-btn-active nova-accent-text'
                     : 'text-[#18181B] dark:text-white/95'
@@ -282,7 +284,7 @@ const HeaderInner: React.FC<HeaderProps> = ({
               onClick={onNewChat}
               aria-label={isTemporaryChat ? 'Reset temporary chat' : 'New conversation'}
               title={isTemporaryChat ? 'Clear Temporary Chat' : 'New Chat'}
-              className="nova-header-glass nova-press pointer-events-auto flex h-[40px] w-[40px] items-center justify-center rounded-full text-[#18181B] dark:text-white/95 hover:scale-[1.03] cursor-pointer"
+              className="nova-header-glass nova-press pointer-events-auto flex h-[42px] w-[42px] sm:h-[40px] sm:w-[40px] items-center justify-center rounded-full text-[#18181B] dark:text-white/95 hover:scale-[1.03] cursor-pointer"
             >
               <SquarePen className="h-[17px] w-[17px]" strokeWidth={1.9} />
             </button>
